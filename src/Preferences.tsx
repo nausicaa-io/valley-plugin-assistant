@@ -41,6 +41,17 @@ export function ErrorNotice({ error, context }: { error: string; context?: 'tele
 
 export const Status = ({ loading, pending, error, context }: { loading?: boolean; pending?: boolean; error?: string; context?: 'telegram' | 'whatsapp' }) => <>{(loading || pending) && <p className="settings-description" role="status">{words(loading ? 'loading' : 'saving')}</p>}{error && <ErrorNotice error={error} context={context} />}</>
 
+/** Runs `read` once at a time: change events that arrive while it runs start a single read after it, not one each. */
+export function coalesced(read: () => Promise<void>): () => Promise<void> {
+  let running: Promise<void> | undefined, again = false
+  const trigger = (): Promise<void> => {
+    if (running) { again = true; return running }
+    running = (async () => { try { do { again = false; await read().catch(() => undefined) } while (again) } finally { running = undefined } })()
+    return running
+  }
+  return trigger
+}
+
 export function useSettingsResource<T>(read: () => Promise<T>) {
   const [value, setValue] = React.useState<T>(), [error, setError] = React.useState(''), [pending, setPending] = React.useState(false)
   const generation = React.useRef(0), mounted = React.useRef(true), saving = React.useRef(false)
@@ -51,10 +62,11 @@ export function useSettingsResource<T>(read: () => Promise<T>) {
   }, [read])
   React.useEffect(() => {
     mounted.current = true
-    void refresh()
-    const off = api.backend.on('configuration.changed', () => { void refresh() })
-    const offFiles = api.data.files.onChanged(path => { if (path.endsWith('.md')) void refresh() })
-    const offVault = api.vault.onChanged(() => { setValue(undefined); void refresh() })
+    const changed = coalesced(refresh)
+    void changed()
+    const off = api.backend.on('configuration.changed', () => { void changed() })
+    const offFiles = api.data.files.onChanged(path => { if (path.endsWith('.md')) void changed() })
+    const offVault = api.vault.onChanged(() => { setValue(undefined); void changed() })
     return () => { mounted.current = false; generation.current++; off(); offFiles(); offVault() }
   }, [refresh])
   const save = async (work: () => Promise<unknown>) => {

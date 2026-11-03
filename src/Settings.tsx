@@ -6,7 +6,7 @@ import type { AiChatSummary, AiChatThread, AiConnectionStatus, AiPersonality, As
 import { useAssistant, useChannels } from './hooks'
 import { Chat, Folder, ChevronLeft, ChevronRight, Telegram, WhatsApp, Trash, X, Plus, FolderOpen } from './icons'
 import { uiText } from './localization'
-import { ChatPreferences, ChannelVisibility, AttachmentFolder, SpeechPreferences, Personalities, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions } from './Preferences'
+import { ChatPreferences, ChannelVisibility, AttachmentFolder, SpeechPreferences, Personalities, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions, coalesced } from './Preferences'
 import { modelValue, parseModelValue } from './models'
 import { LuPlus, RiVoiceAiFill, LuBot, LuExternalLink, LuSettings, LuPlay } from './settingsIcons'
 import { changeConversation, readConversation, updateConversation } from './commands'
@@ -43,7 +43,8 @@ export const ConfigurationLinks: FC<{ scope?: 'settings' | 'instructions' | 'cha
   }, [scope, id])
   React.useEffect(() => {
     let live = true
-    const update = () => { if (live) void refresh().catch(error => { if (live) setError(String(error)) }) }
+    const changed = coalesced(async () => { if (live) await refresh().catch(error => { if (live) setError(String(error)) }) })
+    const update = () => { void changed() }
     update()
     const offFiles = api.data.files.onChanged(path => { if (path.endsWith('.md')) update() })
     const off = api.backend.on('configuration.changed', update), offError = api.backend.on('configuration.error', update), offVault = api.vault.onChanged(update)

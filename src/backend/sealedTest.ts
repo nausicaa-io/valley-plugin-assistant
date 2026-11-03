@@ -22,7 +22,7 @@ export async function sealedTest(api: Pick<OwnerApi, 'commands'>): Promise<boole
 const refuse = (code: string, message: string) => Object.assign(new Error(message), { code, outcome: 'not-applied', fatal: true, transient: false, retryable: false })
 const unknown = (error: unknown) => Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'unknown', outcomeUnknown: true, fatal: true, transient: false, retryable: false })
 // Conversation-keyed durable datasets (config.json); instruction_snapshots rows are keyed by instruction hash and restored by row.
-const CONVERSATION_DATASETS = ['sessions', 'session_events', 'turn_queue', 'tool_executions', 'inbound_receipts', 'outbound_deliveries', 'questions', 'context_checkpoints', 'inbound_media_jobs', 'channel_actions', 'plans', 'plan_approvals', 'channel_replies', 'conversation_deletions', 'attachment_extractions', 'quiz_sessions']
+const CONVERSATION_DATASETS = ['sessions', 'session_events', 'session_messages', 'turn_queue', 'tool_executions', 'inbound_receipts', 'outbound_deliveries', 'questions', 'context_checkpoints', 'inbound_media_jobs', 'channel_actions', 'plans', 'plan_approvals', 'channel_replies', 'conversation_deletions', 'attachment_extractions', 'quiz_sessions']
 type Row = DatasetRecord & { id: string }
 async function rows(api: OwnerApi, dataset: string, where: Record<string, string> = {}, limit = 1000): Promise<Row[] | null> {
   const result: Row[] = []

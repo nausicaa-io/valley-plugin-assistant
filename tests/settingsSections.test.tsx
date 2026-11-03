@@ -357,4 +357,20 @@ describe('assistant settings — chat pane', () => {
     await act(async () => { await mock.api.settings.set('attachmentFolder', 'meadow/images'); changed.forEach(listener => listener('settings.md')) })
     expect(field).toHaveValue('meadow/images')
   })
+
+  it('reads the preferences once more, not once per change, for a burst of vault changes', async () => {
+    const mock = createMockValleyApi()
+    const changed: Array<() => void> = []
+    vi.spyOn(mock.api.vault, 'onChanged').mockImplementation(listener => { changed.push(listener as () => void); return () => {} })
+    initRuntime(mock.api)
+    render(<Settings section="chat" />)
+    await screen.findByRole('textbox', { name: 'Attachment folder' })
+    const reads = vi.spyOn(mock.api.backend, 'call')
+    await act(async () => { for (let index = 0; index < 20; index++) changed.forEach(listener => listener()) })
+    await screen.findByRole('textbox', { name: 'Attachment folder' })
+    const counts = new Map<string, number>()
+    for (const [method] of reads.mock.calls) counts.set(method, (counts.get(method) ?? 0) + 1)
+    expect(counts.get('configuration.settings')).toBeGreaterThanOrEqual(1)
+    expect(Math.max(...counts.values())).toBeLessThanOrEqual(2)
+  })
 })

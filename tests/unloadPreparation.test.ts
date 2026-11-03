@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { register } from '../src/index'
 import { getStore, disposeStore } from '../src/store'
-import type { SessionSnapshot } from '../src/contracts/execution'
 import { sessionBackendFixture } from './sessionBackendFixture'
 import en from '../locales/en.json'
 import { assistantConfigurationReady, createAssistantApi, disposeAssistantConfiguration } from '../src/api'
@@ -253,7 +252,7 @@ describe('renderer and backend unload ownership', () => {
     expect(closed).toBe(false)
     projection.resolve(); await closing
     expect(backend.chatThreads.get(id)?.messages.at(-1)).toMatchObject({ content: 'Partial moss answer', error: true })
-    const durable = await backend.repository.get<SessionSnapshot>('sessions', id)
+    const durable = (await backend.repository.session(id))?.session
     expect(durable).toMatchObject({ state: 'INTERRUPTED', paused: true })
     expect(durable?.thread?.messages).toEqual(backend.chatThreads.get(id)?.messages)
   })
@@ -274,7 +273,7 @@ describe('renderer and backend unload ownership', () => {
     let closed = false
     const closing = backend.coordinator.close().then(() => { closed = true })
     expect(closed).toBe(false)
-    expect((await backend.repository.get<SessionSnapshot>('sessions', id))?.thread?.messages.some(message => message.id === 'answer')).toBe(false)
+    expect((await backend.repository.session(id))?.session.thread?.messages.some(message => message.id === 'answer')).toBe(false)
     journal.resolve(); await closing
     await backend.restore()
     expect((await backend.coordinator.load(id))?.thread?.messages.filter(message => message.id === 'answer')).toHaveLength(1)
@@ -290,7 +289,7 @@ describe('renderer and backend unload ownership', () => {
     const id = store.getSnapshot().active!.id
     await until(() => backend.project.mock.calls.length === 1)
     expect(backend.chatThreads.get(id)?.messages).toEqual([])
-    expect((await backend.repository.get<SessionSnapshot>('sessions', id))?.thread?.messages.at(-1)?.id).toBe('durable-answer')
+    expect((await backend.repository.session(id))?.session.thread?.messages.at(-1)?.id).toBe('durable-answer')
     await dispose(); await backend.coordinator.close(); await backend.restore()
     const reopened = (await start(backend)).store
     expect(reopened.getSnapshot().active?.messages.at(-1)?.content).toBe('Retained moss answer')

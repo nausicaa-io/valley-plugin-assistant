@@ -14,13 +14,14 @@ describe('streaming updates of a large conversation', () => {
     const thread = large('moss')
     channelFixture.threads.set(thread.id, structuredClone(thread))
     // Each save of the whole conversation takes 300 ms, as on a busy host; streaming text arrives every 110 ms.
-    const transaction = data.transaction.bind(data), saves: Array<{ type: string; row: SessionSnapshot }> = []
+    const transaction = data.transaction.bind(data), saves: Array<{ type: string; row: SessionSnapshot & { messageRows?: number }; messages: number; bytes: number }> = []
     const values = (operation: DatasetTransactionOperation | undefined) => (operation as { values?: Record<string, unknown> } | undefined)?.values
     data.transaction = (async (operations: DatasetTransactionOperation[]) => {
       const row = values(operations.find(operation => operation.dataset === 'sessions' && operation.operation === 'upsert'))
       const event = values(operations.find(operation => operation.dataset === 'session_events'))
       if (row && event) {
-        saves.push({ type: String(event.state), row: structuredClone(row.payload) as SessionSnapshot })
+        const messages = operations.filter(operation => operation.dataset === 'session_messages')
+        saves.push({ type: String(event.state), row: structuredClone(row.payload) as SessionSnapshot, messages: messages.length, bytes: JSON.stringify(operations).length })
         await new Promise(resolve => setTimeout(resolve, 300))
       }
       return transaction(operations)
@@ -46,15 +47,21 @@ describe('streaming updates of a large conversation', () => {
     expect(published.at(-1)!.session).toMatchObject({ state: 'IDLE', streamingText: '' })
     expect(published.at(-1)!.session.thread!.messages.slice(-2).map(message => message.content)).toEqual(['Count the moss plots', `${texts.at(-1)}.`])
 
-    // Every save still writes the whole conversation; streaming updates that waited behind a slow save were merged into one.
+    // Streaming updates that waited behind a slow save were merged into one.
     const streamSaves = saves.filter(save => save.type === 'stream')
     expect(streamSaves.length).toBeGreaterThan(1)
     expect(streamSaves.length).toBeLessThanOrEqual(14)
     expect(streamSaves.map(save => save.row.streamingText)).toEqual([...new Set(streamSaves.map(save => save.row.streamingText))])
     expect(streamSaves.at(-1)!.row.streamingText).toBe(texts.at(-1))
-    for (const save of saves) expect(save.row.thread!.messages.length).toBeGreaterThanOrEqual(40)
-    const stored = await runtime.repository.get<SessionSnapshot>('sessions', thread.id), live = runtime.coordinator.snapshot(thread.id)!
+    // The session row never carries the messages: the first save writes the 40 stored ones once, a streaming update none and a new or changed message only itself.
+    for (const save of saves) expect(save.row.thread!.messages).toEqual([])
+    expect(saves[0]).toMatchObject({ type: 'enqueued', messages: 40 })
+    for (const save of saves.slice(1)) expect({ type: save.type, messages: save.messages <= 1, small: save.bytes < 4096 }).toEqual({ type: save.type, messages: true, small: true })
+    for (const save of streamSaves) expect(save.messages).toBe(0)
+    expect(saves.filter(save => save.type === 'message').map(save => save.messages)).toEqual([1, 1])
+    expect(saves.at(-1)!.row.messageRows).toBe(42)
+    const stored = (await runtime.repository.session(thread.id))!.session, live = runtime.coordinator.snapshot(thread.id)!
     expect(stored).toMatchObject({ state: 'IDLE', streamingText: '', queue: [], revision: live.revision })
-    expect(stored!.thread!.messages).toEqual(live.thread!.messages)
+    expect(stored.thread!.messages).toEqual(live.thread!.messages)
   }, 40000)
 })

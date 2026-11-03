@@ -3,7 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import type { AiChatThread, AiMessage } from '../../types'
 import type { ContextUsage } from '../../contracts/context'
 import type { QueuedTurn, SessionEvent, SessionSnapshot, SessionState, TurnSubmission } from '../../contracts/execution'
-import { AssistantRepository, boundedQuery, record, type DurableRecord } from '../persistence/repositories'
+import { AssistantRepository, MESSAGE_DATASET, boundedQuery, record, type DurableRecord } from '../persistence/repositories'
 import { assertTransition } from './stateMachine'
 import { transportValue } from '../transport'
 import { markChatStopping } from '../processScopes'
@@ -63,6 +63,8 @@ export class SessionCoordinator {
   private unloaded = new Set<string>()
   // Conversations holding their messages, least recently used first; beyond the newest few (Telegram and WhatsApp ones included), a settled one goes back to its stored row.
   private loaded = new Set<string>()
+  // Fingerprints of the stored message rows of each conversation whose messages are held here.
+  private messageRows = new Map<string, string[]>()
   private closing = false
   private rejectedAdmissions = new Set<string>()
 
@@ -77,13 +79,14 @@ export class SessionCoordinator {
     do {
       const page = await boundedQuery(this.repository.data.dataset<DurableRecord>('sessions'), { where: {}, cursor, limit: 20 })
       cursor = page.cursor
-      for (const row of page.rows) await this.restoreOne(row.payload as unknown as SessionSnapshot)
+      for (const row of page.rows) { const stored = await this.repository.assemble(row.payload); await this.restoreOne(stored.session, stored.rows) }
     } while (cursor)
   }
 
-  private async restoreOne(session: SessionSnapshot): Promise<void> {
+  private async restoreOne(session: SessionSnapshot, rows: string[]): Promise<void> {
     if (await this.repository.get('conversation_deletions', session.conversationId)) return
     this.sessions.set(session.conversationId, session)
+    this.messageRows.set(session.conversationId, rows)
     this.committed.add(session.conversationId)
     for (const turn of [...session.queue]) if (turn.admissionPending) await this.rejectAdmission(turn, new Error('Message admission was interrupted before dispatch. Submit a new instruction.'))
     const held = session.queue.filter(turn => turn.admissionPending === false)
@@ -96,7 +99,7 @@ export class SessionCoordinator {
     if (recovering || held.length) await this.commit(session, 'recovered', {}, held.map(turn => ({ dataset: 'turn_queue', operation: 'upsert', values: record(turn.id, session.conversationId, 'PENDING', turn) })))
     // The transcript is projected once more (it may have missed its last write), then a settled conversation keeps only its state.
     await this.ports.project(session, true)
-    if (session.thread && !recovering && !session.queue.length) { delete session.thread; this.unloaded.add(session.conversationId) }
+    if (session.thread && !recovering && !session.queue.length) { delete session.thread; this.messageRows.delete(session.conversationId); this.unloaded.add(session.conversationId) }
     else if (session.thread) this.loaded.add(session.conversationId)
   }
 
@@ -110,7 +113,7 @@ export class SessionCoordinator {
     const session = this.sessions.get(id)
     if (!session?.thread) { this.loaded.delete(id); return }
     if (this.active.has(id) || this.writes.has(id) || !this.committed.has(id) || session.queue.length || !settledStates.includes(session.state)) return
-    delete session.thread; this.unloaded.add(id); this.loaded.delete(id)
+    delete session.thread; this.messageRows.delete(id); this.unloaded.add(id); this.loaded.delete(id)
   }
 
   // A conversation restored without its messages reads them from its stored row before any use or write.
@@ -118,12 +121,13 @@ export class SessionCoordinator {
     const id = session.conversationId
     this.retain(id)
     if (!this.unloaded.has(id)) return
-    const stored = await this.scoped(api).get<SessionSnapshot>('sessions', id).catch(() => this.repository.get<SessionSnapshot>('sessions', id))
+    const stored = await this.scoped(api).session(id).catch(() => this.repository.session(id))
     if (!this.unloaded.has(id)) { session.thread ??= structuredClone(this.sessions.get(id)?.thread); return }
-    if (!stored?.thread) throw new Error('Conversation is unavailable')
-    session.thread = stored.thread
+    if (!stored?.session.thread) throw new Error('Conversation is unavailable')
+    session.thread = stored.session.thread
+    this.messageRows.set(id, stored.rows)
     const live = this.sessions.get(id)
-    if (live && live !== session) live.thread = structuredClone(stored.thread)
+    if (live && live !== session) live.thread = structuredClone(stored.session.thread)
     this.unloaded.delete(id)
   }
 
@@ -151,11 +155,12 @@ export class SessionCoordinator {
     await this.stop(id, api)
     await this.active.get(id)?.task.catch(() => {})
     await this.serial(id, async () => {
-      await this.scoped(api).data.transaction([{ dataset: 'conversation_deletions', operation: 'upsert', values: record(id, id, 'DELETED', { id, deletedAt: Date.now() }) }, { dataset: 'sessions', operation: 'delete', key: { id } }, { dataset: 'quiz_sessions', operation: 'delete', key: { id } }])
+      const messages = (await this.scoped(api).messageRowIds(id)).map(row => ({ dataset: MESSAGE_DATASET, operation: 'delete' as const, key: { id: row } }))
+      await this.scoped(api).data.transaction([{ dataset: 'conversation_deletions', operation: 'upsert', values: record(id, id, 'DELETED', { id, deletedAt: Date.now() }) }, { dataset: 'sessions', operation: 'delete', key: { id } }, { dataset: 'quiz_sessions', operation: 'delete', key: { id } }, ...messages])
       for (const turn of this.sessions.get(id)?.queue ?? []) this.turnOwners.delete(turn.id)
       const current = this.sessions.get(id)?.currentTurn
       if (current) this.turnOwners.delete(current.id)
-      this.continuationOwners.delete(id); this.committed.delete(id); this.unloaded.delete(id); this.loaded.delete(id)
+      this.continuationOwners.delete(id); this.committed.delete(id); this.unloaded.delete(id); this.loaded.delete(id); this.messageRows.delete(id)
       this.sessions.delete(id)
     })
   }
@@ -167,7 +172,7 @@ export class SessionCoordinator {
       const session = this.sessions.get(id), turns = [...(session?.queue ?? []), ...(session?.currentTurn ? [session.currentTurn] : [])].map(turn => turn.id)
       for (const [turn, result] of this.turnResults) if (result.snapshot.conversationId === id) { this.turnResults.delete(turn); turns.push(turn) }
       for (const turn of turns) { this.turnOwners.delete(turn); this.rejectedAdmissions.delete(turn) }
-      this.continuationOwners.delete(id); this.committed.delete(id); this.unloaded.delete(id); this.loaded.delete(id); this.sessions.delete(id); this.notify()
+      this.continuationOwners.delete(id); this.committed.delete(id); this.unloaded.delete(id); this.loaded.delete(id); this.messageRows.delete(id); this.sessions.delete(id); this.notify()
       return [...new Set(turns)].sort()
     })
   }
@@ -206,20 +211,22 @@ export class SessionCoordinator {
   private async commit(session: SessionSnapshot, type: string, payload: unknown, effects: Parameters<AssistantRepository['commit']>[3] = [], api?: OwnerApi, publish = true): Promise<SessionEvent> {
     try {
       await this.hydrate(session, api)
-      const event = await this.scoped(api).commit(session, type, payload, effects)
+      const { event, rows } = await this.scoped(api).commit(session, type, payload, effects, this.messageRows.get(session.conversationId))
+      if (rows) this.messageRows.set(session.conversationId, rows)
       this.committed.add(session.conversationId)
       // A streaming update changes only the streaming text, so its published copy leaves out the unchanged messages; views keep the ones they have.
       if (publish) { this.ports.publish(transportValue(type === 'stream' ? { ...session, thread: undefined } : session), transportValue(event), api); this.notify() }
       return event
     } catch (error) {
       // A conversation that was committed before goes back to its stored row.
-      const stored = (repository: AssistantRepository) => repository.get<SessionSnapshot>('sessions', session.conversationId)
+      const stored = (repository: AssistantRepository) => repository.session(session.conversationId)
       const previous = this.committed.has(session.conversationId) ? await stored(this.scoped(api)).catch(() => stored(this.repository)).catch(() => undefined) : null
       if (previous === undefined) throw error
       if (previous) {
         for (const key of Object.keys(session)) delete (session as unknown as Record<string, unknown>)[key]
-        Object.assign(session, structuredClone(previous))
-      } else this.sessions.delete(session.conversationId)
+        Object.assign(session, structuredClone(previous.session))
+        this.messageRows.set(session.conversationId, previous.rows)
+      } else { this.sessions.delete(session.conversationId); this.messageRows.delete(session.conversationId) }
       throw error
     }
   }

@@ -10607,6 +10607,41 @@
       }
     },
     {
+      "id": "session_messages",
+      "store": "durable",
+      "version": 1,
+      "title": "Session Messages",
+      "primaryKey": [
+        "id"
+      ],
+      "columns": {
+        "id": {
+          "type": "text"
+        },
+        "conversationId": {
+          "type": "text"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "payload": {
+          "type": "json"
+        },
+        "updatedAt": {
+          "type": "integer"
+        }
+      },
+      "indexes": [
+        {
+          "id": "conversation",
+          "columns": [
+            "conversationId",
+            "position"
+          ]
+        }
+      ]
+    },
+    {
       "id": "turn_queue",
       "store": "durable",
       "version": 1,
