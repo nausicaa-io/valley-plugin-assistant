@@ -228,3 +228,44 @@ describe('assistant tools', () => {
     expect(isVisitable('anything', null)).toBe(true)
   })
 })
+
+describe('run_command and a busy command queue', () => {
+  const busy = { ok: false as const, error: { kind: 'threw' as const, code: 'PROVIDER_BUSY', outcome: 'not-applied' as const, message: 'The plugin backend is busy.' } }
+
+  it('retries a not-applied PROVIDER_BUSY refusal once after a short pause and returns the second result', async () => {
+    vi.useFakeTimers()
+    try {
+      const mock = createMockValleyApi()
+      const execute = vi.spyOn(mock.api.commands, 'execute').mockResolvedValueOnce(busy).mockResolvedValueOnce({ ok: true, value: { saved: true } })
+      const pending = tool(mock.api, 'run_command').run({ id: 'notes:save', input: { value: 'fern' } })
+      await vi.advanceTimersByTimeAsync(499)
+      expect(execute).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await pending).toBe('{"saved":true}')
+      expect(execute).toHaveBeenCalledTimes(2)
+      expect(execute.mock.calls.map(([id, input]) => [id, input])).toEqual([['notes:save', { value: 'fern' }], ['notes:save', { value: 'fern' }]])
+      execute.mockResolvedValueOnce(busy).mockResolvedValueOnce(busy)
+      const twice = tool(mock.api, 'run_command').run({ id: 'notes:save' })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await twice).toContain('The plugin backend is busy.')
+      expect(execute).toHaveBeenCalledTimes(4)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('never sends a spent approval token again and asks for a new approval instead', async () => {
+    const mock = createMockValleyApi()
+    const execute = vi.spyOn(mock.api.commands, 'execute').mockResolvedValue(busy)
+    const result = await tool(mock.api, 'run_command').run({ id: 'notes:delete' }, { approvalToken: 'approval-1' })
+    expect(execute).toHaveBeenCalledOnce()
+    expect(execute.mock.calls[0][2]).toMatchObject({ approvalToken: 'approval-1' })
+    expect(result).toContain('Nothing was applied')
+    expect(result).toContain('ask for a new approval')
+  })
+
+  it('does not retry other refusals', async () => {
+    const mock = createMockValleyApi()
+    const execute = vi.spyOn(mock.api.commands, 'execute').mockResolvedValue({ ok: false, error: { kind: 'threw', code: 'PROVIDER_UNAVAILABLE', outcome: 'not-applied', message: 'Unavailable.' } })
+    expect(await tool(mock.api, 'run_command').run({ id: 'notes:save' })).toContain('Unavailable.')
+    expect(execute).toHaveBeenCalledOnce()
+  })
+})

@@ -122,6 +122,14 @@ export function isVisitable(path: string, policy: GuardFilesPolicy | null | unde
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
+/** The pause before `run_command` retries a `PROVIDER_BUSY` refusal once (the CLI waits the same). */
+export const PROVIDER_BUSY_RETRY_MS = 500
+const pause = (ms: number, cancellation?: ValleyCancellation): Promise<void> => new Promise((resolve) => {
+  if (cancellation?.aborted) { resolve(); return }
+  const done = (): void => { clearTimeout(timer); cancellation?.removeEventListener('abort', done); resolve() }
+  const timer = setTimeout(done, ms)
+  cancellation?.addEventListener('abort', done, { once: true })
+})
 const obj = (properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> => ({
   type: 'object',
   properties,
@@ -622,11 +630,19 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
       dispatch: 'bus',
       busCommandId: (a) => str(a.id) || null,
       run: async (a, opts) => {
-        const result = await api.commands.execute(str(a.id), a.input, {
-          approvalToken: opts?.approvalToken,
+        const execute = (approvalToken: string | undefined) => api.commands.execute(str(a.id), a.input, {
+          approvalToken,
           cancellation: opts?.cancellation,
           autonomous: true
         })
+        let result = await execute(opts?.approvalToken)
+        // A full command queue refuses before anything ran: retry once after a short pause, like the CLI. A one-time
+        // approval is spent by the first attempt and is never sent again; that refusal asks for a fresh run instead.
+        if (!result.ok && result.error.code === 'PROVIDER_BUSY' && result.error.outcome === 'not-applied') {
+          if (opts?.approvalToken) return `Command error (${result.error.kind}): ${result.error.message}\nNothing was applied. Its approval was used by this attempt; run the command again to ask for a new approval.`
+          await pause(PROVIDER_BUSY_RETRY_MS, opts?.cancellation)
+          if (!opts?.cancellation?.aborted) result = await execute(undefined)
+        }
         if (!result.ok) {
           const hint = result.error.hint ? `\n${result.error.hint}` : ''
           return `Command error (${result.error.kind}): ${result.error.message}${hint}`
