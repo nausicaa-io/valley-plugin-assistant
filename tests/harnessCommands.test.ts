@@ -141,6 +141,21 @@ describe('package-owned harness commands', () => {
     } finally { off(); await disposeStore(mock.api) }
   })
 
+  it.each(['clear-chat', 'delete-chat'] as const)('reports %s of an unknown conversation and invalid input as not applied', async (operation) => {
+    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const store = getStore(mock.api)
+    await store.whenReady
+    const callOperation = vi.spyOn(mock.api.backend, 'callOperation')
+    const off = registerAssistantCommands(mock.api)
+    try {
+      const command = mock.commands.find(item => item.id === operation)!
+      const run = async (input: unknown) => command.run(command.input!.parse(input), {} as never)
+      await expect(run({ id: 'no-such-chat' })).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
+      await expect(run({ id: '  ' })).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
+      expect(callOperation.mock.calls.map(([method]) => method)).not.toContain('chat.capture')
+    } finally { off(); await disposeStore(mock.api) }
+  })
+
   it('returns a harness-clear-cache revert that restores the captured entries and none for an absent cache', async () => {
     const mock = createMockValleyApi()
     const snapshot = { harnessId: 'jarvis', entries: [{ name: 'a.json', base64: 'e30=' }] }

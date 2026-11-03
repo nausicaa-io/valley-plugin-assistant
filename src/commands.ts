@@ -9,12 +9,14 @@ import type { SessionSnapshot } from './contracts/execution'
 import { supportedEfforts } from './models'
 import { getStore } from './store'
 
+const refused = (code: string, message: string): Error => Object.assign(new Error(message), { code, outcome: 'not-applied' as const, retryable: false })
+const invalid = (message: string): Error => refused('INVALID_INPUT', message)
 const object = (raw: unknown): Record<string, unknown> => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(uiText('assistant.error.inputObject'))
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid(uiText('assistant.error.inputObject'))
   return raw as Record<string, unknown>
 }
 const text = (value: unknown, name: string): string => {
-  if (typeof value !== 'string' || !value.trim()) throw new Error(uiText('assistant.error.fieldRequired', { field: name }))
+  if (typeof value !== 'string' || !value.trim()) throw invalid(uiText('assistant.error.fieldRequired', { field: name }))
   return value.trim()
 }
 const stringSchema = { type: 'string', minLength: 1 }
@@ -27,21 +29,21 @@ export async function readConversation(api: ValleyPluginApi, id: string): Promis
   if (retained) return retained
   const result = await api.assistant.readChat(id)
   if (!result.ok) throw new Error(result.error || uiText('assistant.error.readConversation'))
-  if (!result.data?.thread?.id) throw new Error(uiText('assistant.error.missingConversation'))
+  if (!result.data?.thread?.id) throw refused('CONVERSATION_NOT_FOUND', uiText('assistant.error.missingConversation'))
   return result.data.thread
 }
 
 function chatPatch(raw: unknown): Partial<AiChatThread> {
   const values = object(raw)
-  if (!Object.keys(values).length || Object.keys(values).some((key) => !['title', 'pinned', 'model', 'profileId', 'attachmentParser', 'commands'].includes(key))) throw new Error(uiText('assistant.error.editableProperties'))
+  if (!Object.keys(values).length || Object.keys(values).some((key) => !['title', 'pinned', 'model', 'profileId', 'attachmentParser', 'commands'].includes(key))) throw invalid(uiText('assistant.error.editableProperties'))
   const patch: Partial<AiChatThread> = {}
   if ('title' in values) patch.title = text(values.title, 'title')
   if ('pinned' in values) {
-    if (typeof values.pinned !== 'boolean') throw new Error(uiText('assistant.error.pinnedBoolean'))
+    if (typeof values.pinned !== 'boolean') throw invalid(uiText('assistant.error.pinnedBoolean'))
     patch.pinned = values.pinned
   }
   for (const key of ['profileId', 'attachmentParser'] as const) if (key in values) {
-    if (typeof values[key] !== 'string' && values[key] !== null) throw new Error(uiText('assistant.error.nullableString', { field: key }))
+    if (typeof values[key] !== 'string' && values[key] !== null) throw invalid(uiText('assistant.error.nullableString', { field: key }))
     patch[key] = typeof values[key] === 'string' && values[key] ? values[key] : undefined
   }
   if ('model' in values) {
@@ -52,7 +54,7 @@ function chatPatch(raw: unknown): Partial<AiChatThread> {
     }
   }
   if ('commands' in values) {
-    if (!Array.isArray(values.commands)) throw new Error(uiText('assistant.error.commandsArray'))
+    if (!Array.isArray(values.commands)) throw invalid(uiText('assistant.error.commandsArray'))
     patch.commands = values.commands.map((raw) => {
       const command = object(raw)
       return { name: text(command.name, 'command.name'), prompt: text(command.prompt, 'command.prompt'), ...(typeof command.description === 'string' ? { description: command.description } : {}) } satisfies CustomCommand
@@ -74,7 +76,7 @@ async function saveConversation(api: ValleyPluginApi, thread: AiChatThread): Pro
 
 export async function updateConversation(api: ValleyPluginApi, id: string, patch: Partial<AiChatThread>) {
   const values = chatPatch(Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value])))
-  if (getStore(api).getSnapshot().busy) throw new Error(uiText('assistant.error.waitEdit'))
+  if (getStore(api).getSnapshot().busy) throw refused('CONVERSATION_BUSY', uiText('assistant.error.waitEdit'))
   const before = await readConversation(api, id)
   const after = { ...before, ...values, ...('title' in values ? { titleOrigin: 'manual' as const, titleRevision: (before.titleRevision ?? 0) + 1 } : {}), updatedAt: Date.now() }
   if ('model' in values && !supportedEfforts(after.model, getStore(api).getSnapshot().config?.connections).includes(after.reasoningEffort!)) after.reasoningEffort = undefined
@@ -85,7 +87,7 @@ export async function updateConversation(api: ValleyPluginApi, id: string, patch
 export async function changeConversation(api: ValleyPluginApi, id: string, operation: 'clear-chat' | 'delete-chat', reversible = false) {
   const store = getStore(api)
   await readConversation(api, id)
-  if (store.getSnapshot().busy) throw new Error(uiText('assistant.error.stopClear'))
+  if (store.getSnapshot().busy) throw refused('CONVERSATION_BUSY', uiText('assistant.error.stopClear'))
   // Commands capture a bounded app chat in the backend first; the revert rewrites those exact bytes while the chat is unchanged since.
   const snapshot = reversible ? await api.backend.callOperation<unknown>('chat.capture', { id }) : null
   if (operation === 'clear-chat') await store.clearChat(id)
@@ -123,7 +125,7 @@ export function registerAssistantCommands(api: ValleyPluginApi): () => void {
       return { value: thread, revert: { label: `Create ${title}`, run: () => store.deleteChat(thread.id), reapply: () => save(thread) } }
     } }),
     commandRegistrar(api)({ id: 'update-chat', outputSchema: assistantResults['update-chat'], label: 'Assistant: Update conversation properties', labelKey: 'assistant.command.updateChat', paletteSafe: false, sideEffect: 'write', input: { schema: schema({ id: stringSchema, patch: patchSchema }, ['id', 'patch']), parse: (raw) => { const value = object(raw); return { id: text(value.id, 'id'), patch: chatPatch(value.patch) } } }, revision: async ({ id }) => (await readConversation(api, id)).updatedAt, preview: (input) => input, run: ({ id, patch }) => update(id, patch) }),
-    commandRegistrar(api)({ id: 'update-properties', outputSchema: assistantResults['update-properties'], label: 'Assistant: Edit Properties', labelKey: 'assistant.command.updateProperties', paletteSafe: false, sideEffect: 'write', input: { schema: schema({ subject: { type: 'object' }, values: patchSchema }, ['subject', 'values']), parse: (raw) => { const value = object(raw); const subject = object(value.subject); if (subject.pluginId !== api.pluginId) throw new Error(uiText('assistant.error.wrongPropertyOwner')); return { id: text(object(subject.item).id, 'subject.item.id'), patch: chatPatch(value.values) } } }, revision: async ({ id }) => (await readConversation(api, id)).updatedAt, preview: (input) => input, run: ({ id, patch }) => update(id, patch) }),
+    commandRegistrar(api)({ id: 'update-properties', outputSchema: assistantResults['update-properties'], label: 'Assistant: Edit Properties', labelKey: 'assistant.command.updateProperties', paletteSafe: false, sideEffect: 'write', input: { schema: schema({ subject: { type: 'object' }, values: patchSchema }, ['subject', 'values']), parse: (raw) => { const value = object(raw); const subject = object(value.subject); if (subject.pluginId !== api.pluginId) throw invalid(uiText('assistant.error.wrongPropertyOwner')); return { id: text(object(subject.item).id, 'subject.item.id'), patch: chatPatch(value.values) } } }, revision: async ({ id }) => (await readConversation(api, id)).updatedAt, preview: (input) => input, run: ({ id, patch }) => update(id, patch) }),
     ...(['clear-chat', 'delete-chat'] as const).map((operation) => commandRegistrar(api)({ id: operation, outputSchema: assistantResults[operation], label: `Assistant: ${operation === 'clear-chat' ? 'Clear' : 'Delete'} a conversation`, labelKey: operation === 'clear-chat' ? 'assistant.command.clearChat' : 'assistant.command.deleteChat', paletteSafe: false, sideEffect: 'write', input: idInput, revision: ({ id }) => chatRevision(api, id), preview: ({ id }) => ({ id, operation }), run: ({ id }) => changeConversation(api, id, operation, true) })),
     commandRegistrar(api)({ id: 'stop-chat', outputSchema: assistantResults['stop-chat'], label: 'Assistant: Stop a conversation run', labelKey: 'assistant.command.stopChat', paletteSafe: false, sideEffect: 'execute', input: idInput, run: async ({ id }, context) => {
       await readConversation(api, id)
