@@ -5,7 +5,13 @@ export function datasetFixture(): PluginBackendApi['data'] {
   const fixture = { dataset(name: string) {
     const rows = tables.get(name) ?? []
     tables.set(name, rows)
-    const matches = (row: Record<string, unknown>, where: Record<string, unknown> = {}) => Object.entries(where).every(([key, value]) => row[key] === value)
+    // Equality, `lte`, `not` and `exists` (enough for the repository's queries); other operators are not modelled.
+    const matches = (row: Record<string, unknown>, where: Record<string, unknown> = {}): boolean => Object.entries(where).every(([key, value]) => {
+      if (key === 'not') return !matches(row, value as Record<string, unknown>)
+      if (key === 'exists') { const relation = value as { dataset: string; on: Record<string, string> }; return (tables.get(relation.dataset) ?? []).some(target => Object.entries(relation.on).every(([local, remote]) => row[local] === target[remote])) }
+      if (value && typeof value === 'object' && 'lte' in value) return Number(row[key]) <= Number((value as { lte: number }).lte)
+      return row[key] === value
+    })
     const key = (row: Record<string, unknown>) => name === 'attachment_refs' ? { attachmentId: row.attachmentId, chatId: row.chatId } : { id: row.id }
     return {
       read: async (where: Record<string, unknown>) => ({ value: structuredClone(rows.find(row => matches(row, where)) ?? null), revision: revisions.get(name) ?? 0 }),

@@ -65,6 +65,8 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     return task
   }
   const startup = ready.then(() => { if (active) return channelManager.ensureStarted(VAULT_ROOT).then(() => channelManager.recoverInbound()) }, () => undefined).catch((error) => { if (active) api.rpc.emit('backendError', String(error)) })
+  // Old session events go in the background; a failed pass only leaves rows for the next start.
+  const compaction = ready.then(() => active ? runtime.repository.compactEvents(() => active) : undefined, () => undefined).catch(error => console.warn('[assistant] session event compaction stopped', error instanceof Error ? error.message : String(error)))
   const sessionInput = z.object({ conversationId: z.string().min(1).max(256) })
   const admitSubmission = (input: TurnSubmission, context: PluginBackendOperationContext, owner: PluginBackendOperationContext['api']) => admitTurn(admission => accepted(async () => {
     admission.check()
@@ -285,6 +287,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
       await sessions
       await processes
       await startup
+      await compaction
       const channelResult = await channels
       while (pending.size) await Promise.allSettled([...pending.keys()])
       await runs

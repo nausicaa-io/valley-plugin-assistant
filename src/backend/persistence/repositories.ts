@@ -1,5 +1,5 @@
 import type { PluginBackendApi } from '@valley/plugin-sdk'
-import type { DatasetRecord, DatasetTransactionOperation, DatasetValue } from '@valley/plugin-sdk/datasets'
+import type { DatasetPage, DatasetRecord, DatasetTransactionOperation, DatasetValue } from '@valley/plugin-sdk/datasets'
 import type { PluginDatasetApi } from '@valley/plugin-sdk'
 import type { SessionEvent, SessionSnapshot } from '../../contracts/execution'
 import type { AiMessage } from '../../types'
@@ -26,6 +26,19 @@ export const MESSAGE_DATASET = 'session_messages'
 type StoredSession = SessionSnapshot & { messageRows?: number }
 export type StoredConversation = { session: SessionSnapshot; rows: string[] }
 const messageRowId = (conversationId: string, position: number): string => `${conversationId}:${position}`
+
+// Session events are an audit trail of state changes: nothing renders from them (a conversation renders from its session
+// and message rows), yet every streaming update adds one. Each conversation keeps only its newest events; an event's row id
+// is derived from its revision, so each commit drops the event that left the window by key, without a query.
+export const EVENT_RETENTION = 200
+export const EVENT_DATASET = 'session_events'
+const eventRowId = (conversationId: string, revision: number): string => `${conversationId}:event:${revision}`
+/** Row keys of the events a conversation at `revision` still keeps. */
+export function retainedEventKeys(conversationId: string, revision: number): Array<{ id: string }> {
+  const keys: Array<{ id: string }> = []
+  for (let at = Math.max(1, revision - EVENT_RETENTION + 1); at <= revision; at++) keys.push({ id: eventRowId(conversationId, at) })
+  return keys
+}
 
 /** Equal message JSON gives an equal fingerprint; it tells which message rows a save must rewrite. */
 export function messageFingerprint(message: unknown): string {
@@ -89,7 +102,7 @@ export class AssistantRepository {
 
   /** `rows` are the fingerprints of the conversation's stored message rows; the result's `rows` describe them after this commit. */
   async commit(snapshot: SessionSnapshot, type: string, payload: unknown, effects: DatasetTransactionOperation[] = [], rows: readonly string[] = []): Promise<{ event: SessionEvent; rows?: string[] }> {
-    const event: SessionEvent = { id: crypto.randomUUID(), conversationId: snapshot.conversationId, revision: snapshot.revision + 1, type, payload, createdAt: Date.now() }
+    const event: SessionEvent = { id: eventRowId(snapshot.conversationId, snapshot.revision + 1), conversationId: snapshot.conversationId, revision: snapshot.revision + 1, type, payload, createdAt: Date.now() }
     const next = { ...snapshot, revision: event.revision }
     const messages = next.thread?.messages, id = next.conversationId, writes: DatasetTransactionOperation[] = []
     const fingerprints = messages?.map(messageFingerprint)
@@ -101,11 +114,55 @@ export class AssistantRepository {
     const stored: StoredSession = next.thread && messages ? { ...next, thread: { ...next.thread, messages: [] }, messageRows: messages.length } : next
     await this.data.transaction([
       { dataset: 'sessions', operation: 'upsert', values: record(id, id, next.state, stored, next.revision) },
-      { dataset: 'session_events', operation: 'insert', values: record(event.id, id, type, event, next.revision) },
+      { dataset: EVENT_DATASET, operation: 'upsert', values: record(event.id, id, type, event, next.revision) },
+      ...(next.revision > EVENT_RETENTION ? [{ dataset: EVENT_DATASET, operation: 'delete' as const, key: { id: eventRowId(id, next.revision - EVENT_RETENTION) } }] : []),
       ...writes,
       ...effects
     ])
     snapshot.revision = next.revision
     return { event, rows: fingerprints }
+  }
+
+  /**
+   * Removes the events of conversations that no longer have a session and the events beyond each conversation's retention
+   * window, including rows from before event ids followed revisions. Runs in bounded pages and stops when `active` turns false.
+   */
+  async compactEvents(active: () => boolean = () => true): Promise<{ removed: number }> {
+    const events = this.data.dataset<DurableRecord>(EVENT_DATASET)
+    let removed = 0
+    const remove = async (ids: string[]) => {
+      for (let start = 0; start < ids.length && active(); start += 500) {
+        const keys = ids.slice(start, start + 500)
+        await this.data.transaction(keys.map(id => ({ dataset: EVENT_DATASET, operation: 'delete' as const, key: { id } })))
+        removed += keys.length
+      }
+    }
+    // A session row and its event commit in one transaction, so an event whose conversation has no session belongs to a deleted one.
+    while (active()) {
+      const page = await boundedQuery(events, { select: ['id'], where: { not: { exists: { dataset: 'sessions', on: { conversationId: 'id' } } } }, limit: 500 })
+      if (!page.rows.length) break
+      await remove(page.rows.map(row => String(row.id)))
+    }
+    const revisions = new Map<string, number>()
+    let cursor: string | undefined
+    do {
+      const page: DatasetPage<DurableRecord> = await boundedQuery(this.data.dataset<DurableRecord>('sessions'), { select: ['id', 'revision'], cursor, limit: 1000 })
+      for (const row of page.rows) revisions.set(String(row.id), Number(row.revision))
+      cursor = page.cursor
+    } while (cursor && active())
+    // Revisions only grow, so an event at or below a session's revision minus the window, read now, stays outside it.
+    const stale: string[] = []
+    cursor = undefined
+    do {
+      if (!active()) break
+      const page: DatasetPage<DurableRecord> = await boundedQuery(events, { select: ['id', 'conversationId', 'revision'], cursor, limit: 1000 })
+      for (const row of page.rows) {
+        const current = revisions.get(String(row.conversationId))
+        if (current !== undefined && Number(row.revision) <= current - EVENT_RETENTION) stale.push(String(row.id))
+      }
+      cursor = page.cursor
+    } while (cursor)
+    await remove(stale)
+    return { removed }
   }
 }

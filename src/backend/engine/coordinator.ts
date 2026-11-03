@@ -3,7 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import type { AiChatThread, AiMessage } from '../../types'
 import type { ContextUsage } from '../../contracts/context'
 import type { QueuedTurn, SessionEvent, SessionSnapshot, SessionState, TurnSubmission } from '../../contracts/execution'
-import { AssistantRepository, MESSAGE_DATASET, boundedQuery, record, type DurableRecord } from '../persistence/repositories'
+import { AssistantRepository, EVENT_DATASET, MESSAGE_DATASET, boundedQuery, record, retainedEventKeys, type DurableRecord } from '../persistence/repositories'
 import { assertTransition } from './stateMachine'
 import { transportValue } from '../transport'
 import { markChatStopping } from '../processScopes'
@@ -156,7 +156,9 @@ export class SessionCoordinator {
     await this.active.get(id)?.task.catch(() => {})
     await this.serial(id, async () => {
       const messages = (await this.scoped(api).messageRowIds(id)).map(row => ({ dataset: MESSAGE_DATASET, operation: 'delete' as const, key: { id: row } }))
-      await this.scoped(api).data.transaction([{ dataset: 'conversation_deletions', operation: 'upsert', values: record(id, id, 'DELETED', { id, deletedAt: Date.now() }) }, { dataset: 'sessions', operation: 'delete', key: { id } }, { dataset: 'quiz_sessions', operation: 'delete', key: { id } }, ...messages])
+      const revision = this.sessions.get(id)?.revision ?? (await this.scoped(api).data.dataset<DurableRecord>('sessions').get({ id }))?.revision ?? 0
+      const events = retainedEventKeys(id, revision)
+      await this.scoped(api).data.transaction([{ dataset: 'conversation_deletions', operation: 'upsert', values: record(id, id, 'DELETED', { id, deletedAt: Date.now() }) }, { dataset: 'sessions', operation: 'delete', key: { id } }, { dataset: 'quiz_sessions', operation: 'delete', key: { id } }, ...messages, ...events.map(key => ({ dataset: EVENT_DATASET, operation: 'delete' as const, key }))])
       for (const turn of this.sessions.get(id)?.queue ?? []) this.turnOwners.delete(turn.id)
       const current = this.sessions.get(id)?.currentTurn
       if (current) this.turnOwners.delete(current.id)
