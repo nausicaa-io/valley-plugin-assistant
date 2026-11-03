@@ -269,3 +269,50 @@ describe('run_command and a busy command queue', () => {
     expect(execute).toHaveBeenCalledOnce()
   })
 })
+
+describe('run_command_batch and a busy command queue', () => {
+  const busy = { ok: false as const, error: { kind: 'threw' as const, code: 'PROVIDER_BUSY', outcome: 'not-applied' as const, message: 'The plugin backend is busy.' } }
+  const calls = [{ id: 'notes:save', input: { value: 'fern' } }, { id: 'notes:save', input: { value: 'moss' } }]
+  const done = { ok: true as const, value: { results: [{ saved: true }, { saved: true }] } as never }
+
+  it('retries a not-applied PROVIDER_BUSY refusal once after a short pause with the same preview', async () => {
+    vi.useFakeTimers()
+    try {
+      const mock = createMockValleyApi()
+      const executeBatch = vi.spyOn(mock.api.commands, 'executeBatch').mockResolvedValueOnce(busy).mockResolvedValueOnce(done)
+      const pending = tool(mock.api, 'run_command_batch').run({ previewId: 'preview-1', calls })
+      await vi.advanceTimersByTimeAsync(499)
+      expect(executeBatch).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(JSON.parse(String(await pending))).toEqual(done)
+      expect(executeBatch.mock.calls.map(([sent, options]) => [sent, options.previewId, options.approvalToken])).toEqual([[calls, 'preview-1', undefined], [calls, 'preview-1', undefined]])
+      executeBatch.mockResolvedValueOnce(busy).mockResolvedValueOnce(busy)
+      const twice = tool(mock.api, 'run_command_batch').run({ previewId: 'preview-2', calls })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(String(await twice)).toContain('The plugin backend is busy.')
+      expect(executeBatch).toHaveBeenCalledTimes(4)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('never sends a spent approval token again and asks for a new preview and approval instead', async () => {
+    const mock = createMockValleyApi()
+    const executeBatch = vi.spyOn(mock.api.commands, 'executeBatch').mockResolvedValue(busy)
+    const result = String(await tool(mock.api, 'run_command_batch').run({ previewId: 'preview-1', calls }, { approvalToken: 'approval-1' }))
+    expect(executeBatch).toHaveBeenCalledOnce()
+    expect(executeBatch.mock.calls[0][1]).toMatchObject({ approvalToken: 'approval-1' })
+    expect(result).toContain('Nothing was applied')
+    expect(result).toContain('new approval')
+  })
+
+  it('does not retry other refusals or a cancelled run', async () => {
+    const mock = createMockValleyApi()
+    const executeBatch = vi.spyOn(mock.api.commands, 'executeBatch').mockResolvedValue({ ok: false, error: { kind: 'threw', code: 'PROVIDER_UNAVAILABLE', outcome: 'not-applied', message: 'Unavailable.' } })
+    expect(String(await tool(mock.api, 'run_command_batch').run({ previewId: 'preview-1', calls }))).toContain('Unavailable.')
+    expect(executeBatch).toHaveBeenCalledOnce()
+    executeBatch.mockResolvedValue(busy)
+    const controller = new AbortController()
+    controller.abort()
+    expect(String(await tool(mock.api, 'run_command_batch').run({ previewId: 'preview-1', calls }, { cancellation: controller.signal as never }))).toContain('The plugin backend is busy.')
+    expect(executeBatch).toHaveBeenCalledTimes(2)
+  })
+})

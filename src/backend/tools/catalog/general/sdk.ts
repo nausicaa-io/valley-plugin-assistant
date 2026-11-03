@@ -122,7 +122,7 @@ export function isVisitable(path: string, policy: GuardFilesPolicy | null | unde
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
-/** The pause before `run_command` retries a `PROVIDER_BUSY` refusal once (the CLI waits the same). */
+/** The pause before `run_command` and `run_command_batch` retry a `PROVIDER_BUSY` refusal once (the CLI waits the same). */
 export const PROVIDER_BUSY_RETRY_MS = 500
 const pause = (ms: number, cancellation?: ValleyCancellation): Promise<void> => new Promise((resolve) => {
   if (cancellation?.aborted) { resolve(); return }
@@ -717,11 +717,19 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
               return id ? [{ id, input: call?.input }] : []
             })
           : []
-        const result = await api.commands.executeBatch(calls, {
+        const execute = (approvalToken: string | undefined) => api.commands.executeBatch(calls, {
           previewId: str(a.previewId),
-          approvalToken: opts?.approvalToken,
+          approvalToken,
           cancellation: opts?.cancellation
         })
+        let result = await execute(opts?.approvalToken)
+        // Like run_command: a full command queue refused before anything ran, so the same preview is tried once more after a
+        // short pause. A one-time approval is spent by the first attempt and is never sent again.
+        if (!result.ok && result.error.code === 'PROVIDER_BUSY' && result.error.outcome === 'not-applied') {
+          if (opts?.approvalToken) return `${JSON.stringify(result)}\nNothing was applied. Its approval was used by this attempt; preview the batch again and run it to ask for a new approval.`
+          await pause(PROVIDER_BUSY_RETRY_MS, opts?.cancellation)
+          if (!opts?.cancellation?.aborted) result = await execute(undefined)
+        }
         return JSON.stringify(result)
       }
     },
