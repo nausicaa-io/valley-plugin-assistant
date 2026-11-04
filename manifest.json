@@ -5,10 +5,10 @@
   "version": "2.1.6",
   "description": "Multi-provider agentic AI chat that can answer and act in the app: connect Anthropic, OpenAI, Gemini, DeepSeek, Kimi and local Ollama, orchestrate which model handles what, and reach it over Telegram and WhatsApp. Conducted by you via .valley/assistant.",
   "author": [
-    "valley"
+    "nausicaa"
   ],
   "authorUrl": [
-    "https://github.com/valley-app"
+    "https://github.com/nausicaa-io"
   ],
   "license": "Apache-2.0",
   "minAppVersion": "0.1.0",
