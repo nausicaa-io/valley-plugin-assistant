@@ -15,7 +15,7 @@ export function projectTools(api: ValleyPluginApi, chatId: string, roots: Projec
     }
   }))
   return [...files, {
-    name: 'project_command', description: 'Run a terminal command using installed development tools. Use for creating directories, coding, tests, and other terminal work. Vault only confines access to the vault; Full access also permits external paths. Use absolute paths from the provided user home for Desktop and other personal folders; the shell HOME is a private runtime folder. Returns stdout, stderr, duration, and exit status. Network access follows Guards.',
+    name: 'project_command', description: 'Run a terminal command using installed development tools. Use for creating directories, coding, tests, and other terminal work. Realm only confines access to the realm; Full access also permits external paths. Use absolute paths from the provided user home for Desktop and other personal folders; the shell HOME is a private runtime folder. Returns stdout, stderr, duration, and exit status. Network access follows Guards.',
     parameters: { type: 'object', properties: { command: { type: 'string' }, rootId: properties.rootId, path: { type: 'string', description: 'Working directory: absolute, ~/ path, or relative to the current working directory.' }, network: { type: 'boolean' } }, required: ['command'], additionalProperties: false },
     sideEffect: 'write', timeoutMs: 300000, drainOnCancel: true,
     run: (args, options) => api.backend.callOperation('project.command', { chatId, ...args, rootId: args.rootId ?? roots[0].id, activity: options?.activity }, { cancellation: options?.cancellation })

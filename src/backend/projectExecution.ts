@@ -9,7 +9,7 @@ export { runtimeScope, stopChatProcesses, stopProjectProcesses } from './process
 export async function executeProjectCommand(payload: unknown, context: PluginBackendOperationContext): Promise<{ text: string }> {
   // Invalid input (such as a missing working directory) is rejected before anything starts, so the model can correct it.
   const parsed = z.object({ chatId: z.string().min(1).max(256), command: z.string().min(1).max(32000), rootId: z.string().uuid(), path: z.string().max(4096).default(''), network: z.boolean().default(false), activity: z.object({ runId: z.string(), callId: z.string() }).optional() }).strict().safeParse(payload)
-  if (!parsed.success) throw Object.assign(new Error(`The terminal command was not started: ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'} ${issue.message.toLowerCase()}`).join('; ')}.${parsed.error.issues.some(issue => issue.path[0] === 'rootId') ? ' No working directory is available in this conversation; use the vault file commands instead.' : ''}`), { code: 'INVALID_INPUT', outcome: 'not-applied' })
+  if (!parsed.success) throw Object.assign(new Error(`The terminal command was not started: ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'} ${issue.message.toLowerCase()}`).join('; ')}.${parsed.error.issues.some(issue => issue.path[0] === 'rootId') ? ' No working directory is available in this conversation; use the realm file commands instead.' : ''}`), { code: 'INVALID_INPUT', outcome: 'not-applied' })
   const input = parsed.data
   const access = await executionContext(input.chatId, context.api), roots = access.roots
   const cwd = executionFile(access, input.rootId, input.path)

@@ -261,12 +261,12 @@ describe('Assistant approval ownership', () => {
     await expect(f.owner.command(draft())).resolves.toBe(true)
   })
 
-  it('revokes old requests and tokens across a vault A-to-B-to-A transition', async () => {
-    const f = fixture(), start = f.api.getState().vault
+  it('revokes old requests and tokens across a realm A-to-B-to-A transition', async () => {
+    const f = fixture(), start = f.api.getState().realm
     const waiting = f.owner.request(draft(), 'ui', 'forest')
     const id = f.owner.activeRequest('forest')!.requestId, token = f.owner.mintToken('bound')
-    f.emitState({ vault: { path: '/fixtures/other', name: 'other', displayName: 'Other' } })
-    f.emitState({ vault: start })
+    f.emitState({ realm: { path: '/fixtures/other', name: 'other', displayName: 'Other' } })
+    f.emitState({ realm: start })
     f.owner.resume()
     f.owner.respond(id, 'always-allow')
     await expect(waiting).resolves.toBe(false)

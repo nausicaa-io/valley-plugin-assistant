@@ -31,15 +31,15 @@ export interface ChannelInboundMessage {
    * choice). Present instead of meaningful `text` for button clicks.
    */
   data?: string
-  /** Files the user sent, already downloaded into the vault by the adapter. */
+  /** Files the user sent, already downloaded into the realm by the adapter. */
   attachments?: InboundAttachmentRef[]
 }
 
-/** A downloaded inbound file the adapter persisted into the vault. */
+/** A downloaded inbound file the adapter persisted into the realm. */
 export interface InboundAttachmentRef {
   id?: string
   kind: 'image' | 'pdf' | 'audio' | 'file'
-  /** Vault-relative path where the manager saved the file. */
+  /** Realm-relative path where the manager saved the file. */
   path: string
   fileName: string
   mime?: string
@@ -65,7 +65,7 @@ export interface ChannelLifecycleEvent {
   location?: ChannelInboundMessage['location']
 }
 
-/** A file the adapter downloaded and hands to the manager to persist in the vault. */
+/** A file the adapter downloaded and hands to the manager to persist in the realm. */
 export interface InboundDownload {
   bytes: Uint8Array
   fileName: string
@@ -105,10 +105,10 @@ export interface MessagingChannelContext {
   onError: (error: string) => void
   onConnectionChange?: () => void
   /**
-   * Persist a file the adapter downloaded into the vault (the manager owns the
-   * vault root + containment) and return its vault-relative path. Adapters that
+   * Persist a file the adapter downloaded into the realm (the manager owns the
+   * realm root + containment) and return its realm-relative path. Adapters that
    * receive inbound files call this before `onMessage` so the message can carry
-   * vault paths, not raw bytes.
+   * realm paths, not raw bytes.
    */
   saveInbound: (download: InboundDownload) => Promise<{ id: string; path: string }>
 }
@@ -138,7 +138,7 @@ export interface MessagingChannel {
   sendButtons?(token: string, chatRef: string, text: string, buttons: ChannelButton[], config?: ChannelRuntimeConfig): Promise<void>
   /**
    * Send a local file of any type as an attachment with an optional caption.
-   * `absPath` is an absolute on-disk path (the manager resolves the vault-relative
+   * `absPath` is an absolute on-disk path (the manager resolves the realm-relative
    * path and guarantees containment); the adapter picks the right transport by file
    * type (image / audio / video / document). Optional — the manager falls back to
    * `send` with the file name as text for adapters that don't implement it.

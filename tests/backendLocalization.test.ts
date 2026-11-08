@@ -18,5 +18,5 @@ it('owns complete error catalogs and resolves errors and worker messages in the 
   initBackend({ i18n: { t: (key: string) => (de as Record<string, string>)[key] ?? key } } as unknown as PluginBackendApi)
   expect(t('assistant.backend.backendUnavailable')).toBe('Das Assistant-Backend ist nicht verfügbar')
   expect(harnessWorkerMessages()['assistant.backend.harnessTurns']).toBe(de['assistant.backend.harnessTurns'])
-  await expect(runSkill('/vault', 'unsupported', {})).rejects.toThrow(de['assistant.backend.unknownRunnable'])
+  await expect(runSkill('/realm', 'unsupported', {})).rejects.toThrow(de['assistant.backend.unknownRunnable'])
 })

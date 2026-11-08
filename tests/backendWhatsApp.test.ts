@@ -130,7 +130,7 @@ describe('whatsapp adapter (official Cloud API)', () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
     vi.stubGlobal('fetch', fetchMock)
 
-    const file = '/vault/field-guide.pdf'
+    const file = '/realm/field-guide.pdf'
 
     const channel = createWhatsAppChannel('whatsapp-1')
     const config = { type: 'whatsapp', phoneNumberId: 'PNID', graphVersion: DEFAULT_WHATSAPP_GRAPH_VERSION }

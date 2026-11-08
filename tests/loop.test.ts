@@ -332,7 +332,7 @@ describe('agent loop', () => {
       [{ role: 'user', content: 'loop forever' }],
       (id) =>
         queueMicrotask(() => {
-          mock.emitAiStream({ requestId: id, type: 'tool_call', call: { id: `c${n++}`, name: 'search_vault', arguments: { query: 'x' } } })
+          mock.emitAiStream({ requestId: id, type: 'tool_call', call: { id: `c${n++}`, name: 'search_realm', arguments: { query: 'x' } } })
           mock.emitAiStream({ requestId: id, type: 'done' })
         }),
       { maxSteps: 2 }

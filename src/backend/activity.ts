@@ -4,7 +4,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { redactSecrets } from '@valley/plugin-sdk'
 import type { ProjectActivity } from '@valley/plugin-sdk/pluginExecution'
-import { backendApi, VAULT_ROOT } from './runtime'
+import { backendApi, REALM_ROOT } from './runtime'
 import { resolveChatDir } from './threads'
 import { assertChatWritable } from './attachments'
 import { runExclusive } from './fileQueue'
@@ -50,7 +50,7 @@ async function recoverActivity(chatId: string, dir: string): Promise<void> {
   complete.add(chatId)
 }
 async function directory(chatId: string): Promise<string> {
-  const dir = await resolveChatDir(VAULT_ROOT, chatId)
+  const dir = await resolveChatDir(REALM_ROOT, chatId)
   if (!dir) throw new Error('Conversation is unavailable')
   return dir
 }
@@ -112,7 +112,7 @@ export async function activityRequest(method: string, payload: unknown): Promise
     return outputRef
   }
   const input = z.object({ chatId: identity, offset: z.number().int().nonnegative().default(0), outputRef: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict().parse(payload)
-  const dir = await resolveChatDir(VAULT_ROOT, input.chatId)
+  const dir = await resolveChatDir(REALM_ROOT, input.chatId)
   if (!dir && method === 'list') return { events: [], done: true, nextOffset: 0 }
   if (!dir) throw new Error('Conversation is unavailable')
   if (method === 'readOutput') {

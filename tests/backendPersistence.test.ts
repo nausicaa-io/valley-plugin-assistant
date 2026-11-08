@@ -149,7 +149,7 @@ describe('Assistant package persistence', () => {
   it('delivers queued, streaming and terminal sessions plus saved chats through the actual host encoder', async () => {
     const wire = (value: unknown) => decodePluginBackendOperationValue(encodePluginBackendOperationValue(value))
     const id = 'wire-session'
-    await saveChat('/vault', { id, title: 'Wire session', createdAt: 1, updatedAt: 1, messages: [], profileId: undefined })
+    await saveChat('/realm', { id, title: 'Wire session', createdAt: 1, updatedAt: 1, messages: [], profileId: undefined })
     const observed: unknown[] = []
     rpc.emit.mockImplementation((name, value) => { if (name === 'session.changed') observed.push(wire(value)) })
     let finish!: () => void
@@ -172,7 +172,7 @@ describe('Assistant package persistence', () => {
       expect(observed.at(-1)).toMatchObject({ session: { state: 'IDLE' }, event: { type: 'finished' } })
       expect(wire(await command('command.readChat')({ id }, operation()))).toMatchObject({ thread: { messages: [{ content: 'Note created.' }] } })
       expect(wire(await read('ai.readChat')({ id }))).toMatchObject({ thread: { messages: [{ content: 'Note created.' }] } })
-      expect(wire(await readChat('/vault', id))).toMatchObject({ id })
+      expect(wire(await readChat('/realm', id))).toMatchObject({ id })
     } finally { finish?.(); await dispose(); run.mockRestore(); rpc.emit.mockReset() }
   })
 
@@ -189,7 +189,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('resolves external and home paths in ordinary Chat only with Full access', async () => {
-    await saveChat('/vault', { id: 'native-chat', title: 'Code', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Create a fern study.' }] })
+    await saveChat('/realm', { id: 'native-chat', title: 'Code', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Create a fern study.' }] })
     const root = { id: crypto.randomUUID(), projectId: 'access-full', path: '/', name: 'full' }
     const access = vi.fn(async () => ({ mode: 'full' as const, root, cwd: '/fixture/home', home: '/fixture/home' }))
     const context = await executionContext('native-chat', { ...api, projects: { access } } as unknown as PluginBackendApi)
@@ -201,19 +201,19 @@ describe('Assistant package persistence', () => {
     expect(context.project).toBeUndefined()
     expect(executionFile(context, root.id, '~/Desktop/fern.py')).toEqual({ rootId: root.id, path: 'fixture/home/Desktop/fern.py' })
     expect(executionFile(context, root.id, '/fixture/code/fern.py')).toEqual({ rootId: root.id, path: 'fixture/code/fern.py' })
-    const vault = { ...context, mode: 'vault' as const, root: { ...root, path: '/vault' }, cwd: '/vault' }
-    expect(() => executionFile(vault, root.id, '~/Desktop/fern.py')).toThrow('Full access')
-    expect(() => executionFile(vault, root.id, '../external/fern.py')).toThrow('Full access')
-    expect(executionFile(vault, root.id, 'fern.py')).toEqual({ rootId: root.id, path: 'fern.py' })
+    const realm = { ...context, mode: 'realm' as const, root: { ...root, path: '/realm' }, cwd: '/realm' }
+    expect(() => executionFile(realm, root.id, '~/Desktop/fern.py')).toThrow('Full access')
+    expect(() => executionFile(realm, root.id, '../external/fern.py')).toThrow('Full access')
+    expect(executionFile(realm, root.id, 'fern.py')).toEqual({ rootId: root.id, path: 'fern.py' })
     expect(() => executionFile(context, crypto.randomUUID(), 'fern.py')).toThrow('access changed')
   })
 
   it('reuses the conversation already loaded for the turn instead of reading it again (4.9)', async () => {
-    const root = { id: crypto.randomUUID(), projectId: 'access-vault', path: '/vault', name: 'vault' }
-    const access = vi.fn(async () => ({ mode: 'vault' as const, root, cwd: '/vault', home: '/fixture/home' }))
+    const root = { id: crypto.randomUUID(), projectId: 'access-realm', path: '/realm', name: 'realm' }
+    const access = vi.fn(async () => ({ mode: 'realm' as const, root, cwd: '/realm', home: '/fixture/home' }))
     const owner = { ...api, projects: { access } } as unknown as PluginBackendApi
     await expect(executionContext('not-on-disk', owner)).rejects.toThrow('Conversation is unavailable')
-    expect(await executionContext('not-on-disk', owner, { id: 'not-on-disk' })).toMatchObject({ cwd: '/vault', roots: [root] })
+    expect(await executionContext('not-on-disk', owner, { id: 'not-on-disk' })).toMatchObject({ cwd: '/realm', roots: [root] })
     await expect(executionContext('not-on-disk', owner, { id: 'other-chat' })).rejects.toThrow('Conversation is unavailable')
   })
 
@@ -223,10 +223,10 @@ describe('Assistant package persistence', () => {
       { role: 'assistant' as const, content: 'Moss retains\nwater.' },
       { role: 'tool' as const, content: 'Internal tool result' }
     ] }
-    await saveChat('/vault', thread)
-    expect(await listChats('/vault')).toEqual([expect.objectContaining({ preview: 'Moss retains water.' })])
-    await saveChat('/vault', { ...thread, messages: [] })
-    expect(await listChats('/vault')).toEqual([])
+    await saveChat('/realm', thread)
+    expect(await listChats('/realm')).toEqual([expect.objectContaining({ preview: 'Moss retains water.' })])
+    await saveChat('/realm', { ...thread, messages: [] })
+    expect(await listChats('/realm')).toEqual([])
   })
   it('indexes full conversation content and tracks rename, clear, deletion and cache rebuilding', async () => {
     const thread = { id: 'search-chat', title: 'Canopy survey', createdAt: 1, updatedAt: 2, messages: [
@@ -236,23 +236,23 @@ describe('Assistant package persistence', () => {
       { role: 'system' as const, content: 'Hidden system instruction' }
     ] }
     const search = api.data.dataset('chat_search')
-    await saveChat('/vault', thread)
+    await saveChat('/realm', thread)
     expect(await search.get({ id: thread.id })).toMatchObject({ title: 'Canopy survey', content: 'Find the rare fern.\nIt grows under the canopy.' })
-    await renameChat('/vault', thread.id, 'Fern habitat')
+    await renameChat('/realm', thread.id, 'Fern habitat')
     expect(await search.get({ id: thread.id })).toMatchObject({ title: 'Fern habitat' })
     await search.delete({ id: thread.id })
     await search.upsert({ id: 'stale', title: '', content: '', preview: '', updatedAt: 0 })
-    await rebuildChatSearch('/vault')
+    await rebuildChatSearch('/realm')
     expect(await search.get({ id: thread.id })).toMatchObject({ title: 'Fern habitat' })
     expect(await search.get({ id: 'stale' })).toBeNull()
-    await clearChat('/vault', thread.id)
+    await clearChat('/realm', thread.id)
     expect(await search.get({ id: thread.id })).toBeNull()
-    await deleteChat('/vault', thread.id)
+    await deleteChat('/realm', thread.id)
     expect(await search.get({ id: thread.id })).toBeNull()
   })
   it('rebuilds a 3,000-row search index in selected pages without reading the indexed text', async () => {
     const search = api.data.dataset('chat_search')
-    for (const id of ['moss-chat', 'fern-chat', 'reed-chat']) await saveChat('/vault', { id, title: `Survey ${id}`, createdAt: 1, updatedAt: 2, messages: [{ role: 'user' as const, content: `Count the ${id}.` }, { role: 'assistant' as const, content: 'Forty patches.' }] })
+    for (const id of ['moss-chat', 'fern-chat', 'reed-chat']) await saveChat('/realm', { id, title: `Survey ${id}`, createdAt: 1, updatedAt: 2, messages: [{ role: 'user' as const, content: `Count the ${id}.` }, { role: 'assistant' as const, content: 'Forty patches.' }] })
     const byId = (rows: Array<Record<string, unknown>>) => [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id)))
     const reference = byId((await search.query({ limit: 10000 })).rows)
     expect(reference).toHaveLength(3)
@@ -270,7 +270,7 @@ describe('Assistant package persistence', () => {
         return options.select ? { ...page, rows: page.rows.map(row => Object.fromEntries(options.select!.map(field => [field, row[field]]))) } : page
       } }
     }) as never)
-    await rebuildChatSearch('/vault')
+    await rebuildChatSearch('/realm')
     vi.mocked(api.data.dataset).mockRestore()
     expect(queries).toHaveLength(30)
     for (const query of queries) expect(query).toMatchObject({ select: ['id', 'title', 'updatedAt'], limit: 100 })
@@ -282,23 +282,23 @@ describe('Assistant package persistence', () => {
     const search = api.data.dataset('chat_search')
     const first = { role: 'user' as const, content: 'Find the rare fern.' }, tool = { role: 'tool' as const, content: 'Hidden tool payload' }, second = { role: 'assistant' as const, content: 'Er wächst unter dem Blätterdach.' }, edited = { role: 'user' as const, content: 'Find the moss.' }
     const thread = { id: 'delta-chat', title: 'Farn äöü', createdAt: 1, updatedAt: 1, messages: [first] }
-    await saveChat('/vault', thread)
-    await saveChat('/vault', { ...thread, updatedAt: 2, messages: [first, tool] })
+    await saveChat('/realm', thread)
+    await saveChat('/realm', { ...thread, updatedAt: 2, messages: [first, tool] })
     expect(upserts).toHaveLength(1)
-    await saveChat('/vault', { ...thread, updatedAt: 3, messages: [first, tool, second] })
+    await saveChat('/realm', { ...thread, updatedAt: 3, messages: [first, tool, second] })
     expect(upserts).toHaveLength(2)
     expect(upserts.at(-1)).toEqual({ id: thread.id, title: 'Farn äöü', content: 'Find the rare fern.\nEr wächst unter dem Blätterdach.', preview: 'Er wächst unter dem Blätterdach.', updatedAt: 3 })
-    await saveChat('/vault', { ...thread, updatedAt: 4, messages: [edited, second] })
+    await saveChat('/realm', { ...thread, updatedAt: 4, messages: [edited, second] })
     expect(await search.get({ id: thread.id })).toMatchObject({ content: 'Find the moss.\nEr wächst unter dem Blätterdach.', updatedAt: 4 })
     await search.upsert({ id: thread.id, title: 'Farn äöü', content: 'stale', preview: '', updatedAt: 4 })
-    await saveChat('/vault', { ...thread, updatedAt: 5, messages: [edited, second, first] })
+    await saveChat('/realm', { ...thread, updatedAt: 5, messages: [edited, second, first] })
     expect(await search.get({ id: thread.id })).toMatchObject({ content: 'Find the moss.\nEr wächst unter dem Blätterdach.\nFind the rare fern.', preview: 'Find the rare fern.', updatedAt: 5 })
-    await saveChat('/vault', { ...thread, updatedAt: 6, messages: [] })
+    await saveChat('/realm', { ...thread, updatedAt: 6, messages: [] })
     expect(await search.get({ id: thread.id })).toBeNull()
   })
   it('tells restore which chat files missed their last write without reading them', async () => {
     const thread = { id: 'restored-chat', title: 'Moss survey', createdAt: 1, updatedAt: 2, messages: [{ role: 'user' as const, content: 'Count the moss.' }, { role: 'assistant' as const, content: 'Forty patches.' }] }
-    await saveChat('/vault', thread)
+    await saveChat('/realm', thread)
     const read = vi.spyOn(api.storage, 'readBytes')
     expect(await chatFileCurrent({ ...thread, messages: [...thread.messages, { role: 'tool' as const, content: 'Hidden tool payload' }] })).toBe(true)
     expect(await chatFileCurrent({ ...thread, messages: [...thread.messages, { role: 'assistant' as const, content: 'One more patch.' }] })).toBe(false)
@@ -310,17 +310,17 @@ describe('Assistant package persistence', () => {
   it('persists queued input and its attachment ownership before sending', async () => {
     const attachment = await importAttachment({ fileName: 'moss.txt', kind: 'file', bytes: new TextEncoder().encode('Moss inventory') })
     const thread = { id: 'queued-chat', title: 'Queued', createdAt: 1, updatedAt: 1, messages: [], pendingMessages: [{ id: crypto.randomUUID(), text: 'Compare plants', attachments: [attachment] }] }
-    await saveChat('/vault', thread)
-    expect((await readChat('/vault', thread.id))?.pendingMessages).toEqual(thread.pendingMessages)
+    await saveChat('/realm', thread)
+    expect((await readChat('/realm', thread.id))?.pendingMessages).toEqual(thread.pendingMessages)
     await discardAttachment(attachment.id!)
     expect(files.has(attachment.path)).toBe(true)
   })
   it('saves and clears reasoning effort with conversation metadata', async () => {
     const thread = { id: 'effort', title: 'Fern survey', createdAt: 1, updatedAt: 1, messages: [], reasoningEffort: 'max' as const }
-    await saveChat('/vault', thread)
-    expect((await readChat('/vault', thread.id))?.reasoningEffort).toBe('max')
-    await saveChat('/vault', { ...thread, reasoningEffort: undefined })
-    expect((await readChat('/vault', thread.id))?.reasoningEffort).toBeUndefined()
+    await saveChat('/realm', thread)
+    expect((await readChat('/realm', thread.id))?.reasoningEffort).toBe('max')
+    await saveChat('/realm', { ...thread, reasoningEffort: undefined })
+    expect((await readChat('/realm', thread.id))?.reasoningEffort).toBeUndefined()
   })
   it('returns empty activity for a new conversation before its first save', async () => {
     expect(await activityRequest('list', { chatId: 'unsaved' })).toEqual({ events: [], done: true, nextOffset: 0 })
@@ -350,7 +350,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('keeps the real submit command pending through the scoped run and final save', async () => {
-    await saveChat('/vault', { id: 'owned-submit', title: 'Owned', createdAt: 1, updatedAt: 1, messages: [] })
+    await saveChat('/realm', { id: 'owned-submit', title: 'Owned', createdAt: 1, updatedAt: 1, messages: [] })
     let finish!: () => void
     const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, _turn, controls) => {
       expect(controls.api).toBe(owner)
@@ -372,7 +372,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('runs send-message as a backend-owned command with no window to a terminal thread and keeps one turn per execution id', async () => {
-    await saveChat('/vault', { id: 'owned-send', title: 'Owned send', createdAt: 1, updatedAt: 1, messages: [] })
+    await saveChat('/realm', { id: 'owned-send', title: 'Owned send', createdAt: 1, updatedAt: 1, messages: [] })
     let finish!: () => void
     const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, turn, controls) => {
       expect(turn).toMatchObject({ id: 'send-execution', targetFallback: 'sole-window' })
@@ -402,7 +402,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('admits a send while window requests fill the shared bound and names the backlog when a request is refused', async () => {
-    await saveChat('/vault', { id: 'busy-send', title: 'Busy send', createdAt: 1, updatedAt: 1, messages: [] })
+    await saveChat('/realm', { id: 'busy-send', title: 'Busy send', createdAt: 1, updatedAt: 1, messages: [] })
     const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, turn, controls) => {
       await controls.message({ id: turn!.id, role: 'user', content: turn!.text })
       await controls.message({ role: 'assistant', content: 'Busy reply' })
@@ -428,7 +428,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('stops a cancelled backend send and reports it not applied only while no tool beyond catalog discovery ran, from the command and from reconcile', async () => {
-    for (const id of ['cancelled-send', 'touched-send', 'discovered-send']) await saveChat('/vault', { id, title: id, createdAt: 1, updatedAt: 1, messages: [] })
+    for (const id of ['cancelled-send', 'touched-send', 'discovered-send']) await saveChat('/realm', { id, title: id, createdAt: 1, updatedAt: 1, messages: [] })
     let entered: (() => void) | undefined
     const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (session, turn, controls) => {
       await controls.message({ id: turn!.id, role: 'user', content: turn!.text })
@@ -471,7 +471,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('reports a cancelled send not applied when the cancelled operation API refuses every call, as the plugin runtime does', async () => {
-    await saveChat('/vault', { id: 'closed-send', title: 'closed-send', createdAt: 1, updatedAt: 1, messages: [] })
+    await saveChat('/realm', { id: 'closed-send', title: 'closed-send', createdAt: 1, updatedAt: 1, messages: [] })
     let entered!: () => void
     const running = new Promise<void>(resolve => { entered = resolve })
     const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, turn, controls) => {
@@ -497,7 +497,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('rejects a real chat command after its scoped write is revoked without using background storage', async () => {
-    await saveChat('/vault', { id: 'revoked-rename', title: 'Original', createdAt: 1, updatedAt: 1, messages: [] })
+    await saveChat('/realm', { id: 'revoked-rename', title: 'Original', createdAt: 1, updatedAt: 1, messages: [] })
     const dispose = register(api as unknown as PluginBackendApi)
     let release!: () => void, revoked = false
     const move = vi.fn<PluginBackendApi['storage']['move']>(async (from, to) => { await new Promise<void>(resolve => { release = resolve }); if (revoked) throw new Error('Operation revoked'); return api.storage.move(from, to) })
@@ -511,14 +511,14 @@ describe('Assistant package persistence', () => {
       await vi.waitFor(() => expect(release).toBeTypeOf('function')); revoked = true; release()
       await expect(result).rejects.toThrow('Operation revoked')
       expect(background).not.toHaveBeenCalled()
-      expect((await readChat('/vault', 'revoked-rename'))?.title).toBe('Original')
+      expect((await readChat('/realm', 'revoked-rename'))?.title).toBe('Original')
       background.mockRestore()
     } finally { release?.(); await dispose() }
   })
 
   it('refuses renaming or pinning a missing, unsafe or deleted conversation as not applied', async () => {
-    await saveChat('/vault', { id: 'removed-chat', title: 'Removed', createdAt: 1, updatedAt: 1, messages: [] })
-    await deleteChat('/vault', 'removed-chat')
+    await saveChat('/realm', { id: 'removed-chat', title: 'Removed', createdAt: 1, updatedAt: 1, messages: [] })
+    await deleteChat('/realm', 'removed-chat')
     const dispose = register(api as unknown as PluginBackendApi)
     try {
       await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
@@ -541,7 +541,7 @@ describe('Assistant package persistence', () => {
     expect(await dispatchTelegram(handle, { kind: 'telegram', conversationId: 'chat', chatRef: '9' }, { type: 'text', text: 'Scoped send' }, undefined, owner)).toEqual(['9'])
     expect(fetchStream.mock.calls).toHaveLength(1)
     provider = 'whatsapp'
-    await getCredential('/vault', 'channel:fixture', [{ host: 'graph.facebook.com', port: 443, security: 'tls' }], owner)
+    await getCredential('/realm', 'channel:fixture', [{ host: 'graph.facebook.com', port: 443, security: 'tls' }], owner)
     expect(await dispatchWhatsApp(handle, { type: 'whatsapp', phoneNumberId: 'number' }, { kind: 'whatsapp', conversationId: 'chat', chatRef: '9' }, { type: 'text', text: 'Scoped send' }, undefined, owner)).toEqual(['reply'])
     expect(credentials.handle).toHaveBeenCalledTimes(2)
     expect(api.credentials.handle).not.toHaveBeenCalled()
@@ -556,7 +556,7 @@ describe('Assistant package persistence', () => {
     const originalOpen = vi.mocked(api.storage.open).getMockImplementation()!
     let finish!: () => void
     vi.mocked(api.storage.open).mockImplementationOnce(async input => { await new Promise<void>(resolve => { finish = resolve }); return originalOpen(input) })
-    const held = writeFile('/vault/.valley/plugins/data/assistant/old.txt', 'Old accepted text')
+    const held = writeFile('/realm/.valley/plugins/data/assistant/old.txt', 'Old accepted text')
     await vi.waitFor(() => expect(api.storage.open).toHaveBeenCalledOnce())
     const replacement = { storage: { open: vi.fn(), write: vi.fn(), close: vi.fn() } } as unknown as PluginBackendApi
     initBackend(replacement)
@@ -572,7 +572,7 @@ describe('Assistant package persistence', () => {
 
 
 
-  it('seeds only its own Markdown metadata and opens no vault-wide grant at startup', async () => {
+  it('seeds only its own Markdown metadata and opens no realm-wide grant at startup', async () => {
     const dispose = register(api as unknown as PluginBackendApi)
     try {
       const listChats = rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]
@@ -592,16 +592,16 @@ describe('Assistant package persistence', () => {
     const original = vi.mocked(api.storage.open).getMockImplementation()!
     vi.mocked(api.storage.open).mockImplementation(async request => { if (request.mode === 'write') throw new Error('Write access denied'); return original(request) })
     try {
-      expect(await readChat('/vault', 'read-only')).toMatchObject({ title: 'Canopy', attachmentParser: 'parser-a', messages: [{ role: 'user', content: 'Forest inventory' }] })
+      expect(await readChat('/realm', 'read-only')).toMatchObject({ title: 'Canopy', attachmentParser: 'parser-a', messages: [{ role: 'user', content: 'Forest inventory' }] })
       expect(files.has(`${directory}/settings.md`)).toBe(false)
       expect(files.size).toBe(2)
-      await expect(saveChat('/vault', { id: 'read-only', title: 'Replacement', createdAt: 1, updatedAt: 3, messages: [] })).rejects.toThrow('Write access denied')
-      expect(await readChat('/vault', 'read-only')).toMatchObject({ title: 'Canopy' })
+      await expect(saveChat('/realm', { id: 'read-only', title: 'Replacement', createdAt: 1, updatedAt: 3, messages: [] })).rejects.toThrow('Write access denied')
+      expect(await readChat('/realm', 'read-only')).toMatchObject({ title: 'Canopy' })
     } finally { vi.mocked(api.storage.open).mockImplementation(original) }
   })
 
   it('keeps saved history readable when write access is denied and upgrades only for a write', async () => {
-    const file = '/vault/.valley/plugins/data/assistant/chats/old/thread.jsonl'
+    const file = '/realm/.valley/plugins/data/assistant/chats/old/thread.jsonl'
     files.set('.valley/plugins/data/assistant/chats/old/thread.jsonl', encoder.encode('saved history'))
     expect(await readFile(file)).toBe('saved history')
     expect(await readFile(file)).toBe('saved history')
@@ -625,37 +625,37 @@ describe('Assistant package persistence', () => {
     files.set(`${directory}/settings.json`, encoder.encode(JSON.stringify({ id: 'old', title: 'Blüten', createdAt: 1, updatedAt: 2 })))
     const initial = JSON.stringify({ role: 'user', content: 'Grüsse ä ö ü ß' }) + '\n'
     files.set(`${directory}/thread.jsonl`, encoder.encode(initial))
-    const thread = await readChat('/vault', 'old')
+    const thread = await readChat('/realm', 'old')
     expect(thread?.messages[0].content).toBe('Grüsse ä ö ü ß')
     thread!.messages.push({ role: 'assistant', content: 'Antwort' })
-    await saveChat('/vault', thread!)
+    await saveChat('/realm', thread!)
     expect(decoder.decode(files.get(`${directory}/thread.jsonl`))).toBe(initial + JSON.stringify(thread!.messages[1]) + '\n')
-    await appendMemory('/vault', thread!, { id: 'one', summary: 'Blüten erinnern', createdAt: 3 })
-    expect((await readMemory('/vault', 'old'))[0].summary).toBe('Blüten erinnern')
+    await appendMemory('/realm', thread!, { id: 'one', summary: 'Blüten erinnern', createdAt: 3 })
+    expect((await readMemory('/realm', 'old'))[0].summary).toBe('Blüten erinnern')
     expect([...files.keys()].some((path) => path.includes('plugins/assistant'))).toBe(false)
   })
   it('preserves Unicode across text chunks and arbitrary binary attachment bytes', async () => {
     const text = 'a'.repeat(256 * 1024 - 1) + '🪷 ä ö ü ß'
-    await writeFile('/vault/.valley/plugins/data/assistant/large.txt', text)
-    expect(await readFile('/vault/.valley/plugins/data/assistant/large.txt')).toBe(text)
+    await writeFile('/realm/.valley/plugins/data/assistant/large.txt', text)
+    expect(await readFile('/realm/.valley/plugins/data/assistant/large.txt')).toBe(text)
     const binary = Uint8Array.from([0, 255, 128, 42])
-    await writeFile('/vault/.valley/plugins/data/assistant/attachment.bin', binary)
+    await writeFile('/realm/.valley/plugins/data/assistant/attachment.bin', binary)
     expect(files.get('.valley/plugins/data/assistant/attachment.bin')).toEqual(binary)
-    await expect(storageLocation('/vault/unapproved/secret')).rejects.toThrow('no storage binding')
+    await expect(storageLocation('/realm/unapproved/secret')).rejects.toThrow('no storage binding')
   })
   it('keeps channel credentials in device-local broker storage and returns only opaque handles', async () => {
     const endpoint = { host: 'api.example.test', port: 443, security: 'tls' as const }
     const key = channelKey('custom')
-    expect(await hasSecret('/vault', key)).toBe(true)
+    expect(await hasSecret('/realm', key)).toBe(true)
     expect(credentials.presence).toHaveBeenCalledWith(key, { file: 'credentials.json', valueField: 'value' })
     expect(credentials.state).not.toHaveBeenCalled()
     expect(credentials.handle).not.toHaveBeenCalled()
-    expect(await getCredential('/vault', key, [endpoint])).toBe('opaque-handle')
+    expect(await getCredential('/realm', key, [endpoint])).toBe('opaque-handle')
     expect(credentials.state).toHaveBeenCalledOnce()
     const source = credentials.handle.mock.calls[0][1]!
     expect(source.store).toEqual({ file: 'credentials.json', valueField: 'value' })
     expect(source.endpoints).toEqual([endpoint])
-    await setSecret('/vault', key, 'new-key', [endpoint])
+    await setSecret('/realm', key, 'new-key', [endpoint])
     expect(credentials.set).toHaveBeenCalledWith(key, 'new-key', [endpoint], { file: 'credentials.json', valueField: 'value' })
     expect(files.size).toBe(0)
   })
@@ -664,29 +664,29 @@ describe('Assistant package persistence', () => {
     const shared = await importAttachment({ fileName: 'shared.png', kind: 'image', bytes: encoder.encode('shared') })
     const unique = await importAttachment({ fileName: 'unique.txt', kind: 'file', bytes: encoder.encode('unique'), folder: 'My inbox' })
     const thread = (id: string, ids: string[]) => ({ id, title: id, createdAt: 1, updatedAt: 1, messages: [{ role: 'user' as const, content: 'See attachments', attachmentIds: ids }] })
-    await saveChat('/vault', thread('first', [shared.id!, unique.id!]))
-    await saveChat('/vault', thread('second', [shared.id!]))
+    await saveChat('/realm', thread('first', [shared.id!, unique.id!]))
+    await saveChat('/realm', thread('second', [shared.id!]))
     files.set('project/generated.ts', encoder.encode('project source'))
     files.set('My inbox/uncertain.txt', encoder.encode('unknown legacy owner'))
-    await deleteChat('/vault', 'first')
+    await deleteChat('/realm', 'first')
     expect(files.has(unique.path)).toBe(false)
     expect(files.has(shared.path)).toBe(true)
-    expect(await readChat('/vault', 'first')).toBeNull()
-    await deleteChat('/vault', 'second')
+    expect(await readChat('/realm', 'first')).toBeNull()
+    await deleteChat('/realm', 'second')
     expect(files.has(shared.path)).toBe(false)
     expect(files.has('project/generated.ts')).toBe(true)
     expect(files.has('My inbox/uncertain.txt')).toBe(true)
-    await expect(saveChat('/vault', thread('first', []))).rejects.toThrow('deleted')
-    await expect(renameChat('/vault', 'first', 'revived')).rejects.toThrow('deleted')
-    await expect(appendMemory('/vault', { id: 'first' }, { id: 'late', summary: 'late memory', createdAt: 1 })).rejects.toThrow('deleted')
-    await expect(saveGuardOverrides('/vault', { id: 'first' }, {})).rejects.toThrow('deleted')
+    await expect(saveChat('/realm', thread('first', []))).rejects.toThrow('deleted')
+    await expect(renameChat('/realm', 'first', 'revived')).rejects.toThrow('deleted')
+    await expect(appendMemory('/realm', { id: 'first' }, { id: 'late', summary: 'late memory', createdAt: 1 })).rejects.toThrow('deleted')
+    await expect(saveGuardOverrides('/realm', { id: 'first' }, {})).rejects.toThrow('deleted')
   })
   it('retries interrupted deletion and preserves changed attachments instead of guessing ownership', async () => {
     const attachment = await importAttachment({ fileName: 'flora.txt', kind: 'file', bytes: encoder.encode('original') })
-    await saveChat('/vault', { id: 'cleanup', title: 'cleanup', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: '', attachmentIds: [attachment.id!] }] })
+    await saveChat('/realm', { id: 'cleanup', title: 'cleanup', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: '', attachmentIds: [attachment.id!] }] })
     const original = api.storage.remove
     const remove = vi.spyOn(api.storage, 'remove').mockImplementationOnce(async () => { throw new Error('Temporary filesystem failure') })
-    await expect(deleteChat('/vault', 'cleanup')).rejects.toThrow('Temporary filesystem failure')
+    await expect(deleteChat('/realm', 'cleanup')).rejects.toThrow('Temporary filesystem failure')
     remove.mockImplementation(original)
     await resumeAttachmentCleanup()
     expect(files.has(attachment.path)).toBe(false)
@@ -702,13 +702,13 @@ describe('Assistant package persistence', () => {
     await discardAttachment(draft.id!)
     expect(files.has(draft.path)).toBe(false)
     const saved = await importAttachment({ fileName: 'saved.txt', kind: 'file', bytes: encoder.encode('saved') })
-    await saveChat('/vault', { id: 'saved', title: 'saved', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: '', attachmentIds: [saved.id!] }] })
+    await saveChat('/realm', { id: 'saved', title: 'saved', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: '', attachmentIds: [saved.id!] }] })
     await discardAttachment(saved.id!)
     expect(files.has(saved.path)).toBe(true)
   })
 
   it('recovers interrupted activity once, keeps nested identities and reads complete redacted output in pages', async () => {
-    await saveChat('/vault', { id: 'activity', title: 'activity', createdAt: 1, updatedAt: 1, messages: [] })
+    await saveChat('/realm', { id: 'activity', title: 'activity', createdAt: 1, updatedAt: 1, messages: [] })
     const event = { runId: 'run', callId: 'call', name: 'command', state: 'running' as const, timestamp: 1, arguments: { command: 'build' } }
     await appendActivity('activity', event)
     await appendActivity('activity', { ...event, callId: 'nested', parentCallId: 'call', state: 'failed', result: { exitCode: 7 } })
@@ -731,7 +731,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('retains large redacted arguments and results across paged activity reopening', async () => {
-    await saveChat('/vault', { id: 'large-activity', title: 'large', createdAt: 1, updatedAt: 1, messages: [] })
+    await saveChat('/realm', { id: 'large-activity', title: 'large', createdAt: 1, updatedAt: 1, messages: [] })
     const content = 'Blüten 🌱 '.repeat(20000) + 'sk-' + 'k'.repeat(24)
     await appendActivity('large-activity', { runId: 'run', callId: 'large', name: 'project_write_file', state: 'completed', timestamp: 2, arguments: { content }, result: { content } })
     const page = await activityRequest('list', { chatId: 'large-activity' }) as { events: Array<{ argumentsRef: string; resultRef: string; arguments: object }> }
@@ -765,14 +765,14 @@ describe('Assistant package persistence', () => {
     await projectRequest('addFolder', { id: project.id })
     const attachment = await importAttachment({ fileName: 'flower.txt', kind: 'file', bytes: encoder.encode('Blüten') })
     const thread = { id: 'project-chat', projectId: project.id, title: 'Research', createdAt: 1, updatedAt: 1, messages: [{ role: 'user' as const, content: 'hello', attachmentIds: [attachment.id!] }] }
-    await saveChat('/vault', thread)
+    await saveChat('/realm', thread)
     revoke.mockRejectedValueOnce(new Error('temporary revoke failure'))
     await expect(projectRequest('delete', { id: project.id })).rejects.toThrow('temporary revoke failure')
     expect(await projectRequest('list', {})).toEqual([])
     await resumeProjectCleanup()
-    await saveChat('/vault', thread)
-    expect((await readChat('/vault', thread.id))?.projectId).toBeUndefined()
-    expect((await readChat('/vault', thread.id))?.messages).toEqual(thread.messages)
+    await saveChat('/realm', thread)
+    expect((await readChat('/realm', thread.id))?.projectId).toBeUndefined()
+    expect((await readChat('/realm', thread.id))?.messages).toEqual(thread.messages)
     expect(files.has(attachment.path)).toBe(true)
     expect(await api.data.dataset('projects').count()).toBe(0)
     expect(await api.data.dataset('attachment_refs').count()).toBe(1)
@@ -788,9 +788,9 @@ describe('Assistant package persistence', () => {
       await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
       for (const name of ['deleteChat', 'clearChat'] as const) {
         const id = `undo-${name}`
-        await saveChat('/vault', { id, title: 'Fern äöü', createdAt: 1, updatedAt: 2, messages: [{ role: 'user', content: 'Moss\r\nfern' }, { role: 'assistant', content: 'Canopy äöü' }] })
-        await appendMemory('/vault', { id }, { id: 'memory', summary: 'Waters moss', createdAt: 3 })
-        await rebuildChatSearch('/vault')
+        await saveChat('/realm', { id, title: 'Fern äöü', createdAt: 1, updatedAt: 2, messages: [{ role: 'user', content: 'Moss\r\nfern' }, { role: 'assistant', content: 'Canopy äöü' }] })
+        await appendMemory('/realm', { id }, { id: 'memory', summary: 'Waters moss', createdAt: 3 })
+        await rebuildChatSearch('/realm')
         const before = chatFiles(id), baseline = await rows(id)
         expect(before.size).toBeGreaterThanOrEqual(3)
         const result = await Promise.resolve(operationOf(`command.${name}`)(envelope(id), operation())) as { value: unknown; undo: { snapshot: unknown; expectedRevision: string; affectedEntities: string[] } }
@@ -801,11 +801,11 @@ describe('Assistant package persistence', () => {
         expect(await operationOf('command.chat.undo')({ snapshot: result.undo.snapshot, execution: { id: crypto.randomUUID(), correlationId: crypto.randomUUID(), expectedRevision: result.undo.expectedRevision } }, operation())).toBeNull()
         expect(chatFiles(id)).toEqual(before)
         expect(await rows(id)).toEqual(baseline)
-        expect(await readChat('/vault', id)).toMatchObject({ id, messages: [{ content: 'Moss\r\nfern' }, { content: 'Canopy äöü' }] })
+        expect(await readChat('/realm', id)).toMatchObject({ id, messages: [{ content: 'Moss\r\nfern' }, { content: 'Canopy äöü' }] })
         const again = await Promise.resolve(operationOf(`command.${name}`)(envelope(id), operation())) as typeof result
-        await saveChat('/vault', { id: `${id}-other`, title: 'Other', createdAt: 1, updatedAt: 1, messages: [] })
-        if (name === 'clearChat') await renameChat('/vault', id, 'Newer title')
-        else { await api.data.dataset('chat_cleanup').delete({ id }); await saveChat('/vault', { id, title: 'Recreated', createdAt: 5, updatedAt: 5, messages: [] }) }
+        await saveChat('/realm', { id: `${id}-other`, title: 'Other', createdAt: 1, updatedAt: 1, messages: [] })
+        if (name === 'clearChat') await renameChat('/realm', id, 'Newer title')
+        else { await api.data.dataset('chat_cleanup').delete({ id }); await saveChat('/realm', { id, title: 'Recreated', createdAt: 5, updatedAt: 5, messages: [] }) }
         const newer = chatFiles(id)
         await expect(Promise.resolve(operationOf('command.chat.undo')({ snapshot: again.undo.snapshot, execution: { expectedRevision: again.undo.expectedRevision } }, operation()))).rejects.toMatchObject({ code: 'UNDO_CONFLICT_STALE_TARGET', outcome: 'not-applied' })
         expect(chatFiles(id)).toEqual(newer)
@@ -819,7 +819,7 @@ describe('Assistant package persistence', () => {
     const envelope = (id: string) => ({ input: { id }, execution: { id: crypto.randomUUID(), correlationId: crypto.randomUUID() } })
     try {
       await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
-      await saveChat('/vault', { id: 'with-attachment', title: 'Fern', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Moss' }] })
+      await saveChat('/realm', { id: 'with-attachment', title: 'Fern', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Moss' }] })
       await api.data.dataset('attachment_refs').upsert({ attachmentId: crypto.randomUUID(), chatId: 'with-attachment' })
       expect(await operationOf('command.clearChat')(envelope('with-attachment'), operation())).toEqual({ value: null })
       expect(await operationOf('command.deleteChat')(envelope('missing-chat'), operation())).toEqual({ value: null })
@@ -827,11 +827,11 @@ describe('Assistant package persistence', () => {
       expect([...files.keys()].some(file => file.includes('escape'))).toBe(false)
       for (const name of ['deleteChat', 'clearChat']) {
         const id = `rpc-${name}`
-        await saveChat('/vault', { id, title: 'Rpc', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Moss' }] })
+        await saveChat('/realm', { id, title: 'Rpc', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Moss' }] })
         await rpc.handle.mock.calls.find(([method]) => method === `ai.${name}`)![1]({ id })
       }
-      expect(await readChat('/vault', 'rpc-deleteChat')).toBeNull()
-      expect((await readChat('/vault', 'rpc-clearChat'))?.messages).toEqual([])
+      expect(await readChat('/realm', 'rpc-deleteChat')).toBeNull()
+      expect((await readChat('/realm', 'rpc-clearChat'))?.messages).toEqual([])
     } finally { await dispose() }
   })
 
@@ -904,9 +904,9 @@ describe('Assistant package persistence', () => {
     const operationOf = (method: string) => rpc.handleOperation.mock.calls.find(([name]) => name === method)?.[1]
     const conversationRows = async () => Object.fromEntries(await Promise.all(['sessions', 'session_events', 'turn_queue', 'conversation_deletions'].map(async dataset => [dataset, await api.data.dataset(dataset).count({ conversationId: id })])))
     try {
-      await saveChat('/vault', { id, title: 'Farn äöü', createdAt: 1, updatedAt: 2, messages: [{ role: 'user', content: 'Moss\r\nfern' }] })
+      await saveChat('/realm', { id, title: 'Farn äöü', createdAt: 1, updatedAt: 2, messages: [{ role: 'user', content: 'Moss\r\nfern' }] })
       await api.data.transaction([{ dataset: 'instruction_snapshots', operation: 'upsert', values: snapshot('shared-hash', 'other-chat') }])
-      await rebuildChatSearch('/vault')
+      await rebuildChatSearch('/realm')
       expect(operationOf('test.captureSession')).toBeUndefined()
       expect(await rpc.handle.mock.calls.find(([name]) => name === 'test.sealed')![1]({})).toBe(true)
       const before = chatFiles(), search = await api.data.dataset('chat_search').get({ id }), instructions = (await api.data.dataset('instruction_snapshots').query({})).rows
@@ -932,7 +932,7 @@ describe('Assistant package persistence', () => {
     const sealedApi = { ...api, commands: { describe: async (command: string) => ({ id: command, location: 'core' }) } } as unknown as PluginBackendApi
     const dispose = register(sealedApi)
     const operationOf = (method: string) => rpc.handleOperation.mock.calls.find(([name]) => name === method)?.[1]
-    const base = '/vault/.valley/plugins/data/assistant', runs = `${base}/evaluation-runs/fixture`, namespace = 'evaluations.fixture'
+    const base = '/realm/.valley/plugins/data/assistant', runs = `${base}/evaluation-runs/fixture`, namespace = 'evaluations.fixture'
     const tree = () => new Map([...files].filter(([file]) => file.includes('evaluation-runs/')).map(([file, bytes]) => [file, Buffer.from(bytes).toString('base64')]))
     const record = (runId: string) => JSON.stringify({ id: runId, harnessId: 'fixture', status: 'completed' })
     try {
@@ -973,11 +973,11 @@ describe('Assistant package persistence', () => {
 it('hides empty histories without deleting records and keeps queued or attachment-only chats', async () => {
   const { listChats, rebuildChatSearch } = await import('../src/backend/threads')
   const empty = { id: 'empty-draft', title: 'New chat', createdAt: 1, updatedAt: 1, messages: [] }
-  await saveChat('/vault', empty)
-  await saveChat('/vault', { ...empty, configurationRevision: undefined, id: 'queued-draft', pendingMessages: [{ id: 'queued', text: 'Describe moss' }] })
-  await saveChat('/vault', { ...empty, configurationRevision: undefined, id: 'attachment-chat', messages: [{ role: 'user', content: '', attachmentFiles: [{ fileName: 'fern.png', path: 'fern.png', kind: 'image' }] }] })
-  await rebuildChatSearch('/vault')
-  expect((await listChats('/vault')).map(chat => chat.id)).toEqual(expect.arrayContaining(['queued-draft', 'attachment-chat']))
-  expect((await listChats('/vault')).some(chat => chat.id === empty.id)).toBe(false)
-  expect(await readChat('/vault', empty.id)).toMatchObject(JSON.parse(JSON.stringify(empty)))
+  await saveChat('/realm', empty)
+  await saveChat('/realm', { ...empty, configurationRevision: undefined, id: 'queued-draft', pendingMessages: [{ id: 'queued', text: 'Describe moss' }] })
+  await saveChat('/realm', { ...empty, configurationRevision: undefined, id: 'attachment-chat', messages: [{ role: 'user', content: '', attachmentFiles: [{ fileName: 'fern.png', path: 'fern.png', kind: 'image' }] }] })
+  await rebuildChatSearch('/realm')
+  expect((await listChats('/realm')).map(chat => chat.id)).toEqual(expect.arrayContaining(['queued-draft', 'attachment-chat']))
+  expect((await listChats('/realm')).some(chat => chat.id === empty.id)).toBe(false)
+  expect(await readChat('/realm', empty.id)).toMatchObject(JSON.parse(JSON.stringify(empty)))
 })

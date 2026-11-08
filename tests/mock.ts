@@ -64,9 +64,9 @@ export function createMockValleyApi(options: MockOptions = {}) {
       backend: { ...mock.api.backend, call: (async (method: string, payload: unknown) => {
         if (method === 'session.snapshot') return null
         if (method === 'projects.request' && (payload as { method?: string })?.method === 'execution') {
-          const mode = guardPolicy.dangerousMode.enabled ? 'full' : 'vault'
-          const root = { id: '00000000-0000-4000-8000-000000000001', projectId: `access-${mode}`, path: mode === 'full' ? '/' : '/vault', name: mode }
-          return { mode, root, roots: [root], cwd: '/vault', home: '/fixture-home' }
+          const mode = guardPolicy.dangerousMode.enabled ? 'full' : 'realm'
+          const root = { id: '00000000-0000-4000-8000-000000000001', projectId: `access-${mode}`, path: mode === 'full' ? '/' : '/realm', name: mode }
+          return { mode, root, roots: [root], cwd: '/realm', home: '/fixture-home' }
         }
         return mock.api.backend.call(method, payload)
       }) as typeof mock.api.backend.call },

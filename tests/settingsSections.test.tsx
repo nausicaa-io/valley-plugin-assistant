@@ -358,10 +358,10 @@ describe('assistant settings — chat pane', () => {
     expect(field).toHaveValue('meadow/images')
   })
 
-  it('reads the preferences once more, not once per change, for a burst of vault changes', async () => {
+  it('reads the preferences once more, not once per change, for a burst of realm changes', async () => {
     const mock = createMockValleyApi()
     const changed: Array<() => void> = []
-    vi.spyOn(mock.api.vault, 'onChanged').mockImplementation(listener => { changed.push(listener as () => void); return () => {} })
+    vi.spyOn(mock.api.realm, 'onChanged').mockImplementation(listener => { changed.push(listener as () => void); return () => {} })
     initRuntime(mock.api)
     render(<Settings section="chat" />)
     await screen.findByRole('textbox', { name: 'Attachment folder' })

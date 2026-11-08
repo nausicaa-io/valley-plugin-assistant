@@ -79,13 +79,13 @@ function merge(target, source, label) {
   return target
 }
 
-export function prepareTransfer({ vaultRoot, userData, backupDirectory, codec }) {
-  const vault = safe(vaultRoot), device = safe(userData), backup = safe(backupDirectory)
-  if (backup === vault || backup.startsWith(vault + path.sep) || backup === device || backup.startsWith(device + path.sep)) throw new Error('Backup must be outside the vault and device profile')
+export function prepareTransfer({ realmRoot, userData, backupDirectory, codec }) {
+  const realm = safe(realmRoot), device = safe(userData), backup = safe(backupDirectory)
+  if (backup === realm || backup.startsWith(realm + path.sep) || backup === device || backup.startsWith(device + path.sep)) throw new Error('Backup must be outside the realm and device profile')
   if (exists(path.join(backup, 'plan.json'))) throw new Error('This backup already contains a transfer; apply or resume it')
-  const app = json(path.join(vault, '.valley/settings/app.json'), {})
-  if (!/^[a-f0-9-]{36}$/.test(app.vaultId ?? '')) throw new Error('Complete the core storage-layout transfer first')
-  const old = path.join(vault, '.valley/assistant'), home = path.join(vault, '.valley/plugins/data/assistant')
+  const app = json(path.join(realm, '.valley/settings/app.json'), {})
+  if (!/^[a-f0-9-]{36}$/.test(app.realmId ?? '')) throw new Error('Complete the core storage-layout transfer first')
+  const old = path.join(realm, '.valley/assistant'), home = path.join(realm, '.valley/plugins/data/assistant')
   const marker = path.join(home, 'transfer-completed.json')
   if (exists(marker)) throw new Error('Assistant ownership was already transferred')
   const sources = new Map(), outputs = new Map(), removals = new Set(), unresolved = [], moves = new Map()
@@ -104,10 +104,10 @@ export function prepareTransfer({ vaultRoot, userData, backupDirectory, codec })
     const bytes = capture(source)
     if (!bytes) return
     output(destination, bytes); removals.add(source)
-    moves.set(path.relative(vault, source).split(path.sep).join('/'), path.relative(vault, destination).split(path.sep).join('/'))
+    moves.set(path.relative(realm, source).split(path.sep).join('/'), path.relative(realm, destination).split(path.sep).join('/'))
   }
   const tree = (from, to) => { for (const file of files(from)) move(file, path.join(to, path.relative(from, file))) }
-  const connectionsFile = path.join(old, 'assistant.json'), coreConnections = path.join(vault, '.valley/ai/connections.json')
+  const connectionsFile = path.join(old, 'assistant.json'), coreConnections = path.join(realm, '.valley/ai/connections.json')
   const legacyConnections = json(connectionsFile, { connections: [] })
   const emptyProviderDefaults = Object.entries(legacyConnections).every(([key, value]) => ['baseUrls', 'models'].includes(key) && value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)
   const connections = legacyConnections.connections ?? (emptyProviderDefaults ? [] : undefined)
@@ -128,16 +128,16 @@ export function prepareTransfer({ vaultRoot, userData, backupDirectory, codec })
   for (const file of files(providerRoot)) {
     capture(file)
     if ([...retiredProviders].some(directory => file.startsWith(directory + path.sep))) removals.add(file)
-    else move(file, path.join(vault, '.valley/ai/providers', path.relative(providerRoot, file)))
+    else move(file, path.join(realm, '.valley/ai/providers', path.relative(providerRoot, file)))
   }
   const providerLock = path.join(old, 'providers.lock.json')
   if (exists(providerLock)) { capture(providerLock); removals.add(providerLock) }
   if (exists(connectionsFile)) { capture(connectionsFile); removals.add(connectionsFile); output(coreConnections, encoded([...combined.values()]), true) }
-  const credentialRoot = path.join(device, 'vaults', app.vaultId, 'credentials')
+  const credentialRoot = path.join(device, 'realms', app.realmId, 'credentials')
   for (const [name, target, channel] of [['provider-secrets.json', path.join(credentialRoot, 'ai.json'), false], ['secrets.json', path.join(credentialRoot, 'plugin/assistant/credentials.json'), true]]) {
     const source = path.join(old, name)
     const accountSource = path.join(credentialRoot, 'accounts.json')
-    const accountConfig = path.join(vault, '.valley/accounts/connections.json')
+    const accountConfig = path.join(realm, '.valley/accounts/connections.json')
     const accounts = channel ? [] : (json(accountConfig, {}).accounts ?? []).filter(account => account.kind === 'api-key' && [...combined.values()].some(connection => connection.id === account.id && connection.provider === account.provider))
     if (!exists(source) && !accounts.length) continue
     capture(source); capture(target)
@@ -169,12 +169,12 @@ export function prepareTransfer({ vaultRoot, userData, backupDirectory, codec })
     const ledger = { ...legacy, entries: legacy.entries.map((entry, index) => ({ ...entry, requestId: entry.requestId ?? `legacy-${hash(bytes).slice(0, 16)}-${index}`, pluginId: 'assistant', operation: 'legacy.chat', connectionId: entry.connectionId ?? entry.provider, status: 'completed' })) }
     output(usageTarget, encoded(encryptMap({ ...current, ledger: JSON.stringify(ledger) }, codec)), true); removals.add(usageSource)
   }
-  move(path.join(old, 'guards.json'), path.join(vault, '.valley/security/guards.json'))
-  move(path.join(old, 'guard-audit.jsonl'), path.join(vault, '.valley/security/guard-audit.jsonl'))
+  move(path.join(old, 'guards.json'), path.join(realm, '.valley/security/guards.json'))
+  move(path.join(old, 'guard-audit.jsonl'), path.join(realm, '.valley/security/guard-audit.jsonl'))
   for (const [from, to] of [['rules', 'rules'], ['runtime', 'runtime'], ['harness', 'evaluations'], ['harness-runs', 'evaluation-runs']]) tree(path.join(old, from), path.join(home, to))
   move(path.join(old, 'harness-settings.json'), path.join(home, 'evaluation-settings.json'))
   move(path.join(old, 'channels.json'), path.join(home, 'channels.json'))
-  const chorus = path.join(vault, 'Meadow/Chorus')
+  const chorus = path.join(realm, 'Meadow/Chorus')
   tree(path.join(chorus, 'Personalities'), path.join(home, 'personalities'))
   tree(path.join(chorus, 'Toolbox'), path.join(home, 'toolbox'))
   move(path.join(chorus, 'commands.json'), path.join(home, 'commands.json'))
@@ -185,7 +185,7 @@ export function prepareTransfer({ vaultRoot, userData, backupDirectory, codec })
     if (chats.has(meta.id)) throw new Error('Duplicate legacy conversation ID')
     const from = path.dirname(file), to = meta.source && meta.channelId && meta.chatRef ? path.join(home, 'channels', meta.channelId, meta.id) : path.join(home, 'chats', meta.id)
     const link = { url: buildPluginOpenUrl('assistant', { chatId: meta.id }), title: meta.title || meta.id }
-    for (const directory of [from, to]) for (const name of ['', 'thread.jsonl', 'settings.json']) chatLinks.set(path.relative(vault, path.join(directory, name)).split(path.sep).join('/'), link)
+    for (const directory of [from, to]) for (const name of ['', 'thread.jsonl', 'settings.json']) chatLinks.set(path.relative(realm, path.join(directory, name)).split(path.sep).join('/'), link)
     chats.set(meta.id, to); tree(from, to)
     const transcript = path.join(to, 'thread.jsonl'), bytes = outputs.get(transcript)
     if (!bytes) continue
@@ -195,8 +195,8 @@ export function prepareTransfer({ vaultRoot, userData, backupDirectory, codec })
       for (const item of message.attachments ?? []) {
         if (typeof item.path !== 'string') { unresolved.push({ chatId: meta.id, message: index, reason: 'Attachment has no source path; files preserved' }); continue }
         const relative = item.path.replace(/\\/g, '/')
-        if (path.isAbsolute(relative) || relative.split('/').includes('..')) { unresolved.push({ chatId: meta.id, message: index, reason: 'Attachment path is outside the vault; preserved' }); continue }
-        const source = safe(path.join(vault, relative))
+        if (path.isAbsolute(relative) || relative.split('/').includes('..')) { unresolved.push({ chatId: meta.id, message: index, reason: 'Attachment path is outside the realm; preserved' }); continue }
+        const source = safe(path.join(realm, relative))
         if (!exists(source) || !fs.statSync(source).isFile()) { unresolved.push({ chatId: meta.id, message: index, path: relative, reason: 'Attachment source is unavailable' }); continue }
         let record = attachments.get(relative)
         if (!record) { record = { id: randomUUID(), path: relative, fileName: item.fileName ?? path.basename(relative), mime: item.mime ?? '', kind: item.kind ?? 'file', owned: false, sha256: hash(capture(source)), state: 'ready', createdAt: Number(meta.createdAt) || 0 }; attachments.set(relative, record) }
@@ -224,14 +224,14 @@ export function prepareTransfer({ vaultRoot, userData, backupDirectory, codec })
     return text
   }
   const rewriteValues = value => typeof value === 'string' ? rewrite(value) : Array.isArray(value) ? value.map(rewriteValues) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, value]) => [key, rewriteValues(value)])) : value
-  for (const [file, bytes] of outputs) if (/\.(?:jsonl?|md)$/.test(file) && file.startsWith(vault + path.sep)) {
+  for (const [file, bytes] of outputs) if (/\.(?:jsonl?|md)$/.test(file) && file.startsWith(realm + path.sep)) {
     const text = bytes.toString()
     const updated = file.endsWith('.jsonl') ? text.split(/\r?\n/).filter(Boolean).map(line => JSON.stringify(rewriteValues(JSON.parse(line)))).join('\n') + (text.trim() ? '\n' : '') : file.endsWith('.json') ? JSON.stringify(rewriteValues(JSON.parse(text)), null, 2) + '\n' : rewrite(text)
     outputs.set(file, Buffer.from(updated))
   }
-  for (const entry of fs.readdirSync(vault, { withFileTypes: true })) {
+  for (const entry of fs.readdirSync(realm, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || blocked(entry.name)) continue
-    const entryPath = path.join(vault, entry.name)
+    const entryPath = path.join(realm, entry.name)
     const candidates = entry.isDirectory() ? files(entryPath) : entry.isFile() ? [entryPath] : []
     for (const file of candidates) if (/\.md$/i.test(file) && !removals.has(file)) {
       const text = fs.readFileSync(safe(file), 'utf8'), updated = rewrite(text)
@@ -240,14 +240,14 @@ export function prepareTransfer({ vaultRoot, userData, backupDirectory, codec })
   }
   const records = { version: 1, attachments: [...attachments.values()].map(record => {
     const transferred = moves.get(record.path)
-    return transferred ? { ...record, path: transferred, sha256: hash(outputs.get(path.join(vault, transferred))) } : record
+    return transferred ? { ...record, path: transferred, sha256: hash(outputs.get(path.join(realm, transferred))) } : record
   }), references }
   output(path.join(home, 'transfer-records.json'), encoded(records))
   output(path.join(home, 'transfer-report.json'), encoded({ version: 1, conversations: chats.size, unresolved }))
   const id = randomUUID()
   output(marker, encoded({ version: 1, id, backupDirectory: backup }))
   fs.mkdirSync(backup, { recursive: true, mode: 0o700 })
-  const plan = { version: 1, id, vaultRoot: vault, userData: device, marker, sources: [], writes: [], removals: [...removals], unresolved, state: 'prepared' }
+  const plan = { version: 1, id, realmRoot: realm, userData: device, marker, sources: [], writes: [], removals: [...removals], unresolved, state: 'prepared' }
   let index = 0
   for (const [file, bytes] of sources) {
     const saved = `source/${index++}`
@@ -298,11 +298,11 @@ async function main() {
     if (!args.backup) throw new Error('Pass --backup=/absolute/recovery/directory')
     if (args.apply) console.log(JSON.stringify(applyTransfer(args.backup)))
     else {
-      if (!args.vault || !args['user-data']) throw new Error('Pass --vault and --user-data explicitly; keep Valley closed')
+      if (!args.realm || !args['user-data']) throw new Error('Pass --realm and --user-data explicitly; keep Valley closed')
       const { app, safeStorage } = await import('electron')
       app.setName('Valley'); app.setPath('userData', safe(args['user-data'])); await app.whenReady()
       if (!safeStorage.isEncryptionAvailable()) throw new Error('OS secure storage is unavailable')
-      console.log(JSON.stringify(prepareTransfer({ vaultRoot: args.vault, userData: args['user-data'], backupDirectory: args.backup, codec: { encrypt: value => safeStorage.encryptString(value), decrypt: bytes => safeStorage.decryptString(bytes) } })))
+      console.log(JSON.stringify(prepareTransfer({ realmRoot: args.realm, userData: args['user-data'], backupDirectory: args.backup, codec: { encrypt: value => safeStorage.encryptString(value), decrypt: bytes => safeStorage.decryptString(bytes) } })))
       app.quit()
     }
   } catch (error) { console.error(error.message); process.exitCode = 1; if (process.versions.electron) (await import('electron')).app.exit(1) }

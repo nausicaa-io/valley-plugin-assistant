@@ -12,7 +12,7 @@ const tool = (api: ReturnType<typeof createMockValleyApi>['api'], name: string) 
   buildTools(api).find((candidate) => candidate.name === name)!
 
 describe('assistant tools', () => {
-  it('reads and searches neutral vault fixtures through host APIs', async () => {
+  it('reads and searches neutral realm fixtures through host APIs', async () => {
     const entries = [
       { title: 'Fern survey', relPath: 'Plants/fern-survey.md' },
       { title: 'Mushroom atlas', relPath: 'Fungi/atlas.md' }
@@ -32,7 +32,7 @@ describe('assistant tools', () => {
 
     expect(await tool(mock.api, 'read_file').run({ path: 'Plants/fern-survey.md' }))
       .toMatchObject({ text: '# Fern survey', output: '# Fern survey' })
-    const found = await tool(mock.api, 'search_vault').run({ query: 'fern' })
+    const found = await tool(mock.api, 'search_realm').run({ query: 'fern' })
     expect(found).toContain('Plants/fern-survey.md')
     expect(found).not.toContain('Fungi/atlas.md')
   })
@@ -64,7 +64,7 @@ describe('assistant tools', () => {
     await read.run({ path: 'Note.md' }, { conversationId: 'one' })
     expect(await write.run({ path: 'Note.md', content: 'Wrong conversation' }, { conversationId: 'two' })).toContain('Read Note.md')
     expect(await write.run({ path: 'Note.md', content: 'Approved edit' }, { conversationId: 'one' })).toContain('Wrote Note.md')
-    expect(await mock.api.vault.readFile('Note.md')).toBe('Approved edit')
+    expect(await mock.api.realm.readFile('Note.md')).toBe('Approved edit')
     expect(mock.driverCalls).toContainEqual(expect.objectContaining({ driver: 'notes', method: 'writeMarkdownGuarded', payload: expect.objectContaining({ expected: expect.objectContaining({ hash: expect.any(String) }) }) }))
   })
 
@@ -77,17 +77,17 @@ describe('assistant tools', () => {
     const output = await read.run({ path: 'Data.txt', maxChars: 20 })
     expect(output).toMatchObject({ output: source })
     expect((output as { text: string }).text.length).toBeLessThan(source.length)
-    await mock.api.vault.writeFile('Data.txt', 'Newer human edits')
+    await mock.api.realm.writeFile('Data.txt', 'Newer human edits')
     expect(await write.run({ path: 'Data.txt', content: 'Stale agent edit' })).toContain('changed')
     expect(await write.run({ path: 'Data.txt', content: 'Retry' })).toContain('Read Data.txt')
-    expect(await mock.api.vault.readFile('Data.txt')).toBe('Newer human edits')
+    expect(await mock.api.realm.readFile('Data.txt')).toBe('Newer human edits')
     expect(mock.driverCalls.filter(call => call.method === 'writeFileGuarded')).toHaveLength(0)
   })
 
-  it('does not bypass denied driver reads or guarded writes with vault capability calls', async () => {
+  it('does not bypass denied driver reads or guarded writes with realm capability calls', async () => {
     const mock = createMockValleyApi({ files: { 'Note.md': 'Original' } })
-    const vaultRead = vi.spyOn(mock.api.vault, 'readTextDocument')
-    const vaultWrite = vi.spyOn(mock.api.vault, 'writeTextDocumentGuarded')
+    const realmRead = vi.spyOn(mock.api.realm, 'readTextDocument')
+    const realmWrite = vi.spyOn(mock.api.realm, 'writeTextDocumentGuarded')
     const readDriver = vi.spyOn(mock.api.drivers.files, 'readTextDocument').mockResolvedValueOnce({ ok: false, error: 'Blocked by Guards' })
     const tools = buildTools(mock.api)
     const read = tools.find(tool => tool.name === 'read_file')!
@@ -98,9 +98,9 @@ describe('assistant tools', () => {
     const guarded = vi.spyOn(mock.api.drivers.files, 'writeTextDocumentGuarded').mockResolvedValue({ ok: false, error: 'Blocked by Guards' })
     expect(await write.run({ path: 'Note.md', content: 'Denied' })).toContain('Blocked by Guards')
     expect(guarded).toHaveBeenCalledOnce()
-    expect(vaultRead).not.toHaveBeenCalled()
-    expect(vaultWrite).not.toHaveBeenCalled()
-    expect(await mock.api.vault.readFile('Note.md')).toBe('Original')
+    expect(realmRead).not.toHaveBeenCalled()
+    expect(realmWrite).not.toHaveBeenCalled()
+    expect(await mock.api.realm.readFile('Note.md')).toBe('Original')
   })
 
   it('reports a committed write with newer editor conflict and requires another read', async () => {

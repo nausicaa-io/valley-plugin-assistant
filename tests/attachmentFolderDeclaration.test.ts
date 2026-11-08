@@ -11,7 +11,7 @@ describe('attachment folder declaration', () => {
 
   it('declares the folder so core can validate it without mounting the pane', () => {
     expect(field).toBeDefined()
-    expect(field?.validate).toBe('vault-folder')
+    expect(field?.validate).toBe('realm-folder')
     expect(field?.section).toBe('chat')
   })
 

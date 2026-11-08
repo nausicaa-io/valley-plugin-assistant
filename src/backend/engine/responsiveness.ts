@@ -5,7 +5,7 @@ export function isSimpleLocalAction(turn: TurnSubmission | undefined, planning: 
   if (!turn || planning || turn.attachments?.length || turn.callbackData) return false
   const text = turn.text.trim()
   if (text.length > 240 || /[\n\r;`]|\b(?:then|and|after|before|plan|research|implement|code|script|terminal|command|explain|quote|example|if|while|until)\b/i.test(text)) return false
-  return /^(?:please\s+)?(?:open|close|show|read|list|find|search|create|write|append|rename|move|copy|delete|remove)\s+[^\s].*$/i.test(text) && /\b(?:file|folder|note|vault|tab|view|plugin|app)\b|\S+\.[a-z\d]{1,8}\b/i.test(text)
+  return /^(?:please\s+)?(?:open|close|show|read|list|find|search|create|write|append|rename|move|copy|delete|remove)\s+[^\s].*$/i.test(text) && /\b(?:file|folder|note|realm|tab|view|plugin|app)\b|\S+\.[a-z\d]{1,8}\b/i.test(text)
 }
 
 export interface TurnProgress {

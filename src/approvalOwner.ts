@@ -36,7 +36,7 @@ export function createApprovalOwner(api: ValleyPluginApi, ports: {
   audit(entry: GuardAuditEntry): void
 }) {
   const text = createUiText(api)
-  const root = api.getState().vault?.path ?? null
+  const root = api.getState().realm?.path ?? null
   const pending = new Map<string, Entry>()
   const allocations = new Set<Entry>()
   const channelPending = new Map<string, string>()
@@ -49,7 +49,7 @@ export function createApprovalOwner(api: ValleyPluginApi, ports: {
   let disposal: Promise<void> | undefined
   const active = (): boolean => {
     if (closed || paused || !ports.active()) return false
-    try { return (api.getState().vault?.path ?? null) === root } catch { return false }
+    try { return (api.getState().realm?.path ?? null) === root } catch { return false }
   }
   const tracked = <T,>(task: Promise<T>): Promise<T> => {
     work.add(task)
@@ -170,7 +170,7 @@ export function createApprovalOwner(api: ValleyPluginApi, ports: {
     }
   }
   const offState = api.subscribe(() => {
-    try { if ((api.getState().vault?.path ?? null) === root) return } catch {}
+    try { if ((api.getState().realm?.path ?? null) === root) return } catch {}
     closed = true
     pause()
   })

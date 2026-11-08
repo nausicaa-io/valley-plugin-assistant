@@ -52,7 +52,7 @@ interface ChannelConfig {
   enabled: boolean
   /** Default personality (profile) id for this connection's chats. */
   defaultProfile?: string
-  /** Vault-relative path to a markdown system-prompt file used directly by this connection. */
+  /** Realm-relative path to a markdown system-prompt file used directly by this connection. */
   instructionsPath?: string
   /** Optional per-channel routing override (the `channel` layer in routing precedence). */
   defaultHarness?: import('../../types').HarnessId
@@ -89,8 +89,8 @@ export interface ChannelConfigPatch {
 
 type ChannelFactory = (id: string, name: string) => MessagingChannel
 
-function configPath(vaultRoot: string): string {
-  return path.join(assistantDir(vaultRoot), 'channels.json')
+function configPath(realmRoot: string): string {
+  return path.join(assistantDir(realmRoot), 'channels.json')
 }
 
 function newInstanceId(type: string): string {
@@ -126,17 +126,17 @@ class ChannelManager {
     this.actions = new ChannelActions(runtime.repository)
     this.mediaQueue = new InboundMediaQueue(runtime.repository, {
       download: async (id, media, signal) => {
-        const config = (await this.readConfig('/vault'))[id]
+        const config = (await this.readConfig('/realm'))[id]
         if (!config?.enabled) throw new Error('Channel is disabled')
-        const token = await this.credential('/vault', id)
+        const token = await this.credential('/realm', id)
         if (!token) throw new Error('Channel credential is unavailable')
-        const maxBytes = Math.min((await effectiveSettings('/vault')).importMaxBytes, media.provider === 'telegram' ? 20 * 1024 * 1024 : channelCapabilities.whatsapp.media?.[media.metadata.media]?.maxBytes ?? 16 * 1024 * 1024)
+        const maxBytes = Math.min((await effectiveSettings('/realm')).importMaxBytes, media.provider === 'telegram' ? 20 * 1024 * 1024 : channelCapabilities.whatsapp.media?.[media.metadata.media]?.maxBytes ?? 16 * 1024 * 1024)
         if (media.provider === 'telegram' && config.type === 'telegram') return { response: await openTelegramFile(token, media.mediaId, signal), fileName: media.fileName, mime: media.mime, maxBytes }
         if (media.provider === 'whatsapp' && config.type === 'whatsapp') return { ...await openWhatsAppMedia(token, config.graphVersion ?? DEFAULT_WHATSAPP_GRAPH_VERSION, media, signal), maxBytes }
         throw new Error('Media provider does not match the connection')
       },
       receive: async (id, message) => {
-        const config = (await this.readConfig('/vault'))[id]
+        const config = (await this.readConfig('/realm'))[id]
         if (!config?.enabled || !config.allowFrom.some(entry => entry.trim() === message.chatRef.trim())) throw new Error('Sender is no longer allowed')
         if (message.data?.startsWith('choice:')) {
           if (!message.senderId) throw new Error('Configuration choice has no authenticated sender')
@@ -156,7 +156,7 @@ class ChannelManager {
       error: (id, error) => { const channel = this.instances.get(id); if (channel) channel.lastError = error; emitDriverEvent('channels', 'ingestion.failed', { channelId: id, error }); emitDriverEvent('channels', 'channels.changed', {}) },
       // dispatch only reaches allowed recipients, so a sender who is not allowed gets no reply.
       failed: async (id, message, error) => {
-        const config = (await this.readConfig('/vault'))[id]
+        const config = (await this.readConfig('/realm'))[id]
         if (config?.type !== 'telegram' && config?.type !== 'whatsapp') return
         await this.dispatch({ kind: config.type, conversationId: `channel:${id}:${message.chatRef}`, channelId: id, chatRef: message.chatRef, topicId: message.topicId, chatType: message.chatType, ...(message.providerMessageId && !message.data ? { replyToMessageId: message.providerMessageId } : {}) }, { type: 'text', text: `This message failed and was not processed: ${error}`, format: 'plain' })
       }
@@ -183,9 +183,9 @@ class ChannelManager {
     this.endpointHosts.set(type, [...hosts])
   }
 
-  private async readLegacyConfig(vaultRoot: string, api: ConfigurationApi = backendApi()): Promise<ChannelsFile> {
+  private async readLegacyConfig(realmRoot: string, api: ConfigurationApi = backendApi()): Promise<ChannelsFile> {
     try {
-      const parsed = JSON.parse(await fs.readFile(configPath(vaultRoot), 'utf8', api)) as unknown
+      const parsed = JSON.parse(await fs.readFile(configPath(realmRoot), 'utf8', api)) as unknown
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
       const file: ChannelsFile = {}
       for (const [id, raw] of Object.entries(parsed as Record<string, unknown>)) {
@@ -216,8 +216,8 @@ class ChannelManager {
     }
   }
 
-  private async readConfig(vaultRoot: string, api: ConfigurationApi = backendApi()): Promise<ChannelsFile> {
-    return readChannelConfigurations(vaultRoot, await this.readLegacyConfig(vaultRoot, api), api)
+  private async readConfig(realmRoot: string, api: ConfigurationApi = backendApi()): Promise<ChannelsFile> {
+    return readChannelConfigurations(realmRoot, await this.readLegacyConfig(realmRoot, api), api)
   }
 
   private runtimeConfig(cfg: ChannelConfig): ChannelRuntimeConfig {
@@ -230,43 +230,43 @@ class ChannelManager {
     }
   }
 
-  async credential(vaultRoot: string, id: string, name?: string, api: OwnerApi = backendApi()): Promise<string | null> {
-    const config = (await this.readConfig(vaultRoot, api))[id]
+  async credential(realmRoot: string, id: string, name?: string, api: OwnerApi = backendApi()): Promise<string | null> {
+    const config = (await this.readConfig(realmRoot, api))[id]
     if (!config) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    return getCredential(vaultRoot, name ? channelSecretKey(id, name) : channelKey(id), this.endpoints(config.type), api)
+    return getCredential(realmRoot, name ? channelSecretKey(id, name) : channelKey(id), this.endpoints(config.type), api)
   }
   endpoints(type: string): Array<{ host: string; port: number; security: 'tls' }> {
     const hosts = this.endpointHosts.get(type) ?? []
     if (!hosts.length) throw new Error(t('assistant.backend.unknownChannelType', { value: type }))
     return hosts.map((host) => ({ host, port: 443, security: 'tls' }))
   }
-  async credentialEndpoints(vaultRoot: string, id: string) {
-    const config = (await this.readConfig(vaultRoot))[id]
+  async credentialEndpoints(realmRoot: string, id: string) {
+    const config = (await this.readConfig(realmRoot))[id]
     if (!config) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
     return this.endpoints(config.type)
   }
 
-  private async channelSecrets(vaultRoot: string, id: string, cfg: ChannelConfig): Promise<Record<string, string | null>> {
+  private async channelSecrets(realmRoot: string, id: string, cfg: ChannelConfig): Promise<Record<string, string | null>> {
     if (cfg.type !== 'whatsapp') return {}
     return {
-      verifyToken: await this.credential(vaultRoot, id, 'verifyToken'),
-      appSecret: await this.credential(vaultRoot, id, 'appSecret')
+      verifyToken: await this.credential(realmRoot, id, 'verifyToken'),
+      appSecret: await this.credential(realmRoot, id, 'appSecret')
     }
   }
 
-  private async isConfigured(vaultRoot: string, id: string, cfg: ChannelConfig, api: OwnerApi = backendApi()): Promise<boolean> {
-    const hasToken = await hasSecret(vaultRoot, channelKey(id), api)
+  private async isConfigured(realmRoot: string, id: string, cfg: ChannelConfig, api: OwnerApi = backendApi()): Promise<boolean> {
+    const hasToken = await hasSecret(realmRoot, channelKey(id), api)
     if (cfg.type !== 'whatsapp') return hasToken
     return Boolean(
       hasToken &&
       cfg.phoneNumberId?.trim() &&
-      await hasSecret(vaultRoot, channelSecretKey(id, 'verifyToken'), api) &&
-      await hasSecret(vaultRoot, channelSecretKey(id, 'appSecret'), api)
+      await hasSecret(realmRoot, channelSecretKey(id, 'verifyToken'), api) &&
+      await hasSecret(realmRoot, channelSecretKey(id, 'appSecret'), api)
     )
   }
 
-  private async writeConfig(vaultRoot: string, file: ChannelsFile, expectedRevisions: Record<string, number>): Promise<void> {
-    await writeChannelConfigurations(vaultRoot, file, expectedRevisions)
+  private async writeConfig(realmRoot: string, file: ChannelsFile, expectedRevisions: Record<string, number>): Promise<void> {
+    await writeChannelConfigurations(realmRoot, file, expectedRevisions)
   }
 
   /**
@@ -274,9 +274,9 @@ class ChannelManager {
    * for every configured instance whose type has a factory, drop instances no
    * longer in config (stopping them first), and keep display names in step.
    */
-  private async ensureInstances(vaultRoot: string): Promise<ChannelsFile> {
+  private async ensureInstances(realmRoot: string): Promise<ChannelsFile> {
     const version = this.generation
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     if (version !== this.generation) return {}
     for (const [id, cfg] of Object.entries(file)) {
       const factory = this.factories.get(cfg.type)
@@ -294,8 +294,8 @@ class ChannelManager {
     return file
   }
 
-  async reconcileConfiguration(vaultRoot: string, previous: Record<string, object>, api: ConfigurationApi): Promise<{ state: 'applied' | 'deferred'; connectionIds: string[]; reason?: string }> {
-    const file = await readChannelConfigurations<ChannelsFile>(vaultRoot, {}, api)
+  async reconcileConfiguration(realmRoot: string, previous: Record<string, object>, api: ConfigurationApi): Promise<{ state: 'applied' | 'deferred'; connectionIds: string[]; reason?: string }> {
+    const file = await readChannelConfigurations<ChannelsFile>(realmRoot, {}, api)
     const deferred: string[] = []
     for (const id of new Set([...Object.keys(previous), ...Object.keys(file)])) {
       if (JSON.stringify(previous[id]) === JSON.stringify(file[id])) continue
@@ -321,22 +321,22 @@ class ChannelManager {
   }
 
   /** Start every enabled instance that has a token and isn't already running. */
-  async ensureStarted(vaultRoot: string): Promise<void> {
+  async ensureStarted(realmRoot: string): Promise<void> {
     const version = this.generation
-    const file = await this.ensureInstances(vaultRoot)
+    const file = await this.ensureInstances(realmRoot)
     for (const [id, channel] of this.instances) {
       const cfg = file[id]
       if (cfg?.enabled && !channel.running) {
-        const token = await this.credential(vaultRoot, id)
-        if (token && await this.isConfigured(vaultRoot, id, cfg)) await this.startChannel(vaultRoot, channel, token, cfg, version)
+        const token = await this.credential(realmRoot, id)
+        if (token && await this.isConfigured(realmRoot, id, cfg)) await this.startChannel(realmRoot, channel, token, cfg, version)
       }
       if (channel.running) this.deferredConfiguration.delete(id)
     }
   }
 
-  private async startChannel(vaultRoot: string, channel: MessagingChannel, token: string, cfg: ChannelConfig, version: number): Promise<void> {
+  private async startChannel(realmRoot: string, channel: MessagingChannel, token: string, cfg: ChannelConfig, version: number): Promise<void> {
     const owner = backendApi()
-    const secrets = await this.channelSecrets(vaultRoot, channel.id, cfg)
+    const secrets = await this.channelSecrets(realmRoot, channel.id, cfg)
     const current = (): boolean => version === this.generation && backendApi() === owner && this.instances.get(channel.id) === channel
     if (!current()) return
     channel.start({
@@ -377,7 +377,7 @@ class ChannelManager {
       },
       saveInbound: (download) => {
         if (!current()) return Promise.reject(new Error('Channel session is no longer active'))
-        return withBackgroundOperation(vaultRoot, () => this.saveInbound(vaultRoot, channel.id, download))
+        return withBackgroundOperation(realmRoot, () => this.saveInbound(realmRoot, channel.id, download))
       }
     })
     const registration = channel.registerCommands?.(token, botCommands())
@@ -392,12 +392,12 @@ class ChannelManager {
     return { id: attachment.id!, path: attachment.path }
   }
 
-  async list(vaultRoot: string, api?: OwnerApi): Promise<ChannelInfo[]> { return (await this.listSnapshot(vaultRoot, api)).channels }
+  async list(realmRoot: string, api?: OwnerApi): Promise<ChannelInfo[]> { return (await this.listSnapshot(realmRoot, api)).channels }
 
-  async listSnapshot(vaultRoot: string, api?: OwnerApi): Promise<ChannelsInfo> {
-    if (!api) await this.ensureStarted(vaultRoot)
+  async listSnapshot(realmRoot: string, api?: OwnerApi): Promise<ChannelsInfo> {
+    if (!api) await this.ensureStarted(realmRoot)
     const owner = api ?? backendApi()
-    const file = await this.readConfig(vaultRoot, owner)
+    const file = await this.readConfig(realmRoot, owner)
     const out: ChannelInfo[] = []
     for (const [id, cfg] of Object.entries(file)) {
       const channel = this.instances.get(id) ?? { type: cfg.type, displayName: cfg.name, running: false, connected: false, lastError: undefined }
@@ -408,7 +408,7 @@ class ChannelManager {
         type: channel.type,
         name: channel.displayName,
         displayName: channel.displayName,
-        configured: cfg ? await this.isConfigured(vaultRoot, id, cfg, owner) : false,
+        configured: cfg ? await this.isConfigured(realmRoot, id, cfg, owner) : false,
         running: channel.running,
         connected: Boolean(channel.running && channel.connected && !channel.lastError),
         allowFrom: cfg?.allowFrom ?? [],
@@ -431,10 +431,10 @@ class ChannelManager {
   }
 
   /** Create a new instance of `type` with a display name; returns its id. */
-  async add(vaultRoot: string, type: string, name: string, expectedRevisions: Record<string, number>): Promise<string> {
+  async add(realmRoot: string, type: string, name: string, expectedRevisions: Record<string, number>): Promise<string> {
     if (!this.factories.has(type)) throw new Error(t('assistant.backend.unknownChannelType', { value: type }))
     const id = newInstanceId(type)
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     file[id] = {
       type,
       name: name.trim() || capitalize(type),
@@ -442,42 +442,42 @@ class ChannelManager {
       enabled: false,
       ...(type === 'whatsapp' ? { graphVersion: DEFAULT_WHATSAPP_GRAPH_VERSION, webhookPort: DEFAULT_WHATSAPP_WEBHOOK_PORT } : {})
     }
-    await this.writeConfig(vaultRoot, file, expectedRevisions)
-    await this.ensureInstances(vaultRoot)
+    await this.writeConfig(realmRoot, file, expectedRevisions)
+    await this.ensureInstances(realmRoot)
     return id
   }
 
   /** Permanently remove an instance: stop it, drop its config entry + token. */
-  async remove(vaultRoot: string, id: string, expectedRevisions: Record<string, number>): Promise<void> {
-    const file = await this.readConfig(vaultRoot)
+  async remove(realmRoot: string, id: string, expectedRevisions: Record<string, number>): Promise<void> {
+    const file = await this.readConfig(realmRoot)
     if (file[id]) {
       delete file[id]
-      await this.writeConfig(vaultRoot, file, expectedRevisions)
+      await this.writeConfig(realmRoot, file, expectedRevisions)
     }
     await this.instances.get(id)?.stop()
     this.instances.delete(id)
-    await deleteSecret(vaultRoot, channelKey(id))
-    await deleteSecret(vaultRoot, channelSecretKey(id, 'verifyToken'))
-    await deleteSecret(vaultRoot, channelSecretKey(id, 'appSecret'))
+    await deleteSecret(realmRoot, channelKey(id))
+    await deleteSecret(realmRoot, channelSecretKey(id, 'verifyToken'))
+    await deleteSecret(realmRoot, channelSecretKey(id, 'appSecret'))
   }
 
   /** Rename an instance's display name. */
-  async rename(vaultRoot: string, id: string, name: string, expectedRevisions: Record<string, number>): Promise<void> {
-    const file = await this.readConfig(vaultRoot)
+  async rename(realmRoot: string, id: string, name: string, expectedRevisions: Record<string, number>): Promise<void> {
+    const file = await this.readConfig(realmRoot)
     const cfg = file[id]
     if (!cfg) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
     cfg.name = name.trim() || cfg.name
-    await this.writeConfig(vaultRoot, file, expectedRevisions)
+    await this.writeConfig(realmRoot, file, expectedRevisions)
     const instance = this.instances.get(id)
     if (instance) instance.displayName = cfg.name
   }
 
-  async setConfig(vaultRoot: string, id: string, patch: ChannelConfigPatch, expectedRevisions: Record<string, number>): Promise<void> {
+  async setConfig(realmRoot: string, id: string, patch: ChannelConfigPatch, expectedRevisions: Record<string, number>): Promise<void> {
     const version = this.generation
-    await this.ensureInstances(vaultRoot)
+    await this.ensureInstances(realmRoot)
     const channel = this.instances.get(id)
     if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     const cfg = file[id]
     if (patch.name !== undefined) cfg.name = patch.name.trim() || cfg.name
     if (patch.allowFrom) cfg.allowFrom = patch.allowFrom
@@ -497,30 +497,30 @@ class ChannelManager {
     if (patch.webhookPort !== undefined) cfg.webhookPort = patch.webhookPort ?? undefined
     if (patch.publicCallbackUrl !== undefined) cfg.publicCallbackUrl = patch.publicCallbackUrl?.trim() || undefined
     file[id] = cfg
-    await this.writeConfig(vaultRoot, file, expectedRevisions)
+    await this.writeConfig(realmRoot, file, expectedRevisions)
     channel.displayName = cfg.name
     if (channel.running) {
       // Restart with the new config.
-      const token = await this.credential(vaultRoot, id)
+      const token = await this.credential(realmRoot, id)
       await channel.stop()
-      if (token && cfg.enabled && await this.isConfigured(vaultRoot, id, cfg)) await this.startChannel(vaultRoot, channel, token, cfg, version)
+      if (token && cfg.enabled && await this.isConfigured(realmRoot, id, cfg)) await this.startChannel(realmRoot, channel, token, cfg, version)
     }
   }
 
-  async start(vaultRoot: string, id: string, expectedRevisions: Record<string, number>): Promise<void> {
+  async start(realmRoot: string, id: string, expectedRevisions: Record<string, number>): Promise<void> {
     const version = this.generation
-    await this.ensureInstances(vaultRoot)
+    await this.ensureInstances(realmRoot)
     const channel = this.instances.get(id)
     if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const token = await this.credential(vaultRoot, id)
+    const token = await this.credential(realmRoot, id)
     if (!token) throw new Error(t('assistant.backend.missingToken', { value: channel.displayName }))
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     const cfg = file[id]
-    if (!await this.isConfigured(vaultRoot, id, cfg)) throw new Error(t('assistant.backend.missingConfiguration', { value: channel.displayName }))
+    if (!await this.isConfigured(realmRoot, id, cfg)) throw new Error(t('assistant.backend.missingConfiguration', { value: channel.displayName }))
     cfg.enabled = true
     file[id] = cfg
-    await this.writeConfig(vaultRoot, file, expectedRevisions)
-    if (!channel.running) await this.startChannel(vaultRoot, channel, token, cfg, version)
+    await this.writeConfig(realmRoot, file, expectedRevisions)
+    if (!channel.running) await this.startChannel(realmRoot, channel, token, cfg, version)
   }
 
   async stopAll(): Promise<void> {
@@ -533,39 +533,39 @@ class ChannelManager {
     if (failure?.status === 'rejected') throw failure.reason
   }
 
-  async stop(vaultRoot: string, id: string, expectedRevisions: Record<string, number>): Promise<void> {
-    await this.ensureInstances(vaultRoot)
+  async stop(realmRoot: string, id: string, expectedRevisions: Record<string, number>): Promise<void> {
+    await this.ensureInstances(realmRoot)
     const channel = this.instances.get(id)
     if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     const cfg = file[id]
     cfg.enabled = false
     file[id] = cfg
-    await this.writeConfig(vaultRoot, file, expectedRevisions)
+    await this.writeConfig(realmRoot, file, expectedRevisions)
     await channel.stop()
   }
 
   /** Re-evaluate an instance after its token changed (driver setSecret). */
-  async refresh(vaultRoot: string, id: string): Promise<void> {
+  async refresh(realmRoot: string, id: string): Promise<void> {
     const version = this.generation
-    await this.ensureInstances(vaultRoot)
+    await this.ensureInstances(realmRoot)
     const channel = this.instances.get(id)
     if (!channel) return
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     const cfg = file[id]
-    const token = await this.credential(vaultRoot, id)
+    const token = await this.credential(realmRoot, id)
     await channel.stop()
-    if (cfg?.enabled && token && await this.isConfigured(vaultRoot, id, cfg)) await this.startChannel(vaultRoot, channel, token, cfg, version)
+    if (cfg?.enabled && token && await this.isConfigured(realmRoot, id, cfg)) await this.startChannel(realmRoot, channel, token, cfg, version)
   }
 
-  async send(vaultRoot: string, id: string, chatRef: string, text: string): Promise<void> {
-    await this.ensureInstances(vaultRoot)
+  async send(realmRoot: string, id: string, chatRef: string, text: string): Promise<void> {
+    await this.ensureInstances(realmRoot)
     const channel = this.instances.get(id)
     if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     const cfg = file[id]
     if (!cfg) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const token = await this.credential(vaultRoot, id)
+    const token = await this.credential(realmRoot, id)
     if (!token) throw new Error(t('assistant.backend.missingToken', { value: channel.displayName }))
     try {
       await channel.send(token, chatRef, text, this.runtimeConfig(cfg))
@@ -580,9 +580,9 @@ class ChannelManager {
   async dispatch(destination: MessageDestination, content: MessageContent, attachment?: ChannelDispatchAttachment, api: OwnerApi = backendApi()): Promise<string[]> {
     const { channelId, chatRef } = destination
     if (!channelId || !chatRef) throw new DeliveryRejected('A channel and recipient are required')
-    const cfg = (await this.readConfig('/vault', api))[channelId]
+    const cfg = (await this.readConfig('/realm', api))[channelId]
     if (!cfg || !cfg.enabled || cfg.type !== destination.kind || !cfg.allowFrom.map(value => value.trim()).includes(chatRef)) throw new DeliveryRejected('Destination is not explicitly allowed for this connection')
-    const token = await this.credential('/vault', channelId, undefined, api)
+    const token = await this.credential('/realm', channelId, undefined, api)
     if (!token) throw new DeliveryRejected('The channel has no configured credential')
     if (cfg.type === 'telegram') return dispatchTelegram(token, destination, content, attachment, api)
     if (cfg.type === 'whatsapp') return dispatchWhatsApp(token, this.runtimeConfig(cfg), destination, content, attachment, api)
@@ -620,19 +620,19 @@ class ChannelManager {
    * reply still works everywhere.
    */
   async sendButtons(
-    vaultRoot: string,
+    realmRoot: string,
     id: string,
     chatRef: string,
     text: string,
     buttons: ChannelButton[]
   ): Promise<void> {
-    await this.ensureInstances(vaultRoot)
+    await this.ensureInstances(realmRoot)
     const channel = this.instances.get(id)
     if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     const cfg = file[id]
     if (!cfg) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const token = await this.credential(vaultRoot, id)
+    const token = await this.credential(realmRoot, id)
     if (!token) throw new Error(t('assistant.backend.missingToken', { value: channel.displayName }))
     if (channel.sendButtons) {
       await channel.sendButtons(token, chatRef, text, buttons, this.runtimeConfig(cfg))
@@ -643,24 +643,24 @@ class ChannelManager {
   }
 
   /**
-   * Send a vault file of any type as an attachment. `filePath` is vault-relative; it
-   * is resolved against the vault root and must stay inside it (no `..`/absolute
+   * Send a realm file of any type as an attachment. `filePath` is realm-relative; it
+   * is resolved against the realm root and must stay inside it (no `..`/absolute
    * escape). The adapter picks the transport by file type. Adapters without
    * `sendAttachment` fall back to a text message naming the file, so the flow never
    * breaks silently.
    */
-  async sendAttachment(vaultRoot: string, id: string, chatRef: string, filePath: string, caption?: string): Promise<void> {
-    await this.ensureInstances(vaultRoot)
+  async sendAttachment(realmRoot: string, id: string, chatRef: string, filePath: string, caption?: string): Promise<void> {
+    await this.ensureInstances(realmRoot)
     const channel = this.instances.get(id)
     if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const file = await this.readConfig(vaultRoot)
+    const file = await this.readConfig(realmRoot)
     const cfg = file[id]
     if (!cfg) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const token = await this.credential(vaultRoot, id)
+    const token = await this.credential(realmRoot, id)
     if (!token) throw new Error(t('assistant.backend.missingToken', { value: channel.displayName }))
-    const root = path.resolve(vaultRoot)
+    const root = path.resolve(realmRoot)
     const abs = path.resolve(root, filePath)
-    if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(t('assistant.backend.outsideVault'))
+    if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(t('assistant.backend.outsideRealm'))
     if (channel.sendAttachment) {
       const attachment = await findAttachment(filePath)
       await channel.sendAttachment(token, chatRef, abs, caption, { ...this.runtimeConfig(cfg), ...(attachment ? { attachment: { fileName: attachment.fileName, mime: attachment.mime, kind: attachment.kind } } : {}) })

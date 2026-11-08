@@ -98,7 +98,7 @@ describe('canonical Markdown configuration', () => {
 
   it('compiles ready-to-use defaults for mixed, voice and planning channel work with room for local guidance', async () => {
     for (const channel of ['telegram', 'whatsapp']) {
-      const names = ['global', 'personality', 'tools', 'vault', 'external', 'voice', 'plan', channel]
+      const names = ['global', 'personality', 'tools', 'realm', 'external', 'voice', 'plan', channel]
       const paths = names.map(name => `.valley/plugins/data/assistant/instructions/${name}.md`)
       const bundle = await compileInstructionRoots(paths, async path => formatMarkdown({ includes: [] }, instructionSeeds[path.split('/').pop()!.replace('.md', '')]))
       expect(bundle.bytes).toBeLessThan(INSTRUCTION_LIMIT - 512)
@@ -212,7 +212,7 @@ describe('canonical Markdown configuration', () => {
     expect(await readCommands(root)).toEqual([{ name: 'review', prompt: 'Updated Markdown prompt' }])
     await ensureScaffold(root)
     await saveNote('commands/review.md', formatMarkdown({ name: 'review', includes: ['../instructions/external.md'] }, 'Updated Markdown prompt'))
-    expect((await readCommands(root))[0].prompt).toContain('Work outside the vault')
+    expect((await readCommands(root))[0].prompt).toContain('Work outside the realm')
     await saveCommands(root, [{ name: 'review', prompt: 'Review again' }], (await readCommandsSnapshot(root)).configurationRevisions)
     expect(await fs.readFile(configurationPath(root, 'commands/review.md'), 'utf8')).toContain('../instructions/external.md')
   })
@@ -247,7 +247,7 @@ describe('bounded explicit instruction graphs', () => {
   it('retains only the same validated instruction scope and does not bypass current Guard', async () => {
     await ensureScaffold(root)
     Object.assign(backendApi(), { storage: { ...backendApi().storage, open: vi.fn(async () => ({ handle: 'external-instruction' })), close: vi.fn(async () => {}), stat: vi.fn(async () => ({ kind: 'file', size: 25 })), readBytes: vi.fn(async () => ({ base64: btoa('Describe forest habitats.'), done: true })) } })
-    const scope = { conversationId: 'scope-a', mode: 'execute' as const, context: 'VAULT' as const, projectInstruction: 'Notes/behavior.md' }
+    const scope = { conversationId: 'scope-a', mode: 'execute' as const, context: 'REALM' as const, projectInstruction: 'Notes/behavior.md' }
     const first = await compileInstructions(root, scope)
     expect(first.bytes).toBeLessThanOrEqual(INSTRUCTION_LIMIT)
     const complete = await compileInstructions(root, { conversationId: 'complete', mode: 'plan', context: 'MIXED', source: 'whatsapp', voice: true })
@@ -259,10 +259,10 @@ describe('bounded explicit instruction graphs', () => {
     await expect(compileInstructions(root, scope)).rejects.toThrow('revoked')
   })
 
-  it('reads owned instruction metadata through its storage scope while preserving vault restrictions', async () => {
+  it('reads owned instruction metadata through its storage scope while preserving realm restrictions', async () => {
     await ensureScaffold(root)
     const guard = vi.spyOn(backendApi().policy, 'checkFile').mockRejectedValue(new Error('Blocked by Guards'))
-    const scope = { conversationId: 'owned-instructions', mode: 'execute' as const, context: 'VAULT' as const }
+    const scope = { conversationId: 'owned-instructions', mode: 'execute' as const, context: 'REALM' as const }
     const first = await compileInstructions(root, scope)
     expect(first.sources.some(source => source.path.endsWith('/instructions/global.md'))).toBe(true)
     expect(guard).not.toHaveBeenCalled()

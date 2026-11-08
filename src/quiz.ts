@@ -28,7 +28,7 @@ export interface QuizProblem {
   answerLetter: string | null
   /** The worked solution / explanation (the `notes` field). */
   explanation: string
-  /** Vault-relative question image paths. */
+  /** Realm-relative question image paths. */
   images: string[]
   /** Solution-image embeds (`![[name]]`) referenced in the notes, by basename. */
   solutionImages: string[]

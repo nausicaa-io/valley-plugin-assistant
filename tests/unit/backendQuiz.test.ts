@@ -28,7 +28,7 @@ function fixture(kind: 'telegram' | 'whatsapp' = 'telegram') {
   const release = vi.fn(async () => {}), stop = vi.fn()
   const api = { data: repository.data, agent: { invoke }, files: { release } } as unknown as PluginBackendApi
   initBackend(api)
-  const ports = { thread, controls: { update: async (change: (value: AiChatThread) => void) => change(thread), message: async (message: AiChatThread['messages'][number]) => { thread.messages.push(message) } }, scopeId: 'scope', access: { root: { id: 'root', path: '/vault' } }, stop } as unknown as Parameters<typeof registerQuizTools>[2]
+  const ports = { thread, controls: { update: async (change: (value: AiChatThread) => void) => change(thread), message: async (message: AiChatThread['messages'][number]) => { thread.messages.push(message) } }, scopeId: 'scope', access: { root: { id: 'root', path: '/realm' } }, stop } as unknown as Parameters<typeof registerQuizTools>[2]
   registerQuizTools(registry, repository, ports)
   const context = { planning: false, conversationId: thread.id, operation: { api } } as unknown as ToolExecutionContext
   const run = async (input: Record<string, unknown> = {}) => { const tool = registry.get('quiz_next')!; return tool.execute(tool.parameters.parse({ source: 'questions.jsonl', multipleChoiceOnly: true, ...input }), context) }

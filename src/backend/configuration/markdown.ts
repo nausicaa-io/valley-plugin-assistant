@@ -44,7 +44,7 @@ export function noteReference(reference: string, parent = ''): string {
   }
   if (!value || value.includes('\\') || value.includes('\0') || value.includes('#') || /^[a-z]+:/i.test(value) || value.startsWith('/')) throw new Error(`Invalid instruction note link: ${reference}`)
   const resolved = path.normalize(value.startsWith('./') || value.startsWith('../') ? path.join(path.dirname(parent), value) : value)
-  if (resolved === '..' || resolved.startsWith('../')) throw new Error(`Instruction note escapes the vault: ${reference}`)
+  if (resolved === '..' || resolved.startsWith('../')) throw new Error(`Instruction note escapes the realm: ${reference}`)
   const result = resolved.endsWith('.md') ? resolved : `${resolved}.md`
   if (result.startsWith('.valley/') && !result.startsWith('.valley/plugins/data/assistant/')) throw new Error('Instruction notes cannot read another plugin’s metadata')
   return result
@@ -63,7 +63,7 @@ export async function readInstructionNote(root: string, reference: string, api: 
     return fs.readFile(path.join(root, relative), 'utf8', api)
   }
   await checkInstructionAccess(relative, api)
-  const grant = await api.storage.open({ area: 'vault', path: relative, kind: 'file', mode: 'read' })
+  const grant = await api.storage.open({ area: 'realm', path: relative, kind: 'file', mode: 'read' })
   try {
     const location = { handle: grant.handle, path: '' }
     const stat = await api.storage.stat(location)
@@ -78,7 +78,7 @@ export async function readInstructionDocument(root: string, reference: string, a
   const relative = noteReference(reference)
   if (relative.startsWith('.valley/plugins/data/assistant/')) return readDocument(path.join(root, relative), api)
   await checkInstructionAccess(relative, api)
-  const grant = await api.storage.open({ area: 'vault', path: relative, kind: 'file', mode: 'read' })
+  const grant = await api.storage.open({ area: 'realm', path: relative, kind: 'file', mode: 'read' })
   try { return await api.storage.readDocument({ handle: grant.handle, path: '' }) } finally { await api.storage.close(grant.handle) }
 }
 
@@ -86,7 +86,7 @@ export async function writeInstructionDocument(root: string, reference: string, 
   const relative = noteReference(reference)
   if (relative.startsWith('.valley/plugins/data/assistant/')) return writeDocument(path.join(root, relative), content, expectedRevision, api)
   await api.policy.checkFile(relative, 'write')
-  const grant = await api.storage.open({ area: 'vault', path: relative, kind: 'file', mode: 'write' })
+  const grant = await api.storage.open({ area: 'realm', path: relative, kind: 'file', mode: 'write' })
   try { return await api.storage.writeDocument({ handle: grant.handle, path: '' }, { content, expectedRevision }) } finally { await api.storage.close(grant.handle) }
 }
 

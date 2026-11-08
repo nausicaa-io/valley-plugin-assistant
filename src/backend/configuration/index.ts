@@ -96,7 +96,7 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
       })
     },
     'configuration.link': async input => {
-      const value = z.object({ key: z.enum(['global', 'vault', 'external', 'tools', 'voice', 'plan', 'telegram', 'whatsapp', 'chatNaming']), path: z.string().max(4096), expectedRevision: z.number().int().nonnegative() }).strict().parse(input)
+      const value = z.object({ key: z.enum(['global', 'realm', 'external', 'tools', 'voice', 'plan', 'telegram', 'whatsapp', 'chatNaming']), path: z.string().max(4096), expectedRevision: z.number().int().nonnegative() }).strict().parse(input)
       await saveInstructionLink(root, value.key, value.path, value.expectedRevision, api)
       return configurationStatus(root, {}, api)
     },

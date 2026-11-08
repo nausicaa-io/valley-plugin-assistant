@@ -8,7 +8,7 @@ import { DeliveryQueue, DeliveryRejected, type OutboundDelivery } from './delive
 import { validateContent, resolveMedia } from './capabilities'
 import { formatChannelParts } from './formatting'
 import { channelManager } from './manager'
-import { VAULT_ROOT, backendApi } from '../runtime'
+import { REALM_ROOT, backendApi } from '../runtime'
 import { effectiveSettings } from '../configuration/settings'
 import { probeLocalSticker, trustedProviderReference, type ChannelDispatchAttachment } from './mediaProbe'
 
@@ -37,13 +37,13 @@ export class ChannelBus {
       const found = await conversationAttachmentMetadata(content.attachmentId, input.conversationId, this.api)
       const media = resolveMedia(content, found.attachment.mime)
       const providerReference = await trustedProviderReference(this.repository, destination, content.attachmentId, media)
-      attachment = { path: path.join(VAULT_ROOT, found.attachment.path), fileName: found.attachment.fileName, mime: found.attachment.mime, ...(providerReference ? { providerReference } : {}) }
+      attachment = { path: path.join(REALM_ROOT, found.attachment.path), fileName: found.attachment.fileName, mime: found.attachment.mime, ...(providerReference ? { providerReference } : {}) }
       if (media === 'sticker') {
         const metadata = providerReference?.metadata ?? await probeLocalSticker(found.attachment.path, found.attachment.mime, this.api)
         if (destination.kind === 'telegram' && found.attachment.mime === 'image/webp' && metadata.animated) throw new DeliveryRejected('Telegram does not accept animated WebP as a sticker. Preserve the original; no conversion was performed.')
         content = { ...content, metadata }
       }
-      const limit = (await effectiveSettings(VAULT_ROOT, this.api)).importMaxBytes
+      const limit = (await effectiveSettings(REALM_ROOT, this.api)).importMaxBytes
       for (const part of formatChannelParts(content, destination.kind)) validateContent(destination, part, part.type === 'attachment' ? { mime: found.attachment.mime, bytes: found.bytes } : undefined, limit)
     }
     const parts = formatChannelParts(content, destination.kind)

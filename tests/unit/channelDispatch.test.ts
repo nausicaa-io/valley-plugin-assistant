@@ -18,10 +18,10 @@ const whatsapp = { ...telegram, kind: 'whatsapp' as const }
 describe('typed channel adapter dispatch', () => {
   it('sends a sticker as a sticker and a circular video through its own endpoint', async () => {
     transport.upload.mockImplementation(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 3 } })))
-    await dispatchTelegram('opaque', telegram, { type: 'attachment', media: 'sticker', attachmentId: 'fern' }, { path: '/vault/fern', fileName: 'fern.webp', mime: 'image/webp' })
+    await dispatchTelegram('opaque', telegram, { type: 'attachment', media: 'sticker', attachmentId: 'fern' }, { path: '/realm/fern', fileName: 'fern.webp', mime: 'image/webp' })
     expect(transport.upload.mock.calls[0][0]).toContain('/sendSticker')
     expect(transport.upload.mock.calls[0][4]).toBe('sticker')
-    await dispatchTelegram('opaque', telegram, { type: 'attachment', media: 'videoNote', attachmentId: 'fern' }, { path: '/vault/fern', fileName: 'fern.mp4', mime: 'video/mp4' })
+    await dispatchTelegram('opaque', telegram, { type: 'attachment', media: 'videoNote', attachmentId: 'fern' }, { path: '/realm/fern', fileName: 'fern.mp4', mime: 'video/mp4' })
     expect(transport.upload.mock.calls[1][0]).toContain('/sendVideoNote')
   })
   it('sends Telegram venues, pin actions and URL keyboards without inference turns', async () => {
@@ -34,7 +34,7 @@ describe('typed channel adapter dispatch', () => {
   })
   it('sends WhatsApp stickers without captions, CTA and read receipts', async () => {
     transport.upload.mockImplementation(async () => new Response(JSON.stringify({ id: 'media' })))
-    await dispatchWhatsApp('opaque', { type: 'whatsapp', phoneNumberId: 'number' }, whatsapp, { type: 'attachment', media: 'sticker', attachmentId: 'fern' }, { path: '/vault/fern', fileName: 'fern.webp', mime: 'image/webp' })
+    await dispatchWhatsApp('opaque', { type: 'whatsapp', phoneNumberId: 'number' }, whatsapp, { type: 'attachment', media: 'sticker', attachmentId: 'fern' }, { path: '/realm/fern', fileName: 'fern.webp', mime: 'image/webp' })
     expect(JSON.parse(transport.whatsapp.mock.calls[0][1].body)).toMatchObject({ type: 'sticker', sticker: { id: 'media' } })
     await dispatchWhatsApp('opaque', { type: 'whatsapp', phoneNumberId: 'number' }, whatsapp, { type: 'cta', text: 'Open', label: 'Open', url: 'https://example.org' })
     expect(JSON.parse(transport.whatsapp.mock.calls[1][1].body).interactive.type).toBe('cta_url')
@@ -47,7 +47,7 @@ describe('typed channel adapter dispatch', () => {
     expect(transport.telegram).not.toHaveBeenCalled(); expect(transport.whatsapp).not.toHaveBeenCalled(); expect(transport.upload).not.toHaveBeenCalled()
   })
   it('reuses verified original Telegram sticker IDs only for the matching connection and media kind', async () => {
-    const attachment = { path: '/vault/fern', fileName: 'fern.tgs', mime: 'application/x-tgsticker', providerReference: { id: 'original', channelId: 'bot', media: 'sticker' as const, metadata: { media: 'sticker' as const } } }
+    const attachment = { path: '/realm/fern', fileName: 'fern.tgs', mime: 'application/x-tgsticker', providerReference: { id: 'original', channelId: 'bot', media: 'sticker' as const, metadata: { media: 'sticker' as const } } }
     await dispatchTelegram('opaque', telegram, { type: 'attachment', media: 'sticker', attachmentId: 'fern' }, attachment)
     expect(JSON.parse(transport.telegram.mock.calls[0][1].body)).toMatchObject({ sticker: 'original' })
     expect(transport.upload).not.toHaveBeenCalled()
@@ -56,7 +56,7 @@ describe('typed channel adapter dispatch', () => {
     expect(transport.upload).toHaveBeenCalledOnce()
   })
   it('checks WhatsApp media references and uploads the preserved original when they expired', async () => {
-    const attachment = { path: '/vault/fern', fileName: 'fern.webp', mime: 'image/webp', providerReference: { id: 'original', channelId: 'bot', media: 'sticker' as const, metadata: { media: 'sticker' as const } } }
+    const attachment = { path: '/realm/fern', fileName: 'fern.webp', mime: 'image/webp', providerReference: { id: 'original', channelId: 'bot', media: 'sticker' as const, metadata: { media: 'sticker' as const } } }
     transport.whatsapp.mockResolvedValueOnce(new Response('{}')).mockResolvedValueOnce(new Response(JSON.stringify({ messages: [{ id: 'sent' }] })))
     await dispatchWhatsApp('opaque', { type: 'whatsapp', phoneNumberId: 'number' }, whatsapp, { type: 'attachment', media: 'sticker', attachmentId: 'fern' }, attachment)
     expect(transport.upload).not.toHaveBeenCalled()

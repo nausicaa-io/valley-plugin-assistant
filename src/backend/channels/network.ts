@@ -3,7 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import { t } from '../runtime'
 import path from 'path-browserify'
 import type { PluginFetchRequest } from '@valley/plugin-sdk/pluginNetwork'
-import { backendApi, VAULT_ROOT } from '../runtime'
+import { backendApi, REALM_ROOT } from '../runtime'
 import { brokerFetch } from './brokerFetch'
 import { credentialForEndpoint } from '../secrets'
 import { openOwnedAttachment, findAttachment } from '../attachments'
@@ -49,9 +49,9 @@ export async function whatsappFetch(url: string, input: RequestInit = {}, api: O
   return brokerFetch(url, { ...input, headers: Object.fromEntries(headers), stream: true, credential: { handle: await credentialForEndpoint(handle, url, api), placement: 'header', name: 'Authorization', prefix: 'Bearer ' } }, api)
 }
 export async function uploadFile(url: string, credential: NonNullable<PluginFetchRequest['credential']>, absolutePath: string, fields: Record<string, string>, field: string, options?: { fileName?: string; mimeType?: string; maxBytes?: number }, api: OwnerApi = backendApi()): Promise<Response> {
-  const relative = path.relative(VAULT_ROOT, absolutePath)
-  if (relative.startsWith('../') || path.isAbsolute(relative)) throw new Error(t('assistant.backend.outsideVault'))
-  const file = await openOwnedAttachment(relative, api) ?? await api.files.openVault(relative)
+  const relative = path.relative(REALM_ROOT, absolutePath)
+  if (relative.startsWith('../') || path.isAbsolute(relative)) throw new Error(t('assistant.backend.outsideRealm'))
+  const file = await openOwnedAttachment(relative, api) ?? await api.files.openRealm(relative)
   const attachment = await findAttachment(relative, api)
   try {
     if (file.size > (options?.maxBytes ?? 32 * 1024 * 1024)) throw new Error('Attachment exceeds the destination size limit')

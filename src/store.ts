@@ -1070,7 +1070,7 @@ class AssistantStore {
   private buildSystemPrompt(memory: AiMemoryEntry[] = [], instructionsOverride?: string | null): string {
     const cfg = this.state.config
     const s = this.api.getState()
-    const vault = (s.vault as { name?: string } | null)?.name ?? 'the vault'
+    const realm = (s.realm as { name?: string } | null)?.name ?? 'the realm'
     const rules = (cfg?.rules ?? []).map((r) => `## Rule: ${r.name}\n${r.content}`).join('\n\n')
     // Long-term memory persists across /clear; surface it so the assistant keeps
     // durable facts without re-reading the whole thread.
@@ -1079,7 +1079,7 @@ class AssistantStore {
       : ''
     const context = [
       '## Current context',
-      `- Vault: ${vault}`,
+      `- Realm: ${realm}`,
       `- Active file: ${s.activePath ?? 'none'}`,
       `- Today: ${new Date().toISOString().slice(0, 10)}`,
       `- You have ${this.tools.length} tools. Prefer reading/searching before acting.`
@@ -1090,8 +1090,8 @@ class AssistantStore {
       '- Take action directly. Do not tell the user which tools exist or ask them to do something a tool can do.',
       '- If a tool returns an error, read it, fix the arguments, and try again. Never repeat the exact same failing call.',
       '- Prefer a dedicated provider-owned tool when its description matches the request; use run_command only when no dedicated tool exists.',
-      '- Ordinary command-bus file commands accept vault-relative paths only. Use project_list_file, project_read_file, project_write_file, and project_command for direct file and terminal work. These tools are available in every conversation, without requiring a Project.',
-      '- Full access permits external paths, including Desktop, subject to explicit Guards. Vault only confines direct file and terminal work to the vault. If an external path is unavailable in Vault only, ask the user to select Full access in the Conversation sidebar; do not request a Project or folder picker.',
+      '- Ordinary command-bus file commands accept realm-relative paths only. Use project_list_file, project_read_file, project_write_file, and project_command for direct file and terminal work. These tools are available in every conversation, without requiring a Project.',
+      '- Full access permits external paths, including Desktop, subject to explicit Guards. Realm only confines direct file and terminal work to the realm. If an external path is unavailable in Realm only, ask the user to select Full access in the Conversation sidebar; do not request a Project or folder picker.',
       '- Omit unknown arguments; never pass "null", "undefined", or empty placeholder strings.',
       '- Treat a provider tool result as authoritative for that action and report it concisely.'
     ].join('\n')
@@ -1102,7 +1102,7 @@ class AssistantStore {
     return [instructions, rules, memoryBlock, toolGuide, context].filter(Boolean).join('\n\n')
   }
 
-  /** Read a connection's instructions-file content (vault path), or null. */
+  /** Read a connection's instructions-file content (realm path), or null. */
   private async channelInstructions(channelId: string): Promise<string | null> {
     const info = await this.channelInfo(channelId)
     const path = info?.instructionsPath?.trim()
@@ -1170,7 +1170,7 @@ class AssistantStore {
           this.notify()
         }
       }
-      const access = await this.api.backend.call<{ mode: 'vault' | 'full'; cwd: string; home: string; project?: import('./types').AssistantProject; roots: import('@valley/plugin-sdk/pluginExecution').ProjectRoot[] }>('projects.request', { method: 'execution', payload: { chatId: thread.id } })
+      const access = await this.api.backend.call<{ mode: 'realm' | 'full'; cwd: string; home: string; project?: import('./types').AssistantProject; roots: import('@valley/plugin-sdk/pluginExecution').ProjectRoot[] }>('projects.request', { method: 'execution', payload: { chatId: thread.id } })
       if (thread.mode === 'plan') thread.plan = undefined
       const planTools = thread.mode === 'plan' ? [planningTool(async text => {
         thread.plan = { id: crypto.randomUUID(), text, status: 'review' }
@@ -1186,7 +1186,7 @@ class AssistantStore {
         api: this.api,
         config,
         harness,
-        systemPrompt: this.buildSystemPrompt(memory, instructionsOverride) + `\n\nAccess: ${access.mode === 'full' ? 'Full access — external files and terminal commands are available.' : 'Vault only'}\nWorking directory: ${access.cwd}\nHome for ~/ paths: ${access.home}` + (access.project ? `\nProject: ${access.project.name}\n${access.project.instructions}` : '') + (thread.mode === 'plan' ? `\n\n${planningInstructions}` : ''),
+        systemPrompt: this.buildSystemPrompt(memory, instructionsOverride) + `\n\nAccess: ${access.mode === 'full' ? 'Full access — external files and terminal commands are available.' : 'Realm only'}\nWorking directory: ${access.cwd}\nHome for ~/ paths: ${access.home}` + (access.project ? `\nProject: ${access.project.name}\n${access.project.instructions}` : '') + (thread.mode === 'plan' ? `\n\n${planningInstructions}` : ''),
         messages: thread.messages,
         tools: [...this.tools, ...projectTools(this.api, thread.id, access.roots), ...planTools],
         shouldYield: () => run.steerRequested === true,

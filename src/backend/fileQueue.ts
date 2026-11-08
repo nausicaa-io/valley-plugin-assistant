@@ -14,7 +14,7 @@ import { atomicWriteFile, queueFileWrite } from './filesystem'
  * Every op is keyed by the **absolute file path** and queued behind the previous
  * op for that path, so operations on one file run strictly in order while
  * different files stay concurrent (mirrors the `.jsonl` mutation queue in
- * `vault/jsonl.ts`). Full rewrites go through {@link atomicWriteFile}
+ * `realm/jsonl.ts`). Full rewrites go through {@link atomicWriteFile}
  * (temp-file + atomic `rename`), so a half-failed rewrite leaves the previous
  * file intact and readable. JSONL appends are written in enqueue order.
  *

@@ -32,7 +32,7 @@ export type RunOpts = {
 
 /**
  * The neutral tool registry — the assistant's hands. Every capability maps onto
- * the existing plugin SDK (workspace, vault, drivers, data, commands, playback),
+ * the existing plugin SDK (workspace, realm, drivers, data, commands, playback),
  * so the agent acts through the same gated surface every other plugin uses.
  * `sideEffect: 'write'` marks state-changing tools that the loop gates behind the
  * permission policy; read tools always run.
@@ -110,7 +110,7 @@ function providerOwnedTools(api: ValleyPluginApi): AgentTool[] {
 /**
  * Whether the assistant may list/search/open/read a path under the files policy:
  * never a `blocked` path, and in `allow-listed-only` mode only an `allowedToVisit`
- * match. `search_vault` reads the renderer index (it never touches main's
+ * match. `search_realm` reads the renderer index (it never touches main's
  * enforced `files` driver), so it must apply this itself; `open_file`/`list_dir`
  * apply it too for parity (main re-enforces reads/writes authoritatively).
  */
@@ -180,7 +180,7 @@ function quizBrief(p: QuizProblem, source: string, servedCount: number, total: n
 async function runQuizNext(api: ValleyPluginApi, a: Record<string, unknown>, opts?: RunOpts): Promise<string> {
   const ch = opts?.channel
   const source = str(a.source).trim()
-  if (!source) return 'Failed: provide a source (vault-relative path to a listli.jsonl file).'
+  if (!source) return 'Failed: provide a source (realm-relative path to a listli.jsonl file).'
   const res = await api.drivers.files.readFile(source)
   if (!res.ok) return `Failed to read ${source}: ${res.error}`
   const problems = parseProblems(res.data?.content ?? '')
@@ -237,7 +237,7 @@ async function runQuizNext(api: ValleyPluginApi, a: Record<string, unknown>, opt
   return quizBrief(problem, source, served.size, problems.length, delivered)
 }
 
-/** Resolve a basename (via the index) or a path-with-separator (as-is) to a vault path. */
+/** Resolve a basename (via the index) or a path-with-separator (as-is) to a realm path. */
 function resolveAttachmentPath(api: ValleyPluginApi, ref: string): string | null {
   return ref.includes('/') ? ref : api.workspace.resolveWikilink(ref) || null
 }
@@ -245,7 +245,7 @@ function resolveAttachmentPath(api: ValleyPluginApi, ref: string): string | null
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg)$/i
 
 /**
- * Send a vault file of any type to the current surface. Over a remote channel the
+ * Send a realm file of any type to the current surface. Over a remote channel the
  * adapter type-routes it (photo/audio/video/document). In-app there is no channel:
  * open the file for the user and tell the model to reference it inline so the chat
  * bubble shows a clickable wikilink (`![[…]]` for images, `[[…]]` otherwise).
@@ -253,9 +253,9 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg)$/i
 async function runSendAttachment(api: ValleyPluginApi, a: Record<string, unknown>, opts?: RunOpts): Promise<string> {
   const ch = opts?.channel
   const ref = str(a.path).trim()
-  if (!ref) return 'Failed: provide a file basename or vault-relative path.'
+  if (!ref) return 'Failed: provide a file basename or realm-relative path.'
   const path = resolveAttachmentPath(api, ref)
-  if (!path) return `Could not resolve "${ref}" in the vault.`
+  if (!path) return `Could not resolve "${ref}" in the realm.`
   const caption = str(a.caption) || undefined
   // Show an image inline in the chat deterministically; the model needn't embed it.
   if (IMAGE_EXT.test(path)) opts?.inApp?.postImage(path)
@@ -274,7 +274,7 @@ async function runSendAttachment(api: ValleyPluginApi, a: Record<string, unknown
   }
 }
 
-// ── Toolbox (capabilities as vault skills) ────────────────────────────────────
+// ── Toolbox (capabilities as realm skills) ────────────────────────────────────
 
 /** Read every Toolbox skill folder's `skill.md` front-matter into a list of metas. */
 async function listSkills(api: ValleyPluginApi): Promise<SkillMeta[]> {
@@ -362,16 +362,16 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
     return `Wrote ${path}.`
   }
   const tools: AgentTool[] = [
-    // ── Workspace / vault (read) ──────────────────────────────────────────
+    // ── Workspace / realm (read) ──────────────────────────────────────────
     {
       name: 'read_file',
-      description: "Read any vault file's text by its vault-relative path (markdown, text, .jsonl, …).",
+      description: "Read any realm file's text by its realm-relative path (markdown, text, .jsonl, …).",
       parameters: obj(
-        { path: S('Vault-relative path, e.g. "Notes/idea.md"'), maxChars: { type: 'number', description: 'Max characters to return (default 8000; raise to read a whole data file)' } },
+        { path: S('Realm-relative path, e.g. "Notes/idea.md"'), maxChars: { type: 'number', description: 'Max characters to return (default 8000; raise to read a whole data file)' } },
         ['path']
       ),
       sideEffect: 'read',
-      // Routed through the guarded `files` driver (not the ungated core `vault.readFile`,
+      // Routed through the guarded `files` driver (not the ungated core `realm.readFile`,
       // which the user's own editor uses) so a blocked path (secrets, .git, …) is refused
       // authoritatively in main — closing the C2 read leak.
       run: async (a, opts) => {
@@ -386,9 +386,9 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
       }
     },
     {
-      name: 'search_vault',
+      name: 'search_realm',
       description:
-        'Fuzzy-search vault files by name/path (the quick-switcher engine). Supports #tag tokens in the query. Returns matching file paths.',
+        'Fuzzy-search realm files by name/path (the quick-switcher engine). Supports #tag tokens in the query. Returns matching file paths.',
       parameters: obj({ query: S('Words (and optional #tags) to match against note titles and paths') }, ['query']),
       sideEffect: 'read',
       // Search runs through the core bus command, but the assistant must apply
@@ -434,8 +434,8 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
     },
     {
       name: 'open_file',
-      description: 'Open a vault file in the main workspace for the user to see.',
-      parameters: obj({ path: S('Vault-relative path to open') }, ['path']),
+      description: 'Open a realm file in the main workspace for the user to see.',
+      parameters: obj({ path: S('Realm-relative path to open') }, ['path']),
       sideEffect: 'read',
       run: async (a) => {
         const path = str(a.path)
@@ -460,8 +460,8 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
     // ── Files (read + write any type) ─────────────────────────────────────
     {
       name: 'list_dir',
-      description: 'List files and folders in a vault directory (omit path for the vault root).',
-      parameters: obj({ path: S('Vault-relative folder path; omit for the root') }),
+      description: 'List files and folders in a realm directory (omit path for the realm root).',
+      parameters: obj({ path: S('Realm-relative folder path; omit for the root') }),
       sideEffect: 'read',
       run: async (a) => {
         const res = await api.drivers.files.listDir(str(a.path) || undefined)
@@ -473,15 +473,15 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
     },
     {
       name: 'write_file',
-      description: 'Create a vault file or replace a file previously read with read_file. Newer editor or disk changes are preserved. Supports markdown, text, and data (.jsonl, .json, .csv, …).',
-      parameters: obj({ path: S('Vault-relative path, any extension'), content: S('Full file content') }, ['path', 'content']),
+      description: 'Create a realm file or replace a file previously read with read_file. Newer editor or disk changes are preserved. Supports markdown, text, and data (.jsonl, .json, .csv, …).',
+      parameters: obj({ path: S('Realm-relative path, any extension'), content: S('Full file content') }, ['path', 'content']),
       sideEffect: 'write',
       run: (a, opts) => writeDocument(str(a.path), str(a.content), false, opts)
     },
     {
       name: 'delete_file',
-      description: 'Delete ANY vault file (moves it to the vault trash; recoverable).',
-      parameters: obj({ path: S('Vault-relative path to delete') }, ['path']),
+      description: 'Delete ANY realm file (moves it to the realm trash; recoverable).',
+      parameters: obj({ path: S('Realm-relative path to delete') }, ['path']),
       sideEffect: 'write',
       run: async (a) => {
         const res = await api.drivers.files.deleteFile(str(a.path))
@@ -492,14 +492,14 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
     {
       name: 'write_note',
       description: 'Create a markdown (.md) note or replace a note previously read with read_file, preserving newer editor or disk changes.',
-      parameters: obj({ path: S('Vault-relative .md path'), content: S('Full markdown content') }, ['path', 'content']),
+      parameters: obj({ path: S('Realm-relative .md path'), content: S('Full markdown content') }, ['path', 'content']),
       sideEffect: 'write',
       run: (a, opts) => writeDocument(str(a.path), str(a.content), true, opts)
     },
     {
       name: 'delete_note',
-      description: 'Delete a markdown note (moves it to the vault trash; recoverable).',
-      parameters: obj({ path: S('Vault-relative .md path to delete') }, ['path']),
+      description: 'Delete a markdown note (moves it to the realm trash; recoverable).',
+      parameters: obj({ path: S('Realm-relative .md path to delete') }, ['path']),
       sideEffect: 'write',
       run: async (a) => {
         const res = await api.drivers.notes.deleteMarkdown({ relPath: str(a.path) })
@@ -606,7 +606,7 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
       description: 'Get an asynchronous workflow run, including approval waiting state, completed results and any failure.',
       parameters: obj({ runId: S('Run id from start_workflow') }, ['runId']),
       sideEffect: 'read',
-      run: async (a) => JSON.stringify(api.commands.getRun(str(a.runId)) ?? { error: 'No such automation run in this vault session.' })
+      run: async (a) => JSON.stringify(api.commands.getRun(str(a.runId)) ?? { error: 'No such automation run in this realm session.' })
     },
     {
       name: 'cancel_workflow',
@@ -785,19 +785,19 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
         return res.ok ? `Remembered: "${summary}".` : `Failed: ${res.error}`
       }
     },
-    // ── Attachments (send any vault file to the current surface) ──────────
+    // ── Attachments (send any realm file to the current surface) ──────────
     {
       name: 'send_attachment',
       description:
-        'Send a vault file of ANY type (image, pdf, mp3, mp4, docx, …) to the current chat. Over a remote channel it is delivered as the right kind of attachment (photo/audio/video/document). In-app an image is shown inline automatically; a non-image is opened and you should reference it in your reply as [[path]] so it shows clickable. Pass a bare basename (resolved in the vault) or a full vault-relative path.',
-      parameters: obj({ path: S('File basename (e.g. "Loesung.jpg") or vault-relative path'), caption: S('Optional caption') }, ['path']),
+        'Send a realm file of ANY type (image, pdf, mp3, mp4, docx, …) to the current chat. Over a remote channel it is delivered as the right kind of attachment (photo/audio/video/document). In-app an image is shown inline automatically; a non-image is opened and you should reference it in your reply as [[path]] so it shows clickable. Pass a bare basename (resolved in the realm) or a full realm-relative path.',
+      parameters: obj({ path: S('File basename (e.g. "Loesung.jpg") or realm-relative path'), caption: S('Optional caption') }, ['path']),
       sideEffect: 'read',
       run: (a, opts) => runSendAttachment(api, a, opts)
     },
-    // ── Toolbox (capabilities authored as vault skills) ───────────────────
+    // ── Toolbox (capabilities authored as realm skills) ───────────────────
     {
       name: 'list_skills',
-      description: 'List the Toolbox skills (capabilities authored as vault files under .valley/plugins/data/assistant/toolbox). Returns each skill name + what it does. Read one with read_skill, run a runnable one with run_skill.',
+      description: 'List the Toolbox skills (capabilities authored as realm files under .valley/plugins/data/assistant/toolbox). Returns each skill name + what it does. Read one with read_skill, run a runnable one with run_skill.',
       parameters: obj({}),
       sideEffect: 'read',
       run: async () => {
@@ -839,7 +839,7 @@ export function buildTools(api: ValleyPluginApi, getFilesPolicy?: () => GuardFil
         'Serve the next quiz question from a listli.jsonl file to the current chat. It shows the question image(s) inline. For a CHOICE question (multiple-choice, single-choice, or true/false) it also shows tappable answer buttons (Wahr/Falsch, or the option letters); for a FREE-INPUT or multi-statement question there are no buttons and the user must TYPE the answer. The tool returns the question plus the CORRECT ANSWER and EXPLANATION for your eyes only — never reveal them until the user has answered. The tool result tells you whether buttons were shown or the user must type — follow it. Call again for the next question; pass reset=true to start a fresh quiz. To send a worked-solution image when the user is stuck, use send_attachment.',
       parameters: obj(
         {
-          source: S('Vault-relative path to a listli.jsonl, e.g. "Fungi/season2/FungiSurvey/listli.jsonl"'),
+          source: S('Realm-relative path to a listli.jsonl, e.g. "Fungi/season2/FungiSurvey/listli.jsonl"'),
           reset: { type: 'boolean', description: 'Start a new quiz, clearing which questions were already served' },
           multipleChoiceOnly: { type: 'boolean', description: 'Only serve problems that have (A)–(D) options' },
           subject: S('Optional: only serve problems whose subject matches this text')

@@ -2,7 +2,7 @@ import path from 'path-browserify'
 import { AssistantRepository, record } from '../persistence/repositories'
 import { runExclusive } from '../fileQueue'
 import * as fs from '../filesystem'
-import { backendApi, VAULT_ROOT } from '../runtime'
+import { backendApi, REALM_ROOT } from '../runtime'
 import { importAttachmentFile } from '../attachments'
 import type { ChannelInboundMessage, InboundMediaSpec } from './types'
 
@@ -125,7 +125,7 @@ export class InboundMediaQueue {
             const downloaded = await this.dependencies.download(job.channelId, media, signal)
             signal.throwIfAborted(); fileName = downloaded.fileName; mime = downloaded.mime ?? mime
             const suffix = path.extname(fileName).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12) || '.bin'
-            spool ||= `${VAULT_ROOT}/.valley/plugins/data/assistant/media/inbound/${crypto.randomUUID()}${suffix}`
+            spool ||= `${REALM_ROOT}/.valley/plugins/data/assistant/media/inbound/${crypto.randomUUID()}${suffix}`
             job.spool[index] = spool; media.fileName = fileName; media.mime = mime
             await this.persist(job)
             await this.writeSpool(spool, downloaded.response, downloaded.maxBytes, signal)

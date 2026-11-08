@@ -89,7 +89,7 @@ export function registerAssistantSurfaces(pluginApi: ValleyPluginApi): () => voi
         messages: { text: `${uiText('assistant.footer.messages')}: ${messages}` },
         queued: { text: `${uiText('assistant.footer.queued')}: ${chat?.pendingMessages?.length ?? 0}` },
         running: { text: `${uiText('assistant.footer.running')}: ${snap.runningChatCount ?? 0}` },
-        access: { text: uiText(snap.dangerous?.enabled ? 'assistant.permissions.full' : 'assistant.permissions.vault') },
+        access: { text: uiText(snap.dangerous?.enabled ? 'assistant.permissions.full' : 'assistant.permissions.realm') },
         source: { text: chat?.source === 'telegram' ? 'Telegram' : chat?.source === 'whatsapp' ? 'WhatsApp' : uiText('plugin.assistant.section.chat') }
       } }
     }

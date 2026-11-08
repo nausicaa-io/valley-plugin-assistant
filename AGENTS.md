@@ -11,7 +11,7 @@
 
 - Assistant Properties uses compact Valley rows, never the full Settings layout. Keep harness selection out of the composer and project creation in the left sidebar. Narrow composer controls collapse to SVG icons without wrapping; keep typing available during runs. Full access is a saved on/off choice without expiry or visible timers. Verify actual input and output in the managed development app.
 
-- Full access supports unattended channel control without approval popups for permitted actions. Verify Telegram-origin runs through the same policy resolver; explicit denies remain enforced. Vault only restricts native tools to the vault; Full access opens external files and terminal commands without a Project.
+- Full access supports unattended channel control without approval popups for permitted actions. Verify Telegram-origin runs through the same policy resolver; explicit denies remain enforced. Realm only restricts native tools to the realm; Full access opens external files and terminal commands without a Project.
 
 - Visually exercise sandbox form actions through their actual buttons and keyboard handlers; jsdom form submission alone does not prove a sandboxed Create or Save action works. Collapsed Properties sections must unmount host widgets so portal controls cannot remain visible.
 
@@ -64,7 +64,7 @@
 
 - Assistant remains an installed plugin. Desktop access means files and folders plus guarded terminal commands through Valley’s SDK and command bus; it does not add app/window automation.
 
-- Assistant exposes only Vault only and Full access in its access controls, including the right sidebar. Full access enables external files, folders, and terminal commands directly in Chat without a Project or folder-picker prerequisite. Turning it off revokes that external scope; explicit Guards still apply.
+- Assistant exposes only Realm only and Full access in its access controls, including the right sidebar. Full access enables external files, folders, and terminal commands directly in Chat without a Project or folder-picker prerequisite. Turning it off revokes that external scope; explicit Guards still apply.
 - Full access coding runs in the background and reports file/terminal activity in the conversation, without native command-confirmation windows.
 
 - Chat Settings describes the active conversation harness and real new-chat defaults; keep conversation history in Chat and expose its storage with a file-manager button. Projects remain simple sidebar folders with a gear opening the selected project in Settings. Put shared instructions, folder grants, and deletion only on that settings page. Group intermediate commentary and tool events once per turn behind a collapsed stopwatch disclosure with recorded elapsed time; show one final-response copy action and reveal timestamps on hover or keyboard focus.
@@ -81,9 +81,9 @@
 
 - Assistant configuration and contextual behavior live in linked Markdown notes; preserve manually named chats and channel identities. Receive and preserve stickers independently of preview, interpretation, and sending support. Plan approvals bind all saved artifacts and the validated instruction snapshot; neither messages, audio, stickers nor attachment contents implicitly approve implementation.
 
-- Compile explicit instruction includes atomically with an 8,192 UTF-8-byte limit including attribution; show invalid include chains and retain only the applicable last-valid snapshot. Persist inbound media IDs/jobs before acknowledgment, acquire ephemeral media promptly outside inference queues, and promote durable originals before creating turns. Apply vault conventions and reporting per resolved target path; external repositories retain their own conventions. Speech uses host-owned binary transport with bounded queues and generation-scoped playback cancellation, never high-frequency JSON IPC.
+- Compile explicit instruction includes atomically with an 8,192 UTF-8-byte limit including attribution; show invalid include chains and retain only the applicable last-valid snapshot. Persist inbound media IDs/jobs before acknowledgment, acquire ephemeral media promptly outside inference queues, and promote durable originals before creating turns. Apply realm conventions and reporting per resolved target path; external repositories retain their own conventions. Speech uses host-owned binary transport with bounded queues and generation-scoped playback cancellation, never high-frequency JSON IPC.
 
-- Read Assistant-owned configuration through declared SDK metadata storage. Apply vault file Guards to user-linked vault notes; never relax global metadata restrictions merely to make canonical instruction notes readable.
+- Read Assistant-owned configuration through declared SDK metadata storage. Apply realm file Guards to user-linked realm notes; never relax global metadata restrictions merely to make canonical instruction notes readable.
 
 - Render full chat messages with the SDK MarkdownView so KaTeX layout, active code blocks, embeds, code-copy actions and authenticated shared links remain intact. Raw rendered HTML in the sandbox is not an equivalent Markdown surface. Check superscripts and compact voice/plan controls visually in the installed app.
 
@@ -103,7 +103,7 @@
 - Message text and its rows scroll together in a shared host ScrollPanel. Collapsed work details unmount Markdown widgets; verify collapse, fast scrolling, growing output and jump-to-latest in the installed app. Never animate message position across the sandbox boundary.
 - Connection forms have one green Save action beneath the fields, with saved feedback and red error text at the bottom; never put feedback above the connection heading.
 
-- Generate chat names with the model selected for the active conversation, using two to four words and at most 40 characters. Center the title in the pane header, preserve manual titles, and explain Vault only restrictions accurately instead of claiming Full access tools do not exist.
+- Generate chat names with the model selected for the active conversation, using two to four words and at most 40 characters. Center the title in the pane header, preserve manual titles, and explain Realm only restrictions accurately instead of claiming Full access tools do not exist.
 
 - Chat failures render as an Error box with a concise explanation and collapsed technical details. Normalize stored message errors too, and strip tool-registry metadata before forwarding tool definitions to the shared AI API.
 

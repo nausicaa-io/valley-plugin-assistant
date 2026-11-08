@@ -196,9 +196,9 @@
         "label": "Attachment folder",
         "labelKey": "auto.b31da2770f6e",
         "type": "text",
-        "description": "Where files you attach in a chat are saved in the vault",
+        "description": "Where files you attach in a chat are saved in the realm",
         "descriptionKey": "auto.c4eea020917e",
-        "validate": "vault-folder",
+        "validate": "realm-folder",
         "section": "chat",
         "default": ""
       }
@@ -2592,7 +2592,7 @@
                         "global": {
                           "type": "string"
                         },
-                        "vault": {
+                        "realm": {
                           "type": "string"
                         },
                         "external": {
@@ -2619,7 +2619,7 @@
                       },
                       "required": [
                         "global",
-                        "vault",
+                        "realm",
                         "external",
                         "tools",
                         "voice",
@@ -2816,7 +2816,7 @@
                         "global": {
                           "type": "string"
                         },
-                        "vault": {
+                        "realm": {
                           "type": "string"
                         },
                         "external": {
@@ -2843,7 +2843,7 @@
                       },
                       "required": [
                         "global",
-                        "vault",
+                        "realm",
                         "external",
                         "tools",
                         "voice",
@@ -2923,7 +2923,7 @@
                           "minLength": 1,
                           "maxLength": 4096
                         },
-                        "vault": {
+                        "realm": {
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 4096
@@ -3048,7 +3048,7 @@
                         "global": {
                           "type": "string"
                         },
-                        "vault": {
+                        "realm": {
                           "type": "string"
                         },
                         "external": {
@@ -3075,7 +3075,7 @@
                       },
                       "required": [
                         "global",
-                        "vault",
+                        "realm",
                         "external",
                         "tools",
                         "voice",
@@ -3459,7 +3459,7 @@
                 "key": {
                   "enum": [
                     "global",
-                    "vault",
+                    "realm",
                     "external",
                     "tools",
                     "voice",
@@ -10160,7 +10160,7 @@
     ],
     "credentials": true,
     "storage": {
-      "vault": true,
+      "realm": true,
       "metadata": [
         "plugins/data/assistant"
       ],

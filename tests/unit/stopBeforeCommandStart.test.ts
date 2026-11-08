@@ -3,7 +3,7 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 
 const hooks = vi.hoisted(() => ({ writable: async () => {}, activity: [] as Array<{ state: string }> }))
 vi.mock('../../src/backend/attachments', () => ({ assertChatWritable: () => hooks.writable() }))
-vi.mock('../../src/backend/projects', () => ({ executionContext: async () => ({ root: { id: 'root', path: '/vault', projectId: 'project' }, roots: [{ id: 'root', path: '/vault' }] }), executionFile: (_access: unknown, rootId: string, path: string) => ({ rootId, path }) }))
+vi.mock('../../src/backend/projects', () => ({ executionContext: async () => ({ root: { id: 'root', path: '/realm', projectId: 'project' }, roots: [{ id: 'root', path: '/realm' }] }), executionFile: (_access: unknown, rootId: string, path: string) => ({ rootId, path }) }))
 vi.mock('../../src/backend/activity', () => ({ appendActivity: async (_chatId: string, activity: { state: string }) => { hooks.activity.push(activity) }, activityRequest: async () => 'output-ref', outputChunks: (text: string) => [text] }))
 vi.mock('../../src/backend/runtime', () => ({ backendClosing: () => false, backendApi: () => { throw new Error('unused') } }))
 

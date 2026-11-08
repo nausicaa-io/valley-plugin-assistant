@@ -1,6 +1,6 @@
 # Assistant
 
-Assistant provides Chat conversations and Projects. A Project shares selected working folders and instructions across conversations; folders can be outside the vault. Files are edited directly through core Guards. Removing a folder revokes access and stops its work. Deleting a project preserves files and converts its conversations to standalone Chats.
+Assistant provides Chat conversations and Projects. A Project shares selected working folders and instructions across conversations; folders can be outside the realm. Files are edited directly through core Guards. Removing a folder revokes access and stops its work. Deleting a project preserves files and converts its conversations to standalone Chats.
 
 AI Providers and Usage & Tokens live in core Artificial Intelligence settings. MCP connections also live there: each remote or local connection has its own account identity and encrypted credentials. Assistant discovers lightweight command summaries with `command_list`, loads only a selected schema with `command_describe`, and calls its exact ID with `command_execute`. For MCP it first lists `mcp:connections`, selects the requested account, then discovers that connection’s `mcp:tools`. Remote tool names and content never override conversation instructions. Unknown write outcomes require reconciliation before retrying.
 
@@ -26,10 +26,10 @@ Codex and Claude Code allowance and activity now live at the bottom of the local
 
 ## One-time ownership transfer
 
-Keep Valley closed. Complete the core vault-layout transfer first. `tooling/transfer-assistant.mjs` prepares a separate recovery backup containing every changed source and staged destination; it verifies encrypted values without printing them. Run preparation through the same Electron/Valley identity that can decrypt existing credentials:
+Keep Valley closed. Complete the core realm-layout transfer first. `tooling/transfer-assistant.mjs` prepares a separate recovery backup containing every changed source and staged destination; it verifies encrypted values without printing them. Run preparation through the same Electron/Valley identity that can decrypt existing credentials:
 
 ```sh
-/path/to/Electron tooling/transfer-assistant.mjs --vault=/explicit/vault --user-data=/explicit/device/profile --backup=/external/recovery/assistant-transfer
+/path/to/Electron tooling/transfer-assistant.mjs --realm=/explicit/realm --user-data=/explicit/device/profile --backup=/external/recovery/assistant-transfer
 node tooling/transfer-assistant.mjs --apply --backup=/external/recovery/assistant-transfer
 ```
 
@@ -72,7 +72,7 @@ The composer effort popover saves its selection per conversation. Low, High, and
 
 Chat, Telegram, and WhatsApp have separate sidebar views. Connection status appears per conversation; remote chats are read-only mirrors with a compact connection strip. A green indicator requires a successful Telegram poll or authenticated WhatsApp webhook. Failed reply delivery appears in the mirrored conversation. Channel rows use equal 5px list insets, a renameable chat title and full last-chat date/time above the original channel identity. Time mode preserves date grouping. Projects and the ordinary New Chat button remain in Chat.
 
-The Conversation sidebar and composer offer Vault only and Full access. Vault only confines file and terminal work to the vault. Full access enables external files, folders, and terminal commands directly in any conversation, including Desktop coding, without requiring a Project or folder picker. Explicit Guards and unsaved-editor protections still apply. Turning Full access off invalidates external access and stops affected processes. Projects continue to provide shared instructions and a preferred working directory; deleting one never deletes its files.
+The Conversation sidebar and composer offer Realm only and Full access. Realm only confines file and terminal work to the realm. Full access enables external files, folders, and terminal commands directly in any conversation, including Desktop coding, without requiring a Project or folder picker. Explicit Guards and unsaved-editor protections still apply. Turning Full access off invalidates external access and stops affected processes. Projects continue to provide shared instructions and a preferred working directory; deleting one never deletes its files.
 
 ## Content Search
 

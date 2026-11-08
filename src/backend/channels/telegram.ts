@@ -268,8 +268,8 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
           if (!active()) break
           if (!isAllowed(m.chatId, current.allowFrom)) continue
           if (current.ingest) { await current.ingest(m); continue }
-          // Download any attachment(s) and persist into the vault before dispatch,
-          // so the agent turn carries vault paths, not raw bytes.
+          // Download any attachment(s) and persist into the realm before dispatch,
+          // so the agent turn carries realm paths, not raw bytes.
           const attachments: InboundAttachmentRef[] = []
           for (const spec of m.attachmentSpecs ?? []) {
             try {

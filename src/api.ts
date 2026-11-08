@@ -31,7 +31,7 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
   }
   const offConfiguration = api.backend.on('configuration.changed', () => { void reload().catch(() => undefined) })
   const offFiles = api.data.files.onChanged(path => { if (path.endsWith('.md')) void reload().catch(() => undefined) })
-  const offVault = api.vault.onChanged(() => { void reload().catch(() => undefined) })
+  const offRealm = api.realm.onChanged(() => { void reload().catch(() => undefined) })
   const ready = reload()
   void ready.catch(() => undefined)
   const result: ValleyPluginApi = { ...api,
@@ -113,6 +113,6 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         onMessage: (cb) => api.backend.on('message', (payload) => cb(payload as ChannelMessage))
       }
   }
-  configurations.set(result, { ready: () => refresh ?? (revision === undefined ? reload() : Promise.resolve()), dispose: () => { live = false; offConfiguration(); offVault(); offFiles(); listeners.clear() } })
+  configurations.set(result, { ready: () => refresh ?? (revision === undefined ? reload() : Promise.resolve()), dispose: () => { live = false; offConfiguration(); offRealm(); offFiles(); listeners.clear() } })
   return result
 }

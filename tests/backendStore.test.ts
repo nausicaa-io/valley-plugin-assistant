@@ -168,7 +168,7 @@ describe('assistant store', () => {
     expect(summary?.commands).toEqual([{ name: 'recap', prompt: 'Recap this chat.' }])
   })
 
-  it('exposes a saved personality\'s instructions/routing as vault-relative paths', async () => {
+  it('exposes a saved personality\'s instructions/routing as realm-relative paths', async () => {
     const cfg = await readConfig(root)
     await savePersonality(root, {
       configurationRevision: (await readPersonality(root, 'default'))!.configurationRevision,

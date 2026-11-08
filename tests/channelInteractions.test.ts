@@ -72,7 +72,7 @@ describe('backend channel interactions', () => {
     const first = await runtime.inbound('telegram', inbound('Send my generated PDF', 'generated-report'))
     await vi.waitFor(() => expect(runtime.coordinator.snapshot(first.conversationId)?.state).toBe('IDLE'))
     expect(channelFixture.dispatch).toHaveBeenCalledOnce()
-    expect(channelFixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ conversationId: first.conversationId }), expect.objectContaining({ type: 'attachment', attachmentId: document.id }), { path: `/vault/${document.path}`, fileName: document.fileName, mime: 'application/pdf' }, api)
+    expect(channelFixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ conversationId: first.conversationId }), expect.objectContaining({ type: 'attachment', attachmentId: document.id }), { path: `/realm/${document.path}`, fileName: document.fileName, mime: 'application/pdf' }, api)
     expect(api.files.release).toHaveBeenCalledWith(['original-pdf'])
     expect(api.agent.invoke).toHaveBeenCalledWith('scope', 'authorize.external', expect.objectContaining({ target: { kind: 'tool', id: 'channel.attachment_import', sideEffect: 'write' } }))
   })

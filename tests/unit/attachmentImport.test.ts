@@ -15,7 +15,7 @@ beforeEach(() => { hooks.importFile.mockReset().mockResolvedValue(attachment); h
 
 function fixture() {
   const registry = new ToolRegistry(), repository = new AssistantRepository(datasetFixture())
-  const access = { root: { id: 'root', path: '/vault' }, cwd: '/vault', home: '/home/student' } as Parameters<typeof registerAttachmentImport>[1]['access']
+  const access = { root: { id: 'root', path: '/realm' }, cwd: '/realm', home: '/home/student' } as Parameters<typeof registerAttachmentImport>[1]['access']
   const options = { conversationId: 'conversation', scopeId: 'scope', planning: false, access }
   registerAttachmentImport(registry, options)
   const invoke = vi.fn(async (_scope: string, command: string) => command === 'authorize.external' ? { authorized: true } : { handle: 'native-file', name: attachment.fileName, size: 1024 })

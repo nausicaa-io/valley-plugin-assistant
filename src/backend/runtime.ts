@@ -4,7 +4,7 @@ import type { PluginBackendApi } from '@valley/plugin-sdk'
 let current: PluginBackendApi | undefined
 const pending = new WeakMap<PluginBackendApi, Set<Promise<unknown>>>()
 const closing = new WeakSet<PluginBackendApi>()
-export const VAULT_ROOT = '/vault'
+export const REALM_ROOT = '/realm'
 export function initBackend(api: PluginBackendApi): void { current = api; closing.delete(api) }
 export function backendApi(): PluginBackendApi { if (!current) throw new Error(t('assistant.backend.backendUnavailable')); return current }
 export function emitDriverEvent(_driver: string, event: string, payload: unknown): void { backendApi().rpc.emit(event, payload) }

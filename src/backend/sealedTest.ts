@@ -41,11 +41,11 @@ const exists = async (file: string, api: OwnerApi) => { const parent = file.slic
 type SessionCapture = { kind: 'session'; conversationId: string; chat: ChatSnapshot; instructions: Row[]; home: boolean }
 type HarnessCapture = { kind: 'harness'; harnessId: string; folders: Record<string, boolean>; runs: string[]; cache: HarnessCacheEntry[] }
 
-export function createSealedTestOperations(vaultRoot: string, coordinator: Pick<SessionCoordinator, 'snapshot' | 'forget'>) {
+export function createSealedTestOperations(realmRoot: string, coordinator: Pick<SessionCoordinator, 'snapshot' | 'forget'>) {
   const captures = new Map<string, SessionCapture | HarnessCapture>()
   const keep = (value: SessionCapture | HarnessCapture) => { const id = crypto.randomUUID(); captures.set(id, value); while (captures.size > 32) captures.delete(captures.keys().next().value!); return id }
   const gate = async (api: OwnerApi) => { if (!await sealedTest(api)) throw refuse('TEST_MODE_REQUIRED', 'Assistant test fixtures are available only in a sealed test fixture') }
-  const home = (id: string) => join(vaultRoot, ASSISTANT_DIR, 'harnesses', runtimeScope(id))
+  const home = (id: string) => join(realmRoot, ASSISTANT_DIR, 'harnesses', runtimeScope(id))
   const captureInput = z.object({ captureId: z.string().uuid() })
   const take = <T extends SessionCapture | HarnessCapture>(captureId: string, kind: T['kind']): T => { const value = captures.get(captureId); if (value?.kind !== kind) throw refuse('CAPTURE_UNAVAILABLE', 'The test capture is unknown or was already used'); return value as T }
 
@@ -55,7 +55,7 @@ export function createSealedTestOperations(vaultRoot: string, coordinator: Pick<
     const { conversationId } = z.object({ conversationId: z.string().min(1).max(256) }).strict().parse(raw)
     if (coordinator.snapshot(conversationId)) throw refuse('SESSION_PRESENT', 'The conversation already has a coordinator session')
     for (const dataset of CONVERSATION_DATASETS) if ((await rows(api, dataset, { conversationId }, 0))?.length !== 0) throw refuse('SESSION_PRESENT', `The conversation already has ${dataset} rows`)
-    const chat = await captureChat(vaultRoot, conversationId, api), instructions = await rows(api, 'instruction_snapshots')
+    const chat = await captureChat(realmRoot, conversationId, api), instructions = await rows(api, 'instruction_snapshots')
     if (!chat || !instructions) throw refuse('CAPTURE_UNBOUNDED', 'The conversation or its instruction snapshots cannot be captured within bounds')
     const runtime = await fs.readdir(home(conversationId), undefined, api).catch(() => null)
     if (runtime?.length) throw refuse('SESSION_PRESENT', 'The conversation already has runtime home files')
@@ -68,7 +68,7 @@ export function createSealedTestOperations(vaultRoot: string, coordinator: Pick<
     if (capture.conversationId !== input.conversationId) throw refuse('CAPTURE_MISMATCH', 'The capture belongs to another conversation')
     const state = coordinator.snapshot(input.conversationId)?.state
     if (state && !['IDLE', 'FAILED', 'INTERRUPTED', 'AWAITING_QUESTION'].includes(state)) throw refuse('SESSION_ACTIVE', 'Stop the conversation before it is forgotten')
-    const instructions = await rows(api, 'instruction_snapshots'), present = await chatEntriesOf(vaultRoot, input.conversationId, api)
+    const instructions = await rows(api, 'instruction_snapshots'), present = await chatEntriesOf(realmRoot, input.conversationId, api)
     if (!instructions || present === null) throw refuse('CAPTURE_UNBOUNDED', 'The conversation or its instruction snapshots exceed their bounds')
     const owned: Array<{ dataset: string; id: string }> = []
     for (const dataset of CONVERSATION_DATASETS) { const found = await rows(api, dataset, { conversationId: input.conversationId }); if (!found) throw refuse('CAPTURE_UNBOUNDED', `${dataset} rows exceed their bounds`); owned.push(...found.map(row => ({ dataset, id: row.id }))) }
@@ -83,14 +83,14 @@ export function createSealedTestOperations(vaultRoot: string, coordinator: Pick<
     captures.delete(input.captureId)
     try {
       if (operations.length) await api.data.transaction(operations)
-      await rewriteChat(vaultRoot, capture.chat, api)
+      await rewriteChat(realmRoot, capture.chat, api)
       if (!capture.home) await stopChatProcesses(input.conversationId, true, api)
     } catch (error) { throw unknown(error) }
     return { conversationId: input.conversationId, turns, rows: owned.length, instructions: operations.length - owned.length }
   }
 
-  const harnessFolders = (id: string) => ({ runs: join(vaultRoot, ASSISTANT_HARNESS_RUNS_DIR, id) })
-  const chain = (id: string) => [ASSISTANT_HARNESS_RUNS_DIR, `${ASSISTANT_HARNESS_RUNS_DIR}/${id}`].map(rel => join(vaultRoot, rel))
+  const harnessFolders = (id: string) => ({ runs: join(realmRoot, ASSISTANT_HARNESS_RUNS_DIR, id) })
+  const chain = (id: string) => [ASSISTANT_HARNESS_RUNS_DIR, `${ASSISTANT_HARNESS_RUNS_DIR}/${id}`].map(rel => join(realmRoot, rel))
   const captureHarness = async (raw: unknown, api: OwnerApi) => {
     await gate(api)
     const { id } = z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/) }).strict().parse(raw), folders = harnessFolders(id)

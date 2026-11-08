@@ -66,8 +66,8 @@ export function useSettingsResource<T>(read: () => Promise<T>) {
     void changed()
     const off = api.backend.on('configuration.changed', () => { void changed() })
     const offFiles = api.data.files.onChanged(path => { if (path.endsWith('.md')) void changed() })
-    const offVault = api.vault.onChanged(() => { setValue(undefined); void changed() })
-    return () => { mounted.current = false; generation.current++; off(); offFiles(); offVault() }
+    const offRealm = api.realm.onChanged(() => { setValue(undefined); void changed() })
+    return () => { mounted.current = false; generation.current++; off(); offFiles(); offRealm() }
   }, [refresh])
   const save = async (work: () => Promise<unknown>) => {
     if (saving.current) return false

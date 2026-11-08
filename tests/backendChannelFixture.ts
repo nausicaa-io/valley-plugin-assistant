@@ -23,7 +23,7 @@ vi.mock('../src/backend/store', () => ({
 }))
 vi.mock('../src/backend/configuration/settings', () => ({ effectiveSettings: async () => ({ importMaxBytes: 32 * 1024 * 1024, attachmentParser: 'test-parser', ...fixtureHooks.settings }) }))
 vi.mock('../src/backend/configuration/instructions', () => ({ compileInstructions: (...args: unknown[]) => fixtureHooks.compile(...args) }))
-vi.mock('../src/backend/projects', () => ({ executionContext: async () => ({ cwd: '/vault', home: '/test-home', root: { id: 'root', path: '/vault' }, roots: [{ id: 'root', path: '/vault' }] }), executionFile: (_access: unknown, rootId: string, path: string) => ({ rootId, path }) }))
+vi.mock('../src/backend/projects', () => ({ executionContext: async () => ({ cwd: '/realm', home: '/test-home', root: { id: 'root', path: '/realm' }, roots: [{ id: 'root', path: '/realm' }] }), executionFile: (_access: unknown, rootId: string, path: string) => ({ rootId, path }) }))
 vi.mock('../src/backend/chatNaming', () => ({ scheduleChatNaming: vi.fn() }))
 vi.mock('../src/backend/attachments', () => ({
   referenceAttachments: vi.fn(async () => {}), importAttachmentFile: fixtureHooks.importFile, listConversationAttachments: fixtureHooks.attachments, conversationAttachmentMetadata: fixtureHooks.attachment,

@@ -5,7 +5,7 @@ import { speechSchema, type SpeechSettings } from '../configuration/schemas'
 import { readSpeechSettings } from '../configuration/speech'
 import { importAttachmentFile, referenceAttachments } from '../attachments'
 import { AssistantRepository, record } from '../persistence/repositories'
-import { backendApi, VAULT_ROOT } from '../runtime'
+import { backendApi, REALM_ROOT } from '../runtime'
 import { runExclusive } from '../fileQueue'
 import { ChannelActions, ChannelChoices, sendChannelChoices } from './actions'
 import type { Question } from './questionManager'
@@ -69,7 +69,7 @@ export class ChannelReplyService {
   constructor(private repository: AssistantRepository, private bus: Pick<ChannelBus, 'send'>, ports: Partial<ReplyPorts> = {}) {
     this.actions = new ChannelActions(repository)
     this.ports = {
-      settings: () => readSpeechSettings(VAULT_ROOT),
+      settings: () => readSpeechSettings(REALM_ROOT),
       synthesize: input => backendApi().ai.speech.synthesize(input),
       importFile: importAttachmentFile,
       reference: (conversationId, attachmentId) => referenceAttachments(conversationId, [{ role: 'assistant', content: '', attachmentIds: [attachmentId] }]),

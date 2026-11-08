@@ -2,17 +2,17 @@ import { t } from './runtime'
 import path from 'path-browserify'
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { PluginStorageGrant, PluginStorageLocation } from '@valley/plugin-sdk/pluginStorage'
-import { backendApi, VAULT_ROOT } from './runtime'
+import { backendApi, REALM_ROOT } from './runtime'
 
-const roots: Array<{ area: 'metadata' | 'vault'; path: string; virtual: string }> = [
-  { area: 'metadata', path: 'plugins/data/assistant', virtual: `${VAULT_ROOT}/.valley/plugins/data/assistant` }
+const roots: Array<{ area: 'metadata' | 'realm'; path: string; virtual: string }> = [
+  { area: 'metadata', path: 'plugins/data/assistant', virtual: `${REALM_ROOT}/.valley/plugins/data/assistant` }
 ]
 export function bindAttachmentFolder(folder: string): string {
   const normalized = folder.trim().replace(/\/+$/, '')
-  if (!normalized) return `${VAULT_ROOT}/.valley/plugins/data/assistant/attachment`
+  if (!normalized) return `${REALM_ROOT}/.valley/plugins/data/assistant/attachment`
   if (normalized.startsWith('/') || normalized.includes('\\') || normalized.split('/').some(part => !part || part === '.' || part === '..' || part === '.valley')) throw new Error('Invalid attachment folder')
-  const virtual = `${VAULT_ROOT}/${normalized}`
-  if (!roots.some(root => root.virtual === virtual)) roots.push({ area: 'vault', path: normalized, virtual })
+  const virtual = `${REALM_ROOT}/${normalized}`
+  if (!roots.some(root => root.virtual === virtual)) roots.push({ area: 'realm', path: normalized, virtual })
   return virtual
 }
 export type StorageApi = Pick<PluginBackendOperationContext['api'], 'storage'>

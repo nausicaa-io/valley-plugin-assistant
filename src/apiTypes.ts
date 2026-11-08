@@ -182,7 +182,7 @@ export interface AiDriver {
   readMemory(chatId: string): Promise<AiMemoryResult>
   /** Subscribe to streamed run chunks; returns an unsubscribe fn. */
   onStream(cb: (event: AiStreamEvent) => void): () => void
-  /** Token/cost usage aggregates (metered in main, stored encrypted outside the vault). */
+  /** Token/cost usage aggregates (metered in main, stored encrypted outside the realm). */
   /**
    * Turn an inbound file into text the agent can act on. `parser` is `'markitdown'`
    * (Toolbox extraction/OCR) or a `'<provider>:<model>'` vision model; audio always
@@ -251,7 +251,7 @@ export interface ChannelDriver {
       defaultRouting?: RoutingConfig | null
       guard?: GuardOverrides | null
       commands?: CustomCommand[] | null
-      /** Vault-relative path to a markdown system-prompt file (`null` clears it). */
+      /** Realm-relative path to a markdown system-prompt file (`null` clears it). */
       instructionsPath?: string | null
       /** Inbound-attachment parser for this connection (`null` clears it). */
       attachmentParser?: string | null
@@ -276,12 +276,12 @@ export interface ChannelDriver {
    */
   sendButtons(channelId: string, chatRef: string, text: string, buttons: ChannelButton[]): Promise<DriverResult>
   /**
-   * Send a vault file of any type (a vault-relative path) as an attachment through
+   * Send a realm file of any type (a realm-relative path) as an attachment through
    * a channel, with an optional caption. The adapter type-routes by file extension
    * (image / audio / video / document, e.g. Telegram sendPhoto/sendDocument or
    * WhatsApp Cloud API media messages). Adapters without attachment support fall back to a
    * text message naming the file. Returns `{ ok: false }` when the file is missing
-   * or outside the vault.
+   * or outside the realm.
    */
   sendAttachment(channelId: string, chatRef: string, path: string, caption?: string): Promise<DriverResult>
   /** Subscribe to inbound messages from every running channel; returns unsubscribe. */

@@ -47,8 +47,8 @@ export const ConfigurationLinks: FC<{ scope?: 'settings' | 'instructions' | 'cha
     const update = () => { void changed() }
     update()
     const offFiles = api.data.files.onChanged(path => { if (path.endsWith('.md')) update() })
-    const off = api.backend.on('configuration.changed', update), offError = api.backend.on('configuration.error', update), offVault = api.vault.onChanged(update)
-    return () => { live = false; request.current++; off(); offError(); offVault(); offFiles() }
+    const off = api.backend.on('configuration.changed', update), offError = api.backend.on('configuration.error', update), offRealm = api.realm.onChanged(update)
+    return () => { live = false; request.current++; off(); offError(); offRealm(); offFiles() }
   }, [refresh])
   const choose = async (): Promise<void> => {
     if (!choosing || !choice || saving) return

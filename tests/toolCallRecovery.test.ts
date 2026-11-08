@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { recoverToolCalls } from '../src/agent/toolCallRecovery'
 
-const TOOLS = ['music_play', 'run_command', 'music_control', 'search_vault']
+const TOOLS = ['music_play', 'run_command', 'music_control', 'search_realm']
 
 describe('recoverToolCalls', () => {
   it('recovers a bare JSON object with a "parameters" shape (the screenshot payload)', () => {

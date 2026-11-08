@@ -355,7 +355,7 @@ export const aiDriver = defineDriver({
     }),
   readMemory: defineDriverMethod(z.object({ chatId: z.string() }), async (root, payload) => ({ memory: await readMemory(root, payload.chatId) })),
   // Usage/cost is metered in the engine and stored encrypted in userData (not
-  // the vault). The renderer can only read aggregates and set the budget —
+  // the realm). The renderer can only read aggregates and set the budget —
   // there is intentionally no `recordUsage` channel, so spend can't be forged.
 
 })

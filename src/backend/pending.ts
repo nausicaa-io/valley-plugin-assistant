@@ -13,16 +13,16 @@ import { runExclusive } from './fileQueue'
  * them (the dead run can't be resumed), and clears the file. Writes go through the
  * per-file queue so concurrent add/remove can't corrupt the JSON (C16).
  */
-function pendingFile(vaultRoot: string): string {
-  return path.join(runtimeDir(vaultRoot), 'pending-approvals.json')
+function pendingFile(realmRoot: string): string {
+  return path.join(runtimeDir(realmRoot), 'pending-approvals.json')
 }
 
 type PendingFile = Record<string, PendingApprovalRecord>
 
-async function read(vaultRoot: string): Promise<PendingFile> {
+async function read(realmRoot: string): Promise<PendingFile> {
   let parsed: unknown
   try {
-    parsed = JSON.parse(await fs.readFile(pendingFile(vaultRoot), 'utf8'))
+    parsed = JSON.parse(await fs.readFile(pendingFile(realmRoot), 'utf8'))
   } catch {
     return {}
   }
@@ -38,27 +38,27 @@ async function read(vaultRoot: string): Promise<PendingFile> {
 /** Record one pending approval (idempotent by requestId). Read-modify-write under
  *  one lock so concurrent add/remove can't race (the atomic write is inlined to
  *  avoid nesting the per-path queue, which would self-deadlock). */
-export async function addPending(vaultRoot: string, record: PendingApprovalRecord): Promise<void> {
-  await runExclusive(pendingFile(vaultRoot), async () => {
-    const file = await read(vaultRoot)
+export async function addPending(realmRoot: string, record: PendingApprovalRecord): Promise<void> {
+  await runExclusive(pendingFile(realmRoot), async () => {
+    const file = await read(realmRoot)
     file[record.requestId] = record
-    await fs.mkdir(runtimeDir(vaultRoot), { recursive: true })
-    await atomicWriteFile(pendingFile(vaultRoot), JSON.stringify(file, null, 2))
+    await fs.mkdir(runtimeDir(realmRoot), { recursive: true })
+    await atomicWriteFile(pendingFile(realmRoot), JSON.stringify(file, null, 2))
   })
 }
 
 /** Forget one pending approval (resolved / expired / recovered). */
-export async function removePending(vaultRoot: string, requestId: string): Promise<void> {
-  await runExclusive(pendingFile(vaultRoot), async () => {
-    const file = await read(vaultRoot)
+export async function removePending(realmRoot: string, requestId: string): Promise<void> {
+  await runExclusive(pendingFile(realmRoot), async () => {
+    const file = await read(realmRoot)
     if (!(requestId in file)) return
     delete file[requestId]
-    await atomicWriteFile(pendingFile(vaultRoot), JSON.stringify(file, null, 2))
+    await atomicWriteFile(pendingFile(realmRoot), JSON.stringify(file, null, 2))
   })
 }
 
 /** Every persisted pending approval (newest first), for crash recovery on launch. */
-export async function listPending(vaultRoot: string): Promise<PendingApprovalRecord[]> {
-  const file = await read(vaultRoot)
+export async function listPending(realmRoot: string): Promise<PendingApprovalRecord[]> {
+  const file = await read(realmRoot)
   return Object.values(file).sort((a, b) => b.createdAt - a.createdAt)
 }

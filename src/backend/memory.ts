@@ -21,7 +21,7 @@ const memoryFile = (dir: string): string => path.join(dir, 'memory.jsonl')
  * by id.
  */
 export async function appendMemory(
-  vaultRoot: string,
+  realmRoot: string,
   ref: { id: string } | AiChatThread,
   entry: AiMemoryEntry,
   api: PluginBackendOperationContext['api'] = backendApi()
@@ -29,7 +29,7 @@ export async function appendMemory(
   if (!isSafeName(ref.id)) throw new Error(t('assistant.backend.invalidChat', { value: ref.id }))
   return runExclusive(`chat:${ref.id}`, async () => {
   await assertChatWritable(ref.id, api)
-  const dir = 'messages' in ref ? chatDir(vaultRoot, ref) : (await resolveChatDir(vaultRoot, ref.id, api)) ?? path.join(chorusChatsDir(vaultRoot), safeSegment(ref.id))
+  const dir = 'messages' in ref ? chatDir(realmRoot, ref) : (await resolveChatDir(realmRoot, ref.id, api)) ?? path.join(chorusChatsDir(realmRoot), safeSegment(ref.id))
   const file = memoryFile(dir)
   await fs.mkdir(dir, { recursive: true }, api)
   await queuedAppendJsonl(file, [entry], api)
@@ -37,9 +37,9 @@ export async function appendMemory(
 }
 
 /** Read a chat's extracted long-term memory (tolerant; `[]` when absent). */
-export async function readMemory(vaultRoot: string, id: string, api: PluginBackendOperationContext['api'] = backendApi()): Promise<AiMemoryEntry[]> {
+export async function readMemory(realmRoot: string, id: string, api: PluginBackendOperationContext['api'] = backendApi()): Promise<AiMemoryEntry[]> {
   if (!isSafeName(id)) return []
-  const dir = await resolveChatDir(vaultRoot, id, api)
+  const dir = await resolveChatDir(realmRoot, id, api)
   if (!dir) return []
   const text = await readText(memoryFile(dir), api)
   if (!text) return []

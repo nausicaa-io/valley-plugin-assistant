@@ -15,7 +15,7 @@
 - Preserve the existing dirty changes in Assistant and Valley. No commits or resets.
 - Use Node 24.19.0/npm 11.17.0 from `${HOME}/.nvm/versions/node/v24.19.0/bin`.
 - Keep visible transcripts and existing attachment IDs/paths. SDK datasets own SQLite.
-- Never access private vaults. Live channel sends require designated test recipients.
+- Never access private realms. Live channel sends require designated test recipients.
 - The shared development UI must be coordinated before deployment/restart.
 
 ## Verification ledger

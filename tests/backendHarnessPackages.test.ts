@@ -28,8 +28,8 @@ beforeEach(() => {
 })
 
 it('loads built-in source from its package without seeding files', async () => {
-  expect(await reloadHarnessPackages('/vault')).toMatchObject([{ id: 'fixture', ready: true }])
-  const snapshot = await readHarnessPackage('/vault', 'fixture')
+  expect(await reloadHarnessPackages('/realm')).toMatchObject([{ id: 'fixture', ready: true }])
+  const snapshot = await readHarnessPackage('/realm', 'fixture')
   expect(snapshot).toMatchObject({ readOnly: true, files: expect.arrayContaining([expect.objectContaining({ path: 'src/harness.ts' })]) })
   const validator = new Ajv({ strict: false })
   expect(validator.validate(assistantResults['harness-inspect'], { package: snapshot, runs: [] }), JSON.stringify(validator.errors)).toBe(true)
@@ -37,21 +37,21 @@ it('loads built-in source from its package without seeding files', async () => {
 })
 
 it('stores a built-in enabled toggle as settings and preserves source', async () => {
-  await reloadHarnessPackages('/vault')
-  const snapshot = (await readHarnessPackage('/vault', 'fixture'))!
+  await reloadHarnessPackages('/realm')
+  const snapshot = (await readHarnessPackage('/realm', 'fixture'))!
   const baseline = snapshot.files.find((file) => file.path === 'manifest.json')!.baseline
-  expect(await writeHarnessFile('/vault', 'fixture', 'manifest.json', JSON.stringify({ ...snapshot.manifest, enabled: false }), baseline)).toMatchObject({ ok: true })
-  expect(fixture.writes).toEqual(['/vault/.valley/plugins/data/assistant/evaluation-settings.json'])
+  expect(await writeHarnessFile('/realm', 'fixture', 'manifest.json', JSON.stringify({ ...snapshot.manifest, enabled: false }), baseline)).toMatchObject({ ok: true })
+  expect(fixture.writes).toEqual(['/realm/.valley/plugins/data/assistant/evaluation-settings.json'])
   expect(JSON.parse(fixture.settings)).toEqual({ __enabled: { fixture: false } })
-  expect(await reloadHarnessPackages('/vault')).toMatchObject([{ id: 'fixture', ready: false, enabled: false }])
-  expect((await readHarnessPackage('/vault', 'fixture'))?.manifest.enabled).toBe(false)
-  expect(await writeHarnessFile('/vault', 'fixture', 'manifest.json', JSON.stringify(snapshot.manifest), baseline)).toMatchObject({ ok: false, reason: 'conflict' })
+  expect(await reloadHarnessPackages('/realm')).toMatchObject([{ id: 'fixture', ready: false, enabled: false }])
+  expect((await readHarnessPackage('/realm', 'fixture'))?.manifest.enabled).toBe(false)
+  expect(await writeHarnessFile('/realm', 'fixture', 'manifest.json', JSON.stringify(snapshot.manifest), baseline)).toMatchObject({ ok: false, reason: 'conflict' })
 })
 
 it('rejects built-in source and identity changes', async () => {
-  await reloadHarnessPackages('/vault')
-  const snapshot = (await readHarnessPackage('/vault', 'fixture'))!
-  expect(await writeHarnessFile('/vault', 'fixture', 'src/harness.ts', '', snapshot.files[0].baseline)).toMatchObject({ ok: false })
-  expect(await writeHarnessFile('/vault', 'fixture', 'manifest.json', JSON.stringify({ ...snapshot.manifest, name: 'Replacement' }), snapshot.files.find((file) => file.path === 'manifest.json')!.baseline)).toMatchObject({ ok: false })
+  await reloadHarnessPackages('/realm')
+  const snapshot = (await readHarnessPackage('/realm', 'fixture'))!
+  expect(await writeHarnessFile('/realm', 'fixture', 'src/harness.ts', '', snapshot.files[0].baseline)).toMatchObject({ ok: false })
+  expect(await writeHarnessFile('/realm', 'fixture', 'manifest.json', JSON.stringify({ ...snapshot.manifest, name: 'Replacement' }), snapshot.files.find((file) => file.path === 'manifest.json')!.baseline)).toMatchObject({ ok: false })
   expect(fixture.writes).toEqual([])
 })

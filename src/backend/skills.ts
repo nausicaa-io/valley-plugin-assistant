@@ -1,7 +1,7 @@
 import type { ConfigurationApi } from './configuration/documents'
 import path from 'path-browserify'
 import * as fs from './filesystem'
-import { VAULT_ROOT } from './runtime'
+import { REALM_ROOT } from './runtime'
 import { TOOLBOX_DIR, skillMetaFrom } from '../skills'
 import { isSafeName } from './paths'
 import { openOwnedAttachment } from './attachments'
@@ -21,7 +21,7 @@ export async function runSkill(root: string, runnable: string, args: Record<stri
   if (!tool) throw new Error(t('assistant.backend.missingTool'))
   const owned = await openOwnedAttachment(args.path, api)
   if (!owned) await guardFilePath(root, args.path, 'read', api)
-  const file = owned ?? await api.files.openVault(args.path)
+  const file = owned ?? await api.files.openRealm(args.path)
   const jobId = crypto.randomUUID(), decoder = new TextDecoder(), errorDecoder = new TextDecoder()
   let output = '', errors = '', truncated = false
   const off = api.native.onOutput((event) => {
@@ -50,7 +50,7 @@ export async function runSkill(root: string, runnable: string, args: Record<stri
 
 export async function toolboxRequest(payload: unknown): Promise<unknown> {
   const input = z.object({ method: z.enum(['list', 'read']), name: z.string().max(256).optional(), file: z.enum(['skill.md', 'skill.json']).optional() }).strict().parse(payload)
-  const directory = path.join(VAULT_ROOT, TOOLBOX_DIR)
+  const directory = path.join(REALM_ROOT, TOOLBOX_DIR)
   if (input.method === 'list') {
     const entries = await fs.readdir(directory, { withFileTypes: true }).catch((error: { code?: string }) => { if (error.code === 'ENOENT') return []; throw error })
     const skills = []

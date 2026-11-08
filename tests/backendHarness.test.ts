@@ -67,7 +67,7 @@ beforeEach(() => {
 
 it('retries transient completion failures and preserves metering', async () => {
   fixture.complete.mockRejectedValueOnce(new Error('HTTP 429 Retry-After: 0'))
-  const run = await startHarnessRun('/vault', 'fixture', target)
+  const run = await startHarnessRun('/realm', 'fixture', target)
   const result = await finished(run.id)
   expect(fixture.complete).toHaveBeenCalledTimes(2)
   expect(result.targets[0].cases[0]).toMatchObject({ status: 'pass', hostMetrics: { retries: 1, inputTokens: 3, outputTokens: 2 } })
@@ -83,14 +83,14 @@ it('respects per-model concurrency while completing all cases', async () => {
     active--
     return { text: '', toolCalls: [], events: [], inputTokens: 0, outputTokens: 0, latencyMs: 1 }
   })
-  const run = await startHarnessRun('/vault', 'fixture', target, { concurrency: 2 })
+  const run = await startHarnessRun('/realm', 'fixture', target, { concurrency: 2 })
   expect((await finished(run.id)).targets[0].cases).toHaveLength(3)
   expect(peak).toBe(2)
 })
 
 it.each(['hang', 'invalid-turn', 'invalid-result'])('ends an invalid or stalled worker: %s', async (mode) => {
   fixture.mode = mode
-  const run = await startHarnessRun('/vault', 'fixture', target)
+  const run = await startHarnessRun('/realm', 'fixture', target)
   const result = await finished(run.id)
   expect(result.targets[0].cases[0].status).toBe('error')
   expect(fixture.workers.every((worker) => worker.stopped)).toBe(true)
@@ -99,7 +99,7 @@ it.each(['hang', 'invalid-turn', 'invalid-result'])('ends an invalid or stalled 
 
 it('cancels active cases and terminates their workers', async () => {
   fixture.mode = 'hang'
-  const run = await startHarnessRun('/vault', 'fixture', target)
+  const run = await startHarnessRun('/realm', 'fixture', target)
   expect(cancelHarnessRun(run.id)).toBe(true)
   expect((await finished(run.id)).status).toBe('cancelled')
   expect(fixture.workers.every((worker) => worker.stopped)).toBe(true)

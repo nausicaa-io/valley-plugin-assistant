@@ -1,5 +1,5 @@
 /**
- * Pure helpers for the **Toolbox** — capabilities authored as vault files under
+ * Pure helpers for the **Toolbox** — capabilities authored as realm files under
  * `.valley/plugins/data/assistant/toolbox/<Skill>/`. A skill is a folder with:
  *   - `skill.md`   front-matter (name/description/when) + markdown instructions.
  *   - `skill.json` (optional) a runnable declaration: which allow-listed runnable

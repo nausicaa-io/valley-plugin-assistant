@@ -154,7 +154,7 @@ describe('active backend turn responsiveness', () => {
     await test.runtime.submit({ id: 'open', conversationId: chat.id, text: 'Open the calendar app', thread: chat })
     await test.runtime.coordinator.waitForTurn(chat.id, 'open')
     expect(channelFixture.threads.get(chat.id)?.messages.at(-1)?.content).toBe('The app is open.')
-    expect(scheduleChatNaming).toHaveBeenCalledWith('/vault', chat.id, expect.objectContaining({ model: 'test-model' }), test.api)
+    expect(scheduleChatNaming).toHaveBeenCalledWith('/realm', chat.id, expect.objectContaining({ model: 'test-model' }), test.api)
   })
   it('ends an unresponsive accepted write while retaining the receipt and blocking a fresh-turn replay', async () => {
     vi.useFakeTimers()
@@ -198,7 +198,7 @@ describe('active backend turn responsiveness', () => {
     expect((await test.runtime.repository.rows('tool_executions'))[0]).toMatchObject({ state: outcome === 'unknown' ? 'UNKNOWN' : 'COMPLETED' })
   })
   it.each([
-    ['This target is unavailable and nothing was opened. For a file or folder, bookmark.folderPath is its full vault-relative path (a file includes its extension).', true],
+    ['This target is unavailable and nothing was opened. For a file or folder, bookmark.folderPath is its full realm-relative path (a file includes its extension).', true],
     ['The application window or document is unavailable', false],
     ['Select an available application window ID from windows:list', false]
   ])('keeps a refused navigation target correctable unless the window is gone (%s)', async (message, recoverable) => {

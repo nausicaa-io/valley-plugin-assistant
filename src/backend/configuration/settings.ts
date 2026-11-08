@@ -8,7 +8,7 @@ import { homeBody, instructionSeeds } from './seeds'
 const link = z.string().trim().min(1).max(4096)
 const instructionLinks = z.object({
   global: link.default(relativeAssistantNote('instructions/global.md')),
-  vault: link.default(relativeAssistantNote('instructions/vault.md')),
+  realm: link.default(relativeAssistantNote('instructions/realm.md')),
   external: link.default(relativeAssistantNote('instructions/external.md')),
   tools: link.default(relativeAssistantNote('instructions/tools.md')),
   voice: link.default(relativeAssistantNote('instructions/voice.md')),
@@ -26,7 +26,7 @@ export const settingsSchema = z.object({
   defaultProfileId: z.string().max(256).default('default'),
   defaultModel: z.string().max(512).default(''),
   attachmentParser: z.string().max(512).default('markitdown'),
-  attachmentFolder: z.string().max(4096).refine(value => !value || !value.startsWith('/') && !value.includes('\\') && value.split('/').every(part => part && part !== '.' && part !== '..' && part !== '.valley'), 'Use a vault-relative attachment folder').default(''),
+  attachmentFolder: z.string().max(4096).refine(value => !value || !value.startsWith('/') && !value.includes('\\') && value.split('/').every(part => part && part !== '.' && part !== '..' && part !== '.valley'), 'Use a realm-relative attachment folder').default(''),
   sendOnEnter: z.boolean().default(true), showTimestamps: z.boolean().default(true),
   automaticChatNaming: z.boolean().default(true),
   importMaxBytes: z.number().int().min(1024).max(2 * 1024 * 1024 * 1024).default(32 * 1024 * 1024),

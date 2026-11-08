@@ -176,13 +176,13 @@ async function readThreadMessages(dir: string, api: OwnerApi = backendApi()): Pr
  * parseable, so we scan `Channels/<*>/<*>/` for a matching `settings.json`.
  * Returns null when the chat does not exist.
  */
-export async function resolveChatDir(vaultRoot: string, id: string, api: OwnerApi = backendApi()): Promise<string | null> {
+export async function resolveChatDir(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<string | null> {
   if (!isSafeName(id)) return null
-  const appDir = path.join(chorusChatsDir(vaultRoot), safeSegment(id))
+  const appDir = path.join(chorusChatsDir(realmRoot), safeSegment(id))
   if (await pathExists(settingsFile(appDir), api)) return appDir
   let channels: import('./filesystem').DirectoryEntry[]
   try {
-    channels = await fs.readdir(chorusChannelsDir(vaultRoot), { withFileTypes: true }, api)
+    channels = await fs.readdir(chorusChannelsDir(realmRoot), { withFileTypes: true }, api)
   } catch {
     return null
   }
@@ -190,13 +190,13 @@ export async function resolveChatDir(vaultRoot: string, id: string, api: OwnerAp
     if (!ch.isDirectory()) continue
     let refs: import('./filesystem').DirectoryEntry[]
     try {
-      refs = await fs.readdir(path.join(chorusChannelsDir(vaultRoot), ch.name), { withFileTypes: true }, api)
+      refs = await fs.readdir(path.join(chorusChannelsDir(realmRoot), ch.name), { withFileTypes: true }, api)
     } catch {
       continue
     }
     for (const ref of refs) {
       if (!ref.isDirectory()) continue
-      const dir = path.join(chorusChannelsDir(vaultRoot), ch.name, ref.name)
+      const dir = path.join(chorusChannelsDir(realmRoot), ch.name, ref.name)
       if ((await readMeta(dir, api))?.id === id) return dir
     }
   }
@@ -228,17 +228,17 @@ async function chatSummary(dir: string, includeEmpty: boolean, api: OwnerApi): P
 }
 
 /** App chat folders (Chats/<id>/), then remote-channel chat folders (Channels/<channelId>/<chatRef>/). */
-async function chatFolders(vaultRoot: string, api: OwnerApi): Promise<string[]> {
+async function chatFolders(realmRoot: string, api: OwnerApi): Promise<string[]> {
   const folders: string[] = []
   try {
-    for (const d of await fs.readdir(chorusChatsDir(vaultRoot), { withFileTypes: true }, api)) if (d.isDirectory()) folders.push(path.join(chorusChatsDir(vaultRoot), d.name))
+    for (const d of await fs.readdir(chorusChatsDir(realmRoot), { withFileTypes: true }, api)) if (d.isDirectory()) folders.push(path.join(chorusChatsDir(realmRoot), d.name))
   } catch {
     /* no app chats yet */
   }
   try {
-    for (const ch of await fs.readdir(chorusChannelsDir(vaultRoot), { withFileTypes: true }, api)) {
+    for (const ch of await fs.readdir(chorusChannelsDir(realmRoot), { withFileTypes: true }, api)) {
       if (!ch.isDirectory()) continue
-      const channelDir = path.join(chorusChannelsDir(vaultRoot), ch.name)
+      const channelDir = path.join(chorusChannelsDir(realmRoot), ch.name)
       for (const ref of await fs.readdir(channelDir, { withFileTypes: true }, api)) if (ref.isDirectory()) folders.push(path.join(channelDir, ref.name))
     }
   } catch {
@@ -247,9 +247,9 @@ async function chatFolders(vaultRoot: string, api: OwnerApi): Promise<string[]> 
   return folders
 }
 
-export async function listChats(vaultRoot: string, includeEmpty = false, api: OwnerApi = backendApi()): Promise<AiChatSummary[]> {
+export async function listChats(realmRoot: string, includeEmpty = false, api: OwnerApi = backendApi()): Promise<AiChatSummary[]> {
   const byId = new Map<string, AiChatSummary>()
-  for (const dir of await chatFolders(vaultRoot, api)) {
+  for (const dir of await chatFolders(realmRoot, api)) {
     const summary = await chatSummary(dir, includeEmpty, api).catch(() => null)
     if (summary) byId.set(summary.id, summary)
   }
@@ -259,9 +259,9 @@ export async function listChats(vaultRoot: string, includeEmpty = false, api: Ow
 export const CHAT_PAGE_SIZE = 200
 
 /** One page of non-empty chat summaries in folder order; `cursor` names the last folder read while more remain. */
-export async function listChatPage(vaultRoot: string, page: { limit?: number; cursor?: string } = {}, api: OwnerApi = backendApi()): Promise<{ chats: AiChatSummary[]; cursor?: string }> {
-  const base = chorusDir(vaultRoot)
-  const folders = (await chatFolders(vaultRoot, api)).map(dir => path.relative(base, dir)).sort()
+export async function listChatPage(realmRoot: string, page: { limit?: number; cursor?: string } = {}, api: OwnerApi = backendApi()): Promise<{ chats: AiChatSummary[]; cursor?: string }> {
+  const base = chorusDir(realmRoot)
+  const folders = (await chatFolders(realmRoot, api)).map(dir => path.relative(base, dir)).sort()
   const limit = page.limit ?? CHAT_PAGE_SIZE
   const chats: AiChatSummary[] = []
   let index = page.cursor === undefined ? 0 : folders.findIndex(folder => folder > page.cursor!)
@@ -273,13 +273,13 @@ export async function listChatPage(vaultRoot: string, page: { limit?: number; cu
   return index < folders.length ? { chats, cursor: folders[index - 1] } : { chats }
 }
 
-export async function readChat(vaultRoot: string, id: string, api: OwnerApi = backendApi()): Promise<AiChatThread | null> {
+export async function readChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<AiChatThread | null> {
   if (!isSafeName(id)) return null
-  const dir = await resolveChatDir(vaultRoot, id, api)
+  const dir = await resolveChatDir(realmRoot, id, api)
   if (dir) {
     const meta = await readMeta(dir, api)
     if (meta) {
-      const configuration = await conversationConfiguration(vaultRoot, dir, meta, undefined, undefined, api)
+      const configuration = await conversationConfiguration(realmRoot, dir, meta, undefined, undefined, api)
       return threadFromMeta({ ...meta, ...configuration.settings, configurationHash: configuration.hash, configurationRevision: configuration.revision, instructionsPath: configuration.instructionsPath }, await readThreadMessages(dir, api))
     }
   }
@@ -317,7 +317,7 @@ async function updateChatSearch(operation: () => Promise<void>, api: OwnerApi = 
   try { await operation() } catch (error) { api.rpc.emit('backendError', String(error)) }
 }
 
-export async function rebuildChatSearch(vaultRoot: string, api: OwnerApi = backendApi()): Promise<void> {
+export async function rebuildChatSearch(realmRoot: string, api: OwnerApi = backendApi()): Promise<void> {
   const dataset = api.data.dataset('chat_search')
   // Only each row's identity and freshness, a page at a time: every conversation's indexed text at once ran the backend out of memory.
   const existing = new Map<unknown, DatasetRecord>()
@@ -327,10 +327,10 @@ export async function rebuildChatSearch(vaultRoot: string, api: OwnerApi = backe
     for (const row of page.rows) existing.set(row.id, row)
     cursor = page.cursor
   } while (cursor)
-  for (const summary of await listChats(vaultRoot, false, api)) {
+  for (const summary of await listChats(realmRoot, false, api)) {
     const cached = existing.get(summary.id)
     if (!cached || cached.updatedAt !== summary.updatedAt || cached.title !== summary.title) {
-      const thread = await readChat(vaultRoot, summary.id, api)
+      const thread = await readChat(realmRoot, summary.id, api)
       if (thread) await indexChat(thread, api)
     }
     existing.delete(summary.id)
@@ -340,7 +340,7 @@ export async function rebuildChatSearch(vaultRoot: string, api: OwnerApi = backe
 
 export type SavedChatConfiguration = Pick<AiChatThread, 'configurationRevision' | 'configurationHash' | 'instructionsPath'>
 
-export async function saveChat(vaultRoot: string, thread: AiChatThread, api: OwnerApi = backendApi()): Promise<SavedChatConfiguration> {
+export async function saveChat(realmRoot: string, thread: AiChatThread, api: OwnerApi = backendApi()): Promise<SavedChatConfiguration> {
   if (!isSafeName(thread.id)) throw new Error(t('assistant.backend.invalidChat', { value: thread.id }))
   return runExclusive(`chat:${thread.id}`, async () => {
   await assertChatWritable(thread.id, api)
@@ -349,10 +349,10 @@ export async function saveChat(vaultRoot: string, thread: AiChatThread, api: Own
     if (!project || project.deleting) delete thread.projectId
   }
   await referenceAttachments(thread.id, [...thread.messages, ...(thread.pendingMessages ?? []).map(item => ({ role: 'user' as const, content: item.text, attachmentIds: item.attachments?.flatMap(attachment => attachment.id ? [attachment.id] : []) }))], api)
-  const dir = chatDir(vaultRoot, thread)
+  const dir = chatDir(realmRoot, thread)
   await fs.mkdir(dir, { recursive: true }, api)
   const prior = await readMeta(dir, api)
-  const configuration = await conversationConfiguration(vaultRoot, dir, prior ?? thread, thread, thread.configurationRevision, api)
+  const configuration = await conversationConfiguration(realmRoot, dir, prior ?? thread, thread, thread.configurationRevision, api)
   Object.assign(thread, configuration.settings, { configurationHash: configuration.hash, configurationRevision: configuration.revision, instructionsPath: configuration.instructionsPath })
   if (prior && (prior.titleOrigin === 'manual' || prior.titleOrigin === 'generated' && (thread.titleRevision ?? 0) <= (prior.titleRevision ?? 0))) { thread.title = prior.title; thread.titleOrigin = prior.titleOrigin; thread.titleRevision = prior.titleRevision; thread.channelIdentity = prior.channelIdentity ?? thread.channelIdentity }
   else if (prior && thread.title !== prior.title && thread.titleOrigin !== 'generated' && thread.titleOrigin !== 'fallback') { thread.titleOrigin = 'manual'; thread.titleRevision = (prior.titleRevision ?? 0) + 1 }
@@ -375,11 +375,11 @@ export async function saveChat(vaultRoot: string, thread: AiChatThread, api: Own
   }, api)
 }
 
-async function existingChat(vaultRoot: string, id: string, api: OwnerApi): Promise<{ dir: string; meta: ChatMeta }> {
+async function existingChat(realmRoot: string, id: string, api: OwnerApi): Promise<{ dir: string; meta: ChatMeta }> {
   try {
     if (isSafeName(id)) {
       await assertChatWritable(id, api)
-      const dir = await resolveChatDir(vaultRoot, id, api)
+      const dir = await resolveChatDir(realmRoot, id, api)
       const meta = dir ? await readMeta(dir, api) : null
       if (dir && meta) return { dir, meta }
     }
@@ -387,43 +387,43 @@ async function existingChat(vaultRoot: string, id: string, api: OwnerApi): Promi
   throw Object.assign(new Error(t('assistant.surface.missing')), { code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied', retryable: false })
 }
 
-export async function renameChat(vaultRoot: string, id: string, title: string, api: OwnerApi = backendApi()): Promise<void> {
+export async function renameChat(realmRoot: string, id: string, title: string, api: OwnerApi = backendApi()): Promise<void> {
   return runExclusive(`chat:${id}`, async () => {
-  const { dir, meta } = await existingChat(vaultRoot, id, api)
+  const { dir, meta } = await existingChat(realmRoot, id, api)
   await queuedWriteJson(settingsFile(dir), { ...meta, ...(meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}), title, titleOrigin: 'manual', titleRevision: (meta.titleRevision ?? 0) + 1 }, api)
-  await updateChatSearch(async () => { const thread = await readChat(vaultRoot, id, api); if (thread) await indexChat(thread, api) }, api)
+  await updateChatSearch(async () => { const thread = await readChat(realmRoot, id, api); if (thread) await indexChat(thread, api) }, api)
   }, api)
 }
 
-export async function applyGeneratedTitle(vaultRoot: string, id: string, title: string, expected: { title: string; revision: number }, api: OwnerApi = backendApi()): Promise<boolean> {
+export async function applyGeneratedTitle(realmRoot: string, id: string, title: string, expected: { title: string; revision: number }, api: OwnerApi = backendApi()): Promise<boolean> {
   if (!isSafeName(id) || !title.trim()) return false
   return runExclusive(`chat:${id}`, async () => {
     await assertChatWritable(id, api)
-    const dir = await resolveChatDir(vaultRoot, id, api)
+    const dir = await resolveChatDir(realmRoot, id, api)
     if (!dir) return false
     const meta = await readMeta(dir, api)
     if (!meta || meta.titleOrigin !== 'fallback' || meta.title !== expected.title || (meta.titleRevision ?? 0) !== expected.revision) return false
     await queuedWriteJson(settingsFile(dir), { ...meta, title, titleOrigin: 'generated', titleRevision: expected.revision + 1, ...(meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}) }, api)
-    await updateChatSearch(async () => { const thread = await readChat(vaultRoot, id, api); if (thread) await indexChat(thread, api) }, api)
+    await updateChatSearch(async () => { const thread = await readChat(realmRoot, id, api); if (thread) await indexChat(thread, api) }, api)
     api.rpc.emit('conversations.changed', { id })
     return true
   }, api)
 }
 
-export async function setChatPinned(vaultRoot: string, id: string, pinned: boolean, api: OwnerApi = backendApi()): Promise<void> {
+export async function setChatPinned(realmRoot: string, id: string, pinned: boolean, api: OwnerApi = backendApi()): Promise<void> {
   return runExclusive(`chat:${id}`, async () => {
-  const { dir, meta } = await existingChat(vaultRoot, id, api)
+  const { dir, meta } = await existingChat(realmRoot, id, api)
   await queuedWriteJson(settingsFile(dir), { ...meta, pinned: pinned || undefined }, api)
   }, api)
 }
 
-export async function deleteChat(vaultRoot: string, id: string, api: OwnerApi = backendApi()): Promise<void> {
+export async function deleteChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<void> {
   if (!isSafeName(id)) return
-  await runExclusive(`chat:${id}`, async () => { await markChatDeleting(id, await resolveChatDir(vaultRoot, id, api) ?? '', api) }, api)
+  await runExclusive(`chat:${id}`, async () => { await markChatDeleting(id, await resolveChatDir(realmRoot, id, api) ?? '', api) }, api)
   await cancelChatRuns(id, api)
   await stopChatProcesses(id, true, api)
   await runExclusive(`chat:${id}`, async () => {
-    const dir = await resolveChatDir(vaultRoot, id, api)
+    const dir = await resolveChatDir(realmRoot, id, api)
     await deleteChatData(id, dir ?? '', api)
     await updateChatSearch(async () => { await api.data.dataset('chat_search').delete({ id }) }, api)
   }, api)
@@ -433,11 +433,11 @@ export async function deleteChat(vaultRoot: string, id: string, api: OwnerApi = 
  * Wipe a chat's active context (the `/clear` command) WITHOUT deleting its
  * long-term `memory.jsonl` — the thread is reset but extracted facts persist.
  */
-export async function clearChat(vaultRoot: string, id: string, api: OwnerApi = backendApi()): Promise<void> {
+export async function clearChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<void> {
   if (!isSafeName(id)) return
   return runExclusive(`chat:${id}`, async () => {
   await assertChatWritable(id, api)
-  const dir = await resolveChatDir(vaultRoot, id, api)
+  const dir = await resolveChatDir(realmRoot, id, api)
   if (dir) {
     await fs.rm(threadFile(dir), { force: true }, api)
     const meta = await readMeta(dir, api)
@@ -476,26 +476,26 @@ async function chatEntries(dir: string, api: OwnerApi): Promise<ChatSnapshot['en
   return entries
 }
 const stale = () => Object.assign(new Error('The conversation changed after this operation; restoring it would overwrite newer changes'), { code: 'UNDO_CONFLICT_STALE_TARGET', outcome: 'not-applied' })
-export async function chatRevision(vaultRoot: string, id: string, api: OwnerApi = backendApi()): Promise<string> {
-  const dir = isSafeName(id) ? await resolveChatDir(vaultRoot, id, api) : null, cleanup = isSafeName(id) ? await api.data.dataset<DatasetRow>('chat_cleanup').get({ id }) : null
+export async function chatRevision(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<string> {
+  const dir = isSafeName(id) ? await resolveChatDir(realmRoot, id, api) : null, cleanup = isSafeName(id) ? await api.data.dataset<DatasetRow>('chat_cleanup').get({ id }) : null
   const entries = dir ? await chatEntries(dir, api) : []
   const meta = dir && !entries ? await readMeta(dir, api) : null
-  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify({ dir: dir && path.relative(vaultRoot, dir), entries: entries?.map(entry => [entry.path, entry.kind, entry.base64 === undefined ? null : bytesToHex(sha256(new TextEncoder().encode(entry.base64)))]) ?? { unbounded: meta?.updatedAt ?? null }, cleanup: cleanup?.state ?? null }))))
+  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify({ dir: dir && path.relative(realmRoot, dir), entries: entries?.map(entry => [entry.path, entry.kind, entry.base64 === undefined ? null : bytesToHex(sha256(new TextEncoder().encode(entry.base64)))]) ?? { unbounded: meta?.updatedAt ?? null }, cleanup: cleanup?.state ?? null }))))
 }
-export async function captureChat(vaultRoot: string, id: string, api: OwnerApi = backendApi()): Promise<ChatSnapshot | null> {
+export async function captureChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<ChatSnapshot | null> {
   if (!isSafeName(id)) return null
-  const dir = await resolveChatDir(vaultRoot, id, api)
-  if (dir !== path.join(chorusChatsDir(vaultRoot), safeSegment(id))) return null
+  const dir = await resolveChatDir(realmRoot, id, api)
+  if (dir !== path.join(chorusChatsDir(realmRoot), safeSegment(id))) return null
   for (const dataset of ['chat_cleanup', 'conversation_deletions', 'sessions']) if (await api.data.dataset<DatasetRow>(dataset).get({ id })) return null
   if (await api.data.dataset<DatasetRow>('attachment_refs').count({ chatId: id })) return null
   const entries = await chatEntries(dir, api)
   return entries?.length ? { id, entries } : null
 }
-export async function restoreChat(vaultRoot: string, raw: unknown, expectedRevision: unknown, api: OwnerApi = backendApi()): Promise<void> {
-  const snapshot = chatSnapshotSchema.parse(raw), dir = path.join(chorusChatsDir(vaultRoot), safeSegment(snapshot.id))
+export async function restoreChat(realmRoot: string, raw: unknown, expectedRevision: unknown, api: OwnerApi = backendApi()): Promise<void> {
+  const snapshot = chatSnapshotSchema.parse(raw), dir = path.join(chorusChatsDir(realmRoot), safeSegment(snapshot.id))
   await runExclusive(`chat:${snapshot.id}`, async () => {
-    if (typeof expectedRevision !== 'string' || await chatRevision(vaultRoot, snapshot.id, api) !== expectedRevision) throw stale()
-    const current = await resolveChatDir(vaultRoot, snapshot.id, api)
+    if (typeof expectedRevision !== 'string' || await chatRevision(realmRoot, snapshot.id, api) !== expectedRevision) throw stale()
+    const current = await resolveChatDir(realmRoot, snapshot.id, api)
     if (current && current !== dir) throw stale()
     await fs.mkdir(dir, { recursive: true }, api)
     for (const entry of snapshot.entries) {
@@ -504,19 +504,19 @@ export async function restoreChat(vaultRoot: string, raw: unknown, expectedRevis
       else await runExclusive(file, () => atomicWriteFile(file, fs.base64Bytes(entry.base64 ?? ''), api), api)
     }
     await api.data.transaction([{ dataset: 'chat_cleanup', operation: 'delete', key: { id: snapshot.id } }, { dataset: 'conversation_deletions', operation: 'delete', key: { id: snapshot.id } }])
-    await updateChatSearch(async () => { const thread = await readChat(vaultRoot, snapshot.id, api); if (thread) await indexChat(thread, api) }, api)
+    await updateChatSearch(async () => { const thread = await readChat(realmRoot, snapshot.id, api); if (thread) await indexChat(thread, api) }, api)
   }, api)
 }
 // Sealed test fixtures only (sealedTest.ts): the bounded entries of one app chat folder, [] when absent, null when unbounded or elsewhere.
-export async function chatEntriesOf(vaultRoot: string, id: string, api: OwnerApi = backendApi()): Promise<ChatSnapshot['entries'] | null> {
-  const dir = path.join(chorusChatsDir(vaultRoot), safeSegment(id)), current = isSafeName(id) ? await resolveChatDir(vaultRoot, id, api) : null
+export async function chatEntriesOf(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<ChatSnapshot['entries'] | null> {
+  const dir = path.join(chorusChatsDir(realmRoot), safeSegment(id)), current = isSafeName(id) ? await resolveChatDir(realmRoot, id, api) : null
   return current === null ? [] : current === dir ? chatEntries(dir, api) : null
 }
 // The chat folder becomes exactly the captured entries again: extra files and folders are removed, captured bytes rewritten.
-export async function rewriteChat(vaultRoot: string, raw: unknown, api: OwnerApi = backendApi()): Promise<void> {
-  const snapshot = chatSnapshotSchema.parse(raw), dir = path.join(chorusChatsDir(vaultRoot), safeSegment(snapshot.id))
+export async function rewriteChat(realmRoot: string, raw: unknown, api: OwnerApi = backendApi()): Promise<void> {
+  const snapshot = chatSnapshotSchema.parse(raw), dir = path.join(chorusChatsDir(realmRoot), safeSegment(snapshot.id))
   await runExclusive(`chat:${snapshot.id}`, async () => {
-    const present = await chatEntriesOf(vaultRoot, snapshot.id, api)
+    const present = await chatEntriesOf(realmRoot, snapshot.id, api)
     if (!present) throw stale()
     const kept = new Map(snapshot.entries.map(entry => [entry.path, entry.kind]))
     for (const entry of [...present].reverse()) if (kept.get(entry.path) !== entry.kind) await fs.rm(path.join(dir, entry.path), { recursive: true, force: true }, api)
@@ -526,7 +526,7 @@ export async function rewriteChat(vaultRoot: string, raw: unknown, api: OwnerApi
       if (entry.kind === 'folder') await fs.mkdir(file, { recursive: true }, api)
       else await runExclusive(file, () => atomicWriteFile(file, fs.base64Bytes(entry.base64 ?? ''), api), api)
     }
-    await updateChatSearch(async () => { const thread = await readChat(vaultRoot, snapshot.id, api); if (thread) await indexChat(thread, api); else await api.data.dataset('chat_search').delete({ id: snapshot.id }) }, api)
+    await updateChatSearch(async () => { const thread = await readChat(realmRoot, snapshot.id, api); if (thread) await indexChat(thread, api); else await api.data.dataset('chat_search').delete({ id: snapshot.id }) }, api)
   }, api)
 }
 
@@ -538,9 +538,9 @@ export async function rewriteChat(vaultRoot: string, raw: unknown, api: OwnerApi
 // the raw choice is safe.
 
 /** Read a chat's persisted guard overrides (null when absent). */
-export async function readGuardOverrides(vaultRoot: string, id: string, api: OwnerApi = backendApi()): Promise<GuardOverrides | null> {
+export async function readGuardOverrides(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<GuardOverrides | null> {
   if (!isSafeName(id)) return null
-  const dir = await resolveChatDir(vaultRoot, id, api)
+  const dir = await resolveChatDir(realmRoot, id, api)
   if (!dir) return null
   return readJson<GuardOverrides | null>(guardOverridesFile(dir), null, api)
 }
@@ -549,12 +549,12 @@ export async function readGuardOverrides(vaultRoot: string, id: string, api: Own
  * Persist a chat's guard overrides (atomic, queued, C16). The chat folder is taken
  * from `thread` when given (so a brand-new remote-channel chat resolves), else by id.
  */
-export async function saveGuardOverrides(vaultRoot: string, ref: { id: string } | AiChatThread, overrides: GuardOverrides, api: OwnerApi = backendApi()): Promise<void> {
+export async function saveGuardOverrides(realmRoot: string, ref: { id: string } | AiChatThread, overrides: GuardOverrides, api: OwnerApi = backendApi()): Promise<void> {
   if (!isSafeName(ref.id)) throw new Error(t('assistant.backend.invalidChat', { value: ref.id }))
   return runExclusive(`chat:${ref.id}`, async () => {
   await assertChatWritable(ref.id, api)
   const dir =
-    'messages' in ref ? chatDir(vaultRoot, ref) : (await resolveChatDir(vaultRoot, ref.id, api)) ?? path.join(chorusChatsDir(vaultRoot), safeSegment(ref.id))
+    'messages' in ref ? chatDir(realmRoot, ref) : (await resolveChatDir(realmRoot, ref.id, api)) ?? path.join(chorusChatsDir(realmRoot), safeSegment(ref.id))
   await fs.mkdir(dir, { recursive: true }, api)
   await queuedWriteJson(guardOverridesFile(dir), overrides, api)
   }, api)

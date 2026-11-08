@@ -8,7 +8,7 @@ import { relativeAssistantNote } from './configuration/markdown'
 import { projectConfigurationNote } from './configuration/conversations'
 import { configurationDiagnostics } from './configuration/settings'
 import { readFile } from './filesystem'
-import { backendApi, VAULT_ROOT } from './runtime'
+import { backendApi, REALM_ROOT } from './runtime'
 import { channelManager } from './channels/manager'
 
 export type PlanFiles = Record<'plan.md' | 'tasks.md' | 'acceptance.md' | 'decisions.md', string>
@@ -25,7 +25,7 @@ export interface SavedPlan {
   createdAt: number
 }
 export function instructionContext(thread: AiChatThread) {
-  return { conversationId: thread.id, mode: thread.mode ?? 'execute' as const, context: thread.projectId ? 'MIXED' as const : 'VAULT' as const, profileId: thread.profileId, source: thread.source, conversationInstruction: thread.instructionsPath, projectInstruction: thread.projectId ? relativeAssistantNote(projectConfigurationNote(thread.projectId)) : undefined }
+  return { conversationId: thread.id, mode: thread.mode ?? 'execute' as const, context: thread.projectId ? 'MIXED' as const : 'REALM' as const, profileId: thread.profileId, source: thread.source, conversationInstruction: thread.instructionsPath, projectInstruction: thread.projectId ? relativeAssistantNote(projectConfigurationNote(thread.projectId)) : undefined }
 }
 export class PlanService {
   constructor(private repository: AssistantRepository, private api: PluginBackendOperationContext['api'] = backendApi()) {}
@@ -51,7 +51,7 @@ export class PlanService {
   }
   async files(plan: SavedPlan): Promise<PlanFiles> {
     const files = {} as PlanFiles
-    for (const name of ['plan.md', 'tasks.md', 'acceptance.md', 'decisions.md'] as const) files[name] = await readFile(`${VAULT_ROOT}/${plan.directory}/${name}`, 'utf8', this.api)
+    for (const name of ['plan.md', 'tasks.md', 'acceptance.md', 'decisions.md'] as const) files[name] = await readFile(`${REALM_ROOT}/${plan.directory}/${name}`, 'utf8', this.api)
     if (planHash(files) !== plan.artifactHash) throw new Error('Plan files changed after review. Refine and review a new revision.')
     return files
   }
@@ -64,8 +64,8 @@ export class PlanService {
   }
   private async verify(thread: AiChatThread, plan: SavedPlan) {
     await this.files(plan)
-    const channel = thread.channelId ? (await channelManager.list(VAULT_ROOT, this.api)).find(value => value.id === thread.channelId) : undefined
-    const instructions = await compileInstructions(VAULT_ROOT, { ...plan.instructionScope, ...instructionContext(thread), mode: 'plan', channelInstruction: channel?.instructionsPath }, this.api)
+    const channel = thread.channelId ? (await channelManager.list(REALM_ROOT, this.api)).find(value => value.id === thread.channelId) : undefined
+    const instructions = await compileInstructions(REALM_ROOT, { ...plan.instructionScope, ...instructionContext(thread), mode: 'plan', channelInstruction: channel?.instructionsPath }, this.api)
     if (configurationDiagnostics().length || instructions.retained || instructions.error || instructions.hash !== plan.instructionSnapshotId) throw new Error('Instructions changed or contain errors. Refine the plan before approval.')
   }
 }

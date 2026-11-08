@@ -6,7 +6,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import type { DatasetRecord, PluginDatasetApi } from '@valley/plugin-sdk'
 import type { AiMessage, InboundAttachment } from '../types'
-import { backendApi, VAULT_ROOT } from './runtime'
+import { backendApi, REALM_ROOT } from './runtime'
 import * as fs from './filesystem'
 import { stopChatProcesses } from './processScopes'
 import { runExclusive } from './fileQueue'
@@ -30,7 +30,7 @@ export async function datasetRows<T extends DatasetRecord>(dataset: PluginDatase
 
 async function location(record: Attachment, api: OwnerApi = backendApi()) {
   if (!record.path.startsWith('.valley/plugins/data/assistant/attachment/')) fs.bindAttachmentFolder(record.path.includes('/blobs/') ? record.path.slice(0, record.path.lastIndexOf('/blobs/')) : path.dirname(path.dirname(record.path)))
-  return fs.storageLocation(path.join(VAULT_ROOT, record.path), 'write', api)
+  return fs.storageLocation(path.join(REALM_ROOT, record.path), 'write', api)
 }
 async function readBytes(record: Attachment, api: OwnerApi = backendApi()): Promise<Uint8Array> {
   const target = await location(record, api)
@@ -51,7 +51,7 @@ async function readBytes(record: Attachment, api: OwnerApi = backendApi()): Prom
 }
 
 export async function importAttachment(input: { fileName: string; kind: InboundAttachment['kind']; mime?: string; bytes: Uint8Array; folder?: string }, api: OwnerApi = backendApi()): Promise<InboundAttachment> {
-  if (input.bytes.length > Math.min(32 * 1024 * 1024, (await effectiveSettings(VAULT_ROOT, api)).importMaxBytes)) throw new Error('Attachment exceeds the in-memory import limit. Use bounded file streaming for larger imports.')
+  if (input.bytes.length > Math.min(32 * 1024 * 1024, (await effectiveSettings(REALM_ROOT, api)).importMaxBytes)) throw new Error('Attachment exceeds the in-memory import limit. Use bounded file streaming for larger imports.')
   return runExclusive('attachment-ownership', async () => {
     const id = crypto.randomUUID()
     const detected = detectType(input.bytes, input.mime)
@@ -59,7 +59,7 @@ export async function importAttachment(input: { fileName: string; kind: InboundA
     const folder = fs.bindAttachmentFolder(input.folder ?? String(api.settings.get().attachmentFolder ?? ''))
     const file = path.join(folder, 'blobs', hash.slice(0, 2), hash)
     const staging = path.join(folder, 'staging', `${id}.part`)
-    const record: Attachment = { id, path: path.relative(VAULT_ROOT, file), fileName: input.fileName, mime: detected.mime, kind: detected.kind,
+    const record: Attachment = { id, path: path.relative(REALM_ROOT, file), fileName: input.fileName, mime: detected.mime, kind: detected.kind,
       owned: true, sha256: hash, state: 'importing', createdAt: Date.now() }
     await attachments(api).insert(record)
     try {
@@ -79,7 +79,7 @@ export async function importAttachment(input: { fileName: string; kind: InboundA
 }
 
 export async function importAttachmentFile(input: { fileHandle: string; fileName: string; mime?: string; kind: InboundAttachment['kind']; folder?: string }, api: OwnerApi = backendApi()): Promise<InboundAttachment> {
-  const settings = await effectiveSettings(VAULT_ROOT, api)
+  const settings = await effectiveSettings(REALM_ROOT, api)
   return runExclusive('attachment-ownership', async () => {
     const id = crypto.randomUUID(), folder = fs.bindAttachmentFolder(input.folder ?? settings.attachmentFolder)
     const staging = path.join(folder, 'staging', `${id}.part`)
@@ -99,7 +99,7 @@ export async function importAttachmentFile(input: { fileHandle: string; fileName
         if (part.done) break
       }
       const hash = bytesToHex(hasher.digest()), file = path.join(folder, 'blobs', hash.slice(0, 2), hash)
-      const record: Attachment = { id, path: path.relative(VAULT_ROOT, file), fileName: input.fileName, mime: detected!.mime, kind: detected!.kind, owned: true, sha256: hash, state: 'importing', createdAt: Date.now() }
+      const record: Attachment = { id, path: path.relative(REALM_ROOT, file), fileName: input.fileName, mime: detected!.mime, kind: detected!.kind, owned: true, sha256: hash, state: 'importing', createdAt: Date.now() }
       await attachments(api).insert(record)
       await fs.mkdir(path.dirname(file), { recursive: true }, api)
       const destination = await location(record, api)
@@ -246,7 +246,7 @@ export async function resumeAttachmentCleanup(api: OwnerApi = backendApi()): Pro
 }
 
 export async function importTransferredAttachments(api: OwnerApi = backendApi()): Promise<void> {
-  const file = path.join(VAULT_ROOT, '.valley/plugins/data/assistant/transfer-records.json')
+  const file = path.join(REALM_ROOT, '.valley/plugins/data/assistant/transfer-records.json')
   let text: string
   try { text = await fs.readFile(file, 'utf8', api) } catch (error) { if ((error as { code?: string }).code === 'ENOENT') return; throw error }
   const record = z.object({ id: z.string().uuid(), path: z.string().min(1).max(4096), fileName: z.string().max(4096), mime: z.string().max(256), kind: z.enum(['image', 'pdf', 'audio', 'file']), owned: z.literal(false), sha256: z.string().regex(/^[a-f0-9]{64}$/), state: z.literal('ready'), createdAt: z.number().finite() }).strict()

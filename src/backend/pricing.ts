@@ -3,7 +3,7 @@ import type { AiProviderId } from '../types'
 /**
  * Per-model token pricing (USD per 1,000,000 tokens) used to turn the token
  * counts streamed by each provider into a dollar cost. The table lives in code
- * (never in the vault) so the cost basis can't be edited to forge the spend
+ * (never in the realm) so the cost basis can't be edited to forge the spend
  * numbers. Matched by longest model-id prefix so dated/aliased ids still hit;
  * an unknown model costs $0 but its tokens are still counted (never throws).
  *

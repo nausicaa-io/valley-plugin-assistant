@@ -28,7 +28,7 @@ function mimeFor(relPath: string, kind: IngestKind): string {
 async function readBytes(_root: string, relPath: string, api: ConfigurationApi = backendApi()): Promise<Uint8Array<ArrayBuffer>> {
   const owned = await openOwnedAttachment(relPath, api)
   if (!owned) await guardFilePath(_root, relPath, 'read', api)
-  const file = owned ?? await api.files.openVault(relPath)
+  const file = owned ?? await api.files.openRealm(relPath)
   const chunks: Uint8Array[] = []
   let offset = 0
   try {
@@ -58,7 +58,7 @@ export async function ingestAttachment(
     const metadata = await findAttachment(opts.path, api)
     const owned = await openOwnedAttachment(opts.path, api)
     if (!owned) await guardFilePath(root, opts.path, 'read', api)
-    const file = owned ?? await api.files.openVault(opts.path)
+    const file = owned ?? await api.files.openRealm(opts.path)
     try {
       const settings = await readSpeechSettings(root, api)
       const result = await api.ai.speech.transcribe({ provider: settings.transcriptionProvider ?? settings.provider, connectionId: settings.transcriptionConnectionId ?? settings.connectionId, model: settings.transcriptionModel, fileHandle: file.handle, fileName: metadata?.fileName ?? path.basename(opts.path), mimeType: metadata?.mime })

@@ -39,7 +39,7 @@ import { scheduleChatNaming } from '../chatNaming'
 import { referenceAttachments, importAttachmentFile } from '../attachments'
 import { QuestionManager, type Question } from '../channels/questionManager'
 import { readSpeechSettings } from '../configuration/speech'
-import { VAULT_ROOT } from '../runtime'
+import { REALM_ROOT } from '../runtime'
 import { callBudget } from './callBudget'
 
 // A missing or closed originating window is an explicit unavailable result; no other window is ever chosen.
@@ -71,14 +71,14 @@ export class AssistantRuntime {
         if (!session.thread) return
         // Rewriting every chat file at startup ran the backend out of memory; restore repairs only a file that missed its last write.
         if (restoring && !['telegram', 'whatsapp'].includes(session.thread.source ?? '') && await chatFileCurrent(session.thread, api)) return
-        session.thread.updatedAt = restoring ? Math.max(session.thread.updatedAt, (await readChat(VAULT_ROOT, session.conversationId, api))?.updatedAt ?? 0) : Date.now()
-        await saveChat(VAULT_ROOT, session.thread, api)
+        session.thread.updatedAt = restoring ? Math.max(session.thread.updatedAt, (await readChat(REALM_ROOT, session.conversationId, api))?.updatedAt ?? 0) : Date.now()
+        await saveChat(REALM_ROOT, session.thread, api)
         const naming = this.naming.get(session.conversationId)
         if (naming?.runId === session.runId) {
           this.naming.delete(session.conversationId)
-          if (!restoring && !session.error && ['IDLE', 'AWAITING_QUESTION'].includes(session.state)) scheduleChatNaming(VAULT_ROOT, session.conversationId, naming.model, api)
+          if (!restoring && !session.error && ['IDLE', 'AWAITING_QUESTION'].includes(session.state)) scheduleChatNaming(REALM_ROOT, session.conversationId, naming.model, api)
         }
-        const replies = owner ? new ChannelReplyService(repository, new ChannelBus(repository, async () => { throw new Error('Local delivery uses the conversation transcript') }, owner), { settings: () => readSpeechSettings(VAULT_ROOT, owner), synthesize: input => owner.ai.speech.synthesize(input), importFile: input => importAttachmentFile(input, owner), reference: (id, attachmentId) => referenceAttachments(id, [{ role: 'assistant', content: '', attachmentIds: [attachmentId] }], owner), release: handle => owner.files.release([handle]) }) : this.replies
+        const replies = owner ? new ChannelReplyService(repository, new ChannelBus(repository, async () => { throw new Error('Local delivery uses the conversation transcript') }, owner), { settings: () => readSpeechSettings(REALM_ROOT, owner), synthesize: input => owner.ai.speech.synthesize(input), importFile: input => importAttachmentFile(input, owner), reference: (id, attachmentId) => referenceAttachments(id, [{ role: 'assistant', content: '', attachmentIds: [attachmentId] }], owner), release: handle => owner.files.release([handle]) }) : this.replies
         const delivery = await replies.deliver(session)
         for (const error of delivery.errors) api.rpc.emit('delivery.error', { conversationId: session.conversationId, error })
       },
@@ -91,7 +91,7 @@ export class AssistantRuntime {
       if (!delivery.id.startsWith('manual:') || !['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state) || delivery.content.type !== 'text') continue
       const id = delivery.destination.conversationId
       if (await this.repository.get('conversation_deletions', id)) continue
-      const thread = await readChat(VAULT_ROOT, id)
+      const thread = await readChat(REALM_ROOT, id)
       if (!thread) continue
       await this.coordinator.initialize(thread)
       await this.appendManualReply(id, delivery.id, delivery.content.text)
@@ -105,7 +105,7 @@ export class AssistantRuntime {
   }
   async sendAsChannel(input: { id: string; conversationId: string; text: string }, api: PluginBackendOperationContext['api'] = this.api) {
     const channels = new ChannelBus(new AssistantRepository(api.data), async () => { throw new Error('Local delivery uses the conversation transcript') }, api)
-    const thread = await readChat(VAULT_ROOT, input.conversationId, api)
+    const thread = await readChat(REALM_ROOT, input.conversationId, api)
     if (!thread?.source || !thread.channelId || !thread.chatRef) throw new Error('This chat has no channel destination')
     const current = await this.coordinator.initialize(thread, api)
     if (!['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state)) throw new Error('Wait for the current turn before sending a manual reply')
@@ -125,11 +125,11 @@ export class AssistantRuntime {
       const prompt = text.replace(/^\/plan\s*/i, '')
       return prompt ? { handled: false as const, text: prompt } : { handled: true as const }
     }
-    const channel = thread.channelId ? (await channelManager.list(VAULT_ROOT, api)).find(value => value.id === thread.channelId) : undefined
+    const channel = thread.channelId ? (await channelManager.list(REALM_ROOT, api)).find(value => value.id === thread.channelId) : undefined
     let part = 0
     return dispatchConversationCommand({ text, callbackData, thread, channel }, {
-      config: () => readConfig(VAULT_ROOT, api), commands: () => readCommands(VAULT_ROOT, api), profiles: () => listPersonalities(VAULT_ROOT, api),
-      guard: async () => ({ policy: await api.policy.read(), overrides: await readGuardOverrides(VAULT_ROOT, thread.id, api) }),
+      config: () => readConfig(REALM_ROOT, api), commands: () => readCommands(REALM_ROOT, api), profiles: () => listPersonalities(REALM_ROOT, api),
+      guard: async () => ({ policy: await api.policy.read(), overrides: await readGuardOverrides(REALM_ROOT, thread.id, api) }),
       update: async patch => { await update(value => { Object.assign(value, patch) }); Object.assign(thread, patch) },
       clear: async () => { await update(value => { value.messages = []; value.plan = undefined; value.quiz = null; value.mode = 'execute' }); await repository.data.transaction([{ dataset: 'quiz_sessions', operation: 'delete', key: { id: thread.id } }]) },
       buttons: channel && thread.channelId && thread.chatRef && thread.channelSenderId ? async (text, choices) => { await sendChannelChoices(repository, new ChannelBus(repository, async () => { throw new Error('Local delivery uses the conversation transcript') }, api), { id: `picker:${id}:${part++}`, destination: { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId!, chatRef: thread.chatRef!, topicId: thread.channelTopicId, chatType: thread.channelChatType }, senderId: thread.channelSenderId!, text, choices }) } : undefined,
@@ -142,9 +142,9 @@ export class AssistantRuntime {
   async submit(input: TurnSubmission, api: PluginBackendOperationContext['api'] = this.api, admission?: TurnAdmission) {
     const step = <T>(stage: string, work: () => Promise<T>) => admission ? admission.step(stage, work) : work()
     try {
-      const thread = await step('loading the conversation', () => readChat(VAULT_ROOT, input.conversationId, api)) ?? input.thread
+      const thread = await step('loading the conversation', () => readChat(REALM_ROOT, input.conversationId, api)) ?? input.thread
       if (!thread || thread.id !== input.conversationId) throw new Error('Conversation is unavailable')
-      await step('saving the conversation', () => saveChat(VAULT_ROOT, thread, api))
+      await step('saving the conversation', () => saveChat(REALM_ROOT, thread, api))
       if (!input.text.trim() && !input.attachments?.length) throw new Error('Message is empty')
       await step('checking message attachments', () => referenceAttachments(thread.id, [{ role: 'user', content: input.text, attachmentIds: input.attachments?.flatMap(item => item.id ? [item.id] : []) }], api))
       const session = await step('admitting the message queue', () => this.enqueue({ ...input, thread, ...(admission ? { admissionPending: true } : {}) }, 'local', 'local-user', [], api))
@@ -206,14 +206,14 @@ export class AssistantRuntime {
     if (!message.providerEventId) throw new Error('Incoming message lacks durable provider identity')
     const prefix = channelId.startsWith('whatsapp') ? 'wa' : channelId.startsWith('telegram') ? 'tg' : 'ch'
     const legacyId = `${prefix}-${channelId}-${message.chatRef}`.replace(/[^A-Za-z0-9._ -]/g, '_')
-    const legacy = !message.topicId ? await readChat(VAULT_ROOT, legacyId) : null
+    const legacy = !message.topicId ? await readChat(REALM_ROOT, legacyId) : null
     const conversationId = legacy?.channelId === channelId && legacy.chatRef === message.chatRef ? legacy.id : `channel-${bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([channelId, message.chatRef, message.topicId ?? ''])))).slice(0, 48)}`
-    const channel = (await channelManager.list(VAULT_ROOT)).find(value => value.id === channelId)
+    const channel = (await channelManager.list(REALM_ROOT)).find(value => value.id === channelId)
     if (!channel) throw new Error('Channel is unavailable')
     const now = Date.now()
-    const thread = await readChat(VAULT_ROOT, conversationId) ?? { id: conversationId, title: message.text.trim().slice(0, 48) || message.attachments?.[0]?.fileName || channel.name, titleOrigin: 'fallback', createdAt: now, updatedAt: now, messages: [], source: channel.type as 'telegram' | 'whatsapp', channelId, chatRef: message.chatRef, channelName: channel.name, channelIdentity: `${channel.name} · ${message.from ?? message.chatRef}`, profileId: channel.defaultProfile, channelSenderId: message.senderId, channelTopicId: message.topicId, channelChatType: message.chatType }
+    const thread = await readChat(REALM_ROOT, conversationId) ?? { id: conversationId, title: message.text.trim().slice(0, 48) || message.attachments?.[0]?.fileName || channel.name, titleOrigin: 'fallback', createdAt: now, updatedAt: now, messages: [], source: channel.type as 'telegram' | 'whatsapp', channelId, chatRef: message.chatRef, channelName: channel.name, channelIdentity: `${channel.name} · ${message.from ?? message.chatRef}`, profileId: channel.defaultProfile, channelSenderId: message.senderId, channelTopicId: message.topicId, channelChatType: message.chatType }
     thread.channelSenderId = message.senderId; thread.channelTopicId = message.topicId; thread.channelChatType = message.chatType
-    await saveChat(VAULT_ROOT, thread)
+    await saveChat(REALM_ROOT, thread)
     const text = [message.text, message.contacts?.length ? `[Shared contacts]\n${JSON.stringify(message.contacts)}` : '', message.location ? `[Shared location]\n${JSON.stringify(message.location)}` : ''].filter(Boolean).join('\n\n')
     const id = `inbound:${channelId}:${message.providerEventId}`
     return this.enqueue({ id, conversationId, text, questionId: message.questionId, callbackData: message.data, attachments: message.attachments, channelActor: { senderId: message.senderId ?? message.chatRef, topicId: message.topicId, chatType: message.chatType }, thread }, channelId, message.senderId ?? message.chatRef, [{ dataset: 'inbound_receipts', operation: 'upsert', values: record(id, conversationId, 'ACCEPTED', { id, channelId, chatRef: message.chatRef, senderId: message.senderId, providerMessageId: message.providerMessageId, receivedAt: message.ts || now }) }])
@@ -242,7 +242,7 @@ export class AssistantRuntime {
     const repository = new AssistantRepository(api.data)
     const plans = new PlanService(repository, api)
     const channels = controls.api ? new ChannelBus(repository, async () => { throw new Error('Local delivery uses the conversation transcript') }, api) : this.channels
-    const thread = session.thread!, runId = session.runId!, root = VAULT_ROOT
+    const thread = session.thread!, runId = session.runId!, root = REALM_ROOT
     const latest = await readChat(root, thread.id, api)
     controls.signal.throwIfAborted()
     if (latest) for (const key of ['model', 'reasoningEffort', 'profileId', 'attachmentParser', 'commands', 'instructionsPath', 'configurationHash', 'configurationRevision', 'projectId', 'title', 'titleOrigin', 'titleRevision'] as const) Object.assign(thread, { [key]: latest[key] })
@@ -317,7 +317,7 @@ export class AssistantRuntime {
     const unproductive = (call: Pick<AiToolCall, 'name' | 'arguments'>) => discovered.has(signature(call)) || failed.has(signature(call))
     let repeatingCall = false
     const budget = callBudget()
-    let actionTarget: { kind: 'VAULT' | 'EXTERNAL'; path: string } | undefined
+    let actionTarget: { kind: 'REALM' | 'EXTERNAL'; path: string } | undefined
     let offScope = () => {}
     try {
     controls.signal.throwIfAborted()
@@ -425,7 +425,7 @@ export class AssistantRuntime {
       const replyDestination = thread.channelId && thread.chatRef && (thread.source === 'telegram' || thread.source === 'whatsapp') ? { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType } : undefined
       const inbound = replyDestination && turn ? await repository.get<{ providerMessageId?: string }>('inbound_receipts', turn.id) : undefined
       presence = replyDestination ? channelPresence({ runId, destination: replyDestination, messageId: inbound?.providerMessageId, send: value => channels.send(value), signal: content => channelManager.dispatch(replyDestination, content, undefined, api) }) : undefined
-      await runNativeRuntime({ runId, harness: 'deepseek', chatId: thread.id, request: { requestId: crypto.randomUUID(), provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model, reasoningEffort: thread.reasoningEffort, conversationId: thread.id, origin: thread.source ? 'channel' : 'ui', messages: [{ role: 'system', content: instructions.text + `\n\n${replyShapeInstruction}\n\n${clarifyInstruction}` + (thread.source ? '\n\nYour final answer is automatically delivered to this conversation. Reply directly to the user. Do not call channel_send for ordinary text or include delivery receipts, IDs or transport status in your answer.' : '') + `\n\nAccess mode: ${access.mode === 'full' ? 'Full access: external files and terminal work are available, subject to Guards.' : 'Vault only: files and terminal work stay inside the vault. For an external path, ask the user to switch the composer to Full access; do not claim the app lacks terminal or external-file support.'}\nNever pass an absolute external path to a vault-relative command. Discover the appropriate file command with command_list and command_describe; use project_command for terminal work.\nAuthorized working directory: ${access.cwd}\nHome: ${access.home}\nRoots: ${JSON.stringify(access.roots)}` }, ...memoryContext, ...modelMessages(thread.messages)], tools: registry.descriptors(new Set(), thread.mode === 'plan') } }, operation, {
+      await runNativeRuntime({ runId, harness: 'deepseek', chatId: thread.id, request: { requestId: crypto.randomUUID(), provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model, reasoningEffort: thread.reasoningEffort, conversationId: thread.id, origin: thread.source ? 'channel' : 'ui', messages: [{ role: 'system', content: instructions.text + `\n\n${replyShapeInstruction}\n\n${clarifyInstruction}` + (thread.source ? '\n\nYour final answer is automatically delivered to this conversation. Reply directly to the user. Do not call channel_send for ordinary text or include delivery receipts, IDs or transport status in your answer.' : '') + `\n\nAccess mode: ${access.mode === 'full' ? 'Full access: external files and terminal work are available, subject to Guards.' : 'Realm only: files and terminal work stay inside the realm. For an external path, ask the user to switch the composer to Full access; do not claim the app lacks terminal or external-file support.'}\nNever pass an absolute external path to a realm-relative command. Discover the appropriate file command with command_list and command_describe; use project_command for terminal work.\nAuthorized working directory: ${access.cwd}\nHome: ${access.home}\nRoots: ${JSON.stringify(access.roots)}` }, ...memoryContext, ...modelMessages(thread.messages)], tools: registry.descriptors(new Set(), thread.mode === 'plan') } }, operation, {
         progress: event => { if (event.type !== 'tool_call' || !unproductive(event.call)) progress.advance() },
         event: event => {
           if (event.type === 'message' && (event.message as import('../../types').AiMessage)?.content) progress.advance()
@@ -479,8 +479,8 @@ export class AssistantRuntime {
           if (unchanged) progress.hold('waiting for the model response after a repeated result')
           else progress.stage('waiting for the model response', PROVIDER_WAIT_MS)
           await controls.state('INFERRING')
-          const target = actionTarget as { kind: 'VAULT' | 'EXTERNAL'; path: string } | undefined
-          return JSON.stringify({ ...result, ...(target ? { target, reporting: settings.commandReporting === 'context' ? target.kind === 'VAULT' ? 'descriptive' : 'concise' : settings.commandReporting } : {}) })
+          const target = actionTarget as { kind: 'REALM' | 'EXTERNAL'; path: string } | undefined
+          return JSON.stringify({ ...result, ...(target ? { target, reporting: settings.commandReporting === 'context' ? target.kind === 'REALM' ? 'descriptive' : 'concise' : settings.commandReporting } : {}) })
         },
         prepare: async request => { progress.stage('preparing model context'); const prepared = await context.prepare(request, capacity, false, controls.signal); await controls.context(prepared.usage); progress.stage('waiting for provider output', PROVIDER_WAIT_MS); return prepared.request }
       })

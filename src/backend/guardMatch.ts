@@ -80,7 +80,7 @@ export function matchAny(patterns: readonly string[], relPath: string): boolean 
   return patterns.some((p) => matchPath(p, relPath))
 }
 
-/** Reject `..` traversal segments (defence in depth; main also calls `resolveInVault`). */
+/** Reject `..` traversal segments (defence in depth; main also calls `resolveInRealm`). */
 export function hasTraversal(relPath: string): boolean {
   return normalize(relPath)
     .split('/')

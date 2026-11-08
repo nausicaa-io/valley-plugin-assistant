@@ -4,7 +4,7 @@ import type { DatasetRecord, PluginBackendOperationContext } from '@valley/plugi
 import type { ProjectRoot, ProjectFile } from '@valley/plugin-sdk/pluginExecution'
 import type { FileBaseline } from '@valley/plugin-sdk/types'
 import type { AiChatThread, AssistantProject } from '../types'
-import { backendApi, VAULT_ROOT } from './runtime'
+import { backendApi, REALM_ROOT } from './runtime'
 import { datasetRows } from './attachments'
 import { listChats, readChat, saveChat } from './threads'
 import { cancelChatRuns } from './engine'
@@ -17,14 +17,14 @@ const id = z.string().uuid()
 export async function projectFor(projectId: string, api: PluginBackendOperationContext['api'] = backendApi()): Promise<AssistantProject> {
   const project = await projects(api).get({ id: projectId })
   if (!project || project.deleting) throw new Error('Project is unavailable')
-  return projectConfiguration(VAULT_ROOT, project, undefined, undefined, api)
+  return projectConfiguration(REALM_ROOT, project, undefined, undefined, api)
 }
 export async function rootsFor(project: AssistantProject, api: PluginBackendOperationContext['api'] = backendApi()): Promise<ProjectRoot[]> {
   const roots = await api.projects.roots(project.id)
   return roots.sort((a, b) => (project.folders.indexOf(a.id) < 0 ? Infinity : project.folders.indexOf(a.id)) - (project.folders.indexOf(b.id) < 0 ? Infinity : project.folders.indexOf(b.id)))
 }
 export async function executionContext(chatId: string, api: PluginBackendOperationContext['api'] = backendApi(), known?: Pick<AiChatThread, 'id' | 'projectId'>) {
-  const thread = known?.id === chatId ? known : await readChat(VAULT_ROOT, chatId, api)
+  const thread = known?.id === chatId ? known : await readChat(REALM_ROOT, chatId, api)
   if (!thread) throw new Error('Conversation is unavailable')
   const access = await api.projects.access()
   const project = thread.projectId ? await projectFor(thread.projectId, api) : undefined
@@ -45,12 +45,12 @@ export async function projectRequest(method: string, payload: unknown, api: Plug
     const { chatId } = z.object({ chatId: z.string().min(1).max(256) }).strict().parse(payload)
     return executionContext(chatId, api)
   }
-  if (method === 'list') return Promise.all((await datasetRows(projects(api))).filter(project => !project.deleting).map(project => projectConfiguration(VAULT_ROOT, project, undefined, undefined, api)))
+  if (method === 'list') return Promise.all((await datasetRows(projects(api))).filter(project => !project.deleting).map(project => projectConfiguration(REALM_ROOT, project, undefined, undefined, api)))
   if (method === 'create') {
     const { name } = z.object({ name: z.string().trim().min(1).max(256) }).strict().parse(payload)
     const project: AssistantProject = { id: crypto.randomUUID(), name, instructions: '', folders: [], deleting: false, createdAt: Date.now(), updatedAt: Date.now() }
     await projects(api).insert({ ...project })
-    return projectConfiguration(VAULT_ROOT, project, undefined, undefined, api)
+    return projectConfiguration(REALM_ROOT, project, undefined, undefined, api)
   }
   if (method === 'file') {
     const input = z.object({ chatId: z.string().min(1).max(256), operation: z.enum(['list', 'read', 'write']), rootId: id, path: z.string().max(4096),
@@ -87,14 +87,14 @@ export async function projectRequest(method: string, payload: unknown, api: Plug
     const project = await projectFor(input.id, api)
     if (method === 'context') return { project, roots: await rootsFor(project, api) }
     if (method === 'update') {
-      await projectConfiguration(VAULT_ROOT, project, { name: input.name, instructions: input.instructions }, input.expectedRevision, api)
+      await projectConfiguration(REALM_ROOT, project, { name: input.name, instructions: input.instructions }, input.expectedRevision, api)
       await projects(api).update({ id: input.id }, { updatedAt: Date.now() })
     } else if (method === 'addFolder') {
       const root = await api.projects.pick({ projectId: project.id })
       if (root) await projects(api).update({ id: project.id }, { folders: [...new Set([...project.folders, root.id])], updatedAt: Date.now() })
     } else if (method === 'removeFolder') {
       if (!input.rootId || !(await rootsFor(project, api)).some(root => root.id === input.rootId)) throw new Error('Unknown project folder')
-      for (const thread of await listChats(VAULT_ROOT, true)) if (thread.projectId === project.id) await cancelChatRuns(thread.id)
+      for (const thread of await listChats(REALM_ROOT, true)) if (thread.projectId === project.id) await cancelChatRuns(thread.id)
       await api.projects.revoke(input.rootId)
       await projects(api).update({ id: project.id }, { folders: project.folders.filter(rootId => rootId !== input.rootId), updatedAt: Date.now() })
     } else if (method === 'delete') {
@@ -107,11 +107,11 @@ export async function projectRequest(method: string, payload: unknown, api: Plug
 }
 
 async function finishProjectDeletion(project: AssistantProject): Promise<void> {
-  for (const summary of await listChats(VAULT_ROOT, true)) {
+  for (const summary of await listChats(REALM_ROOT, true)) {
     if (summary.projectId !== project.id) continue
     await cancelChatRuns(summary.id)
-    const thread = await readChat(VAULT_ROOT, summary.id)
-    if (thread) { delete thread.projectId; await saveChat(VAULT_ROOT, thread) }
+    const thread = await readChat(REALM_ROOT, summary.id)
+    if (thread) { delete thread.projectId; await saveChat(REALM_ROOT, thread) }
   }
   for (const root of await rootsFor(project)) await backendApi().projects.revoke(root.id)
   await projects().delete({ id: project.id })
