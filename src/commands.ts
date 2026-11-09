@@ -109,6 +109,7 @@ export function registerAssistantCommands(api: ValleyPluginApi): () => void {
     registerSealedTestCommands(api),
     commandRegistrar(api)({
       id: 'providers-reload', outputSchema: assistantResults['providers-reload'],
+      menu: { group: 'providers', order: 20, label: 'Reload Providers', labelKey: 'menu.reloadProviders' },
       label: 'Providers: Reload', labelKey: 'assistant.command.reloadProviders',
       sideEffect: 'read',
       usage: 'providers reload',

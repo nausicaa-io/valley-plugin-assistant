@@ -23,7 +23,7 @@ function fixture() {
   mock.api.backend.call = vi.fn(async (method: string, input?: unknown) => {
     if (method === 'configuration.speech.set') Object.assign(configuration, (input as { patch: object }).patch)
     return { revision: 0, values: { ...configuration } }
-  }) as typeof mock.api.backend.call
+  }) as unknown as typeof mock.api.backend.call
   initRuntime(mock.api)
   const onTranscript = vi.fn(), onError = vi.fn(), onInterrupted = vi.fn()
   const props = { conversationId: 'chat-a', onTranscript, onError, onInterrupted }

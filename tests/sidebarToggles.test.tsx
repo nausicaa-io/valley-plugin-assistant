@@ -41,7 +41,7 @@ async function mountPanel(settings: Record<string, unknown>) {
   for (const t of [thread('c1', 'Local note'), thread('t1', 'Field notes', 'telegram'), thread('w1', 'Survey log', 'whatsapp')]) {
     mock.chatThreads.set(t.id, t)
   }
-  mock.api.backend.call = vi.fn(async () => []) as typeof mock.api.backend.call
+  mock.api.backend.call = vi.fn(async () => []) as unknown as typeof mock.api.backend.call
   vi.spyOn(mock.api.ui, 'openMenu')
   initRuntime(mock.api)
   getStore(mock.api)
@@ -79,7 +79,7 @@ describe('assistant sidebar — channel visibility', () => {
   it('returns to Chat when its channel is switched off under it', async () => {
     const mock = createMockValleyApi({ settings: { showTelegram: true } })
     for (const t of [thread('c1', 'Local note'), thread('t1', 'Field notes', 'telegram')]) mock.chatThreads.set(t.id, t)
-    mock.api.backend.call = vi.fn(async () => []) as typeof mock.api.backend.call
+    mock.api.backend.call = vi.fn(async () => []) as unknown as typeof mock.api.backend.call
   vi.spyOn(mock.api.ui, 'openMenu')
   initRuntime(mock.api)
     getStore(mock.api)
@@ -107,7 +107,7 @@ it('highlights a project chat only once and limits its folder to five until expa
     const chat = { ...thread(`p${index}`, `Forest report ${index}`), projectId: project.id, updatedAt: 10 - index }
     mock.chatThreads.set(chat.id, chat)
   }
-  mock.api.backend.call = vi.fn(async () => [project]) as typeof mock.api.backend.call
+  mock.api.backend.call = vi.fn(async () => [project]) as unknown as typeof mock.api.backend.call
   initRuntime(mock.api)
   const store = getStore(mock.api)
   const { container } = render(<Panel />)
@@ -146,7 +146,7 @@ it('renders compact Markdown previews while keeping links and media inside the c
   const mock = createMockValleyApi({ settings: { sidebarChronological: true } })
   const content = '**Canopy** with *moss*, `leaf`, ==shade== and $\\frac{a^2}{b}$ in [habitat](https://example.com).'
   mock.chatThreads.set('canopy', { ...thread('canopy', 'Canopy report'), messages: [{ role: 'assistant', content }] })
-  mock.api.backend.call = vi.fn(async () => []) as typeof mock.api.backend.call
+  mock.api.backend.call = vi.fn(async () => []) as unknown as typeof mock.api.backend.call
   const math = katex.renderToString('\\frac{a^2}{b}', { output: 'html' })
   const markdown = vi.spyOn(mock.api.markdown, 'render').mockResolvedValue(`<p><strong>Canopy</strong> with <em>moss</em>, <code>leaf</code>, <mark>shade</mark> and ${math} in <a href="https://example.com">habitat</a>.</p><img src="https://example.com/image.png" alt="Fern"><button>Copy</button>`)
   initRuntime(mock.api)
@@ -177,7 +177,7 @@ it('renders complete message Markdown before clipping a shortened sidebar summar
     for (const chat of result.data?.chats ?? []) chat.preview = content.slice(0, 240)
     return result
   })
-  mock.api.backend.call = vi.fn(async () => []) as typeof mock.api.backend.call
+  mock.api.backend.call = vi.fn(async () => []) as unknown as typeof mock.api.backend.call
   const markdown = vi.spyOn(mock.api.markdown, 'render').mockResolvedValue('<p><strong>Forest canopy</strong></p>')
   initRuntime(mock.api)
   getStore(mock.api)
@@ -189,7 +189,7 @@ it('renders complete message Markdown before clipping a shortened sidebar summar
 it('leaves the backend request bound to the loading store while a long chronological list reads its previews', async () => {
   const mock = createMockValleyApi({ settings: { sidebarChronological: true } })
   for (let index = 0; index < 150; index++) mock.chatThreads.set(`fern-${index}`, { ...thread(`fern-${index}`, `Fern survey ${index}`), updatedAt: 1 + index, messages: [{ role: 'assistant', content: `Fern count ${index}` }] })
-  mock.api.backend.call = vi.fn(async () => []) as typeof mock.api.backend.call
+  mock.api.backend.call = vi.fn(async () => []) as unknown as typeof mock.api.backend.call
   // The Assistant backend admits 64 window requests at once and refuses the next one as busy (src/backend/index.ts accepted()).
   let inFlight = 0, reading = 0, readPeak = 0
   const admit = async <T,>(run: () => Promise<T>): Promise<T | { ok: false; error: string }> => {

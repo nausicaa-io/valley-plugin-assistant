@@ -880,5 +880,7 @@
   "assistant.mobile.back": "返回聊天列表",
   "assistant.mobile.resume": "返回对话",
   "assistant.mobile.settings": "对话设置",
-  "assistant.mobile.sources": "聊天来源"
+  "assistant.mobile.sources": "聊天来源",
+  "menu.newChat": "新建对话",
+  "menu.reloadProviders": "重新加载提供方"
 }

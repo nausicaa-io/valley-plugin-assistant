@@ -82,11 +82,11 @@ describe('declared Assistant view slots', () => {
     const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
     const project = { id: 'forest', name: 'Forest survey', instructions: '', folders: [], createdAt: 1, updatedAt: 1 }
     const call = mock.api.backend.call
-    mock.api.backend.call = (async (method, payload) => {
+    mock.api.backend.call = (async (method: string, payload?: unknown) => {
       if (method === 'projects.request' && (payload as { method?: string })?.method === 'list') return [project]
       if (method === 'activity.request') return { events: [], done: true, nextOffset: 0 }
       return call(method, payload)
-    }) as typeof call
+    }) as unknown as typeof call
     dispose = register(mock.api)
     const store = getStore(mock.api)
     await store.whenReady
@@ -293,7 +293,7 @@ describe('declared Assistant view slots', () => {
       if (method === 'attachments.begin') return 'upload'
       if (method === 'attachments.finish') return attachment
       return original(method, args)
-    }) as typeof original
+    }) as unknown as typeof original
     await act(async () => {
       fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File([], 'moss.png', { type: 'image/png' })] } })
     })
@@ -384,7 +384,7 @@ describe('declared Assistant view slots', () => {
       if (method === 'attachments.begin') return 'upload'
       if (method === 'attachments.finish') return attachment
       return original(method, args)
-    }) as typeof original
+    }) as unknown as typeof original
     await act(async () => { fireEvent.drop(view.container.querySelector('.assistant-messages')!, { dataTransfer }) })
     expect(view.queryByText('Drop to attach')).toBeNull()
     expect(store.getDraft('canopy').attachments).toEqual([attachment])

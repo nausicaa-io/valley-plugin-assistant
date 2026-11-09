@@ -13,7 +13,7 @@ it('refreshes project choices when another surface selects a newly created proje
   const project = { id: 'new-project', name: 'Meadow code', instructions: '', folders: [], createdAt: 1, updatedAt: 1 }
   let projects: typeof project[] = []
   const call = vi.fn(async (_method, { method }) => method === 'list' ? projects : { project, roots: [] })
-  api.backend.call = call as typeof api.backend.call
+  api.backend.call = call as unknown as typeof api.backend.call
   initRuntime(api); initLocalization(api)
   const props = { chats: [], busy: false, onSelect: async () => {}, onNewChat: () => {}, onOpen: () => {} }
   const { rerender } = render(<ProjectMode {...props} />)
@@ -26,7 +26,7 @@ it('refreshes project choices when another surface selects a newly created proje
 it('cancels a project draft with Escape without creating it', async () => {
   const { api } = createMockValleyApi()
   const call = vi.fn(async () => [])
-  api.backend.call = call as typeof api.backend.call
+  api.backend.call = call as unknown as typeof api.backend.call
   initRuntime(api); initLocalization(api)
   render(<ProjectMode chats={[]} busy={false} onSelect={async () => {}} onNewChat={() => {}} onOpen={() => {}} />)
   await waitFor(() => expect(call).toHaveBeenCalledOnce())
@@ -43,7 +43,7 @@ it('cancels a project draft with Escape without creating it', async () => {
 it('expands a project without creating a chat and exposes folders only through settings', async () => {
   const { api } = createMockValleyApi()
   const project = { id: 'forest', name: 'Forest', instructions: 'Observe moss.', folders: [], createdAt: 1, updatedAt: 1 }
-  api.backend.call = vi.fn(async (operation, { method }) => operation === 'configuration.status' ? { notes: [{ id: 'project', group: 'instructions', path: '.valley/plugins/data/assistant/config/projects/forest.md' }], diagnostics: [] } : method === 'list' ? [project] : { project, roots: [] }) as typeof api.backend.call
+  api.backend.call = vi.fn(async (operation, { method }) => operation === 'configuration.status' ? { notes: [{ id: 'project', group: 'instructions', path: '.valley/plugins/data/assistant/config/projects/forest.md' }], diagnostics: [] } : method === 'list' ? [project] : { project, roots: [] }) as unknown as typeof api.backend.call
   initRuntime(api); initLocalization(api)
   const select = vi.fn(), newChat = vi.fn(), open = vi.fn()
   render(<ProjectMode chats={[{ id: 'canopy', title: 'Canopy report', projectId: 'forest', updatedAt: 1 }]} busy={false} onSelect={select} onNewChat={newChat} onOpen={open} />)
@@ -73,7 +73,7 @@ it('expands a project without creating a chat and exposes folders only through s
 it('keeps project search results capped at five until Show more is clicked', async () => {
   const { api } = createMockValleyApi()
   const project = { id: 'forest', name: 'Forest', instructions: '', folders: [], createdAt: 1, updatedAt: 1 }
-  api.backend.call = vi.fn(async () => [project]) as typeof api.backend.call
+  api.backend.call = vi.fn(async () => [project]) as unknown as typeof api.backend.call
   initRuntime(api); initLocalization(api)
   const chats = Array.from({ length: 7 }, (_, index) => ({ id: String(index), title: `Forest report ${index}`, projectId: 'forest', updatedAt: index }))
   render(<ProjectMode projectId="forest" query="Forest" chats={chats} busy={false} onSelect={async () => {}} onNewChat={() => {}} onOpen={() => {}} />)

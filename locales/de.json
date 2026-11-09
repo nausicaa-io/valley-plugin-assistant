@@ -880,5 +880,7 @@
   "assistant.mobile.back": "Zurück zu den Chats",
   "assistant.mobile.resume": "Zur Unterhaltung zurückkehren",
   "assistant.mobile.settings": "Chat-Einstellungen",
-  "assistant.mobile.sources": "Chat-Kanäle"
+  "assistant.mobile.sources": "Chat-Kanäle",
+  "menu.newChat": "Neuer Chat",
+  "menu.reloadProviders": "Anbieter neu laden"
 }

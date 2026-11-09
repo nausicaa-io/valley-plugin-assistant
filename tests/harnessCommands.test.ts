@@ -98,7 +98,7 @@ describe('package-owned harness commands', () => {
   it('preserves CLI model parsing and sends harness work to its own backend', async () => {
     const mock = createMockValleyApi()
     const run = { id: 'run-one', harnessId: 'jarvis', harnessVersion: '1', sourceDigest: 'fixture', startedAt: 1, status: 'running', options: { useCache: true, concurrency: 4 }, targets: [] }
-    const call = vi.spyOn(mock.api.backend, 'call').mockResolvedValue({ run })
+    const call = vi.spyOn(mock.api.backend as { call: (method: string, payload?: unknown) => Promise<unknown> }, 'call').mockResolvedValue({ run })
     const dispose = registerHarnessCommands(mock.api)
     const command = mock.commands.find((item) => item.id === 'harness-run')!
     const raw = command.input!.fromCli!(['jarvis', 'openai:model:variant'], { connection: 'work', 'use-cache': true, concurrency: '4' })
@@ -159,7 +159,7 @@ describe('package-owned harness commands', () => {
   it('returns a harness-clear-cache revert that restores the captured entries and none for an absent cache', async () => {
     const mock = createMockValleyApi()
     const snapshot = { harnessId: 'jarvis', entries: [{ name: 'a.json', base64: 'e30=' }] }
-    const call = vi.spyOn(mock.api.backend, 'call').mockImplementation(async (method: string, payload?: unknown) => {
+    const call = vi.spyOn(mock.api.backend as { call: (method: string, payload?: unknown) => Promise<unknown> }, 'call').mockImplementation(async (method: string, payload?: unknown) => {
       const id = (payload as { id?: string })?.id
       if (method === 'ai.captureHarnessCache') return id === 'jarvis' ? snapshot : null
       if (method === 'ai.clearHarnessCache') return { ok: true }
@@ -183,14 +183,14 @@ describe('package-owned harness commands', () => {
     const ids = ['test-session-capture', 'test-session-forget', 'test-harness-capture', 'test-harness-forget']
     for (const answer of [false, undefined, new Error('unavailable')]) {
       const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
-      vi.spyOn(mock.api.backend, 'call').mockImplementation(async () => { if (answer instanceof Error) throw answer; return answer })
+      vi.spyOn(mock.api.backend as { call: (method: string, payload?: unknown) => Promise<unknown> }, 'call').mockImplementation(async () => { if (answer instanceof Error) throw answer; return answer })
       const off = registerSealedTestCommands(mock.api)
       await new Promise(resolve => setTimeout(resolve, 0))
       expect(mock.commands.filter(item => ids.includes(item.id))).toEqual([])
       off()
     }
     const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
-    const probe = vi.spyOn(mock.api.backend, 'call').mockImplementation(async (method: string) => method === 'test.sealed'), callOperation = vi.spyOn(mock.api.backend, 'callOperation').mockImplementation(async (method: string, payload?: unknown) => ({ method, payload }))
+    const probe = vi.spyOn(mock.api.backend as { call: (method: string, payload?: unknown) => Promise<unknown> }, 'call').mockImplementation(async (method: string) => method === 'test.sealed'), callOperation = vi.spyOn(mock.api.backend, 'callOperation').mockImplementation(async (method: string, payload?: unknown) => ({ method, payload }))
     const forgetSession = vi.spyOn(getStore(mock.api), 'forgetSession').mockResolvedValue()
     const off = registerSealedTestCommands(mock.api)
     try {

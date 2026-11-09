@@ -880,5 +880,7 @@
   "assistant.mobile.back": "Retour aux discussions",
   "assistant.mobile.resume": "Revenir à la conversation",
   "assistant.mobile.settings": "Paramètres de la conversation",
-  "assistant.mobile.sources": "Canaux de discussion"
+  "assistant.mobile.sources": "Canaux de discussion",
+  "menu.newChat": "Nouvelle discussion",
+  "menu.reloadProviders": "Recharger les fournisseurs"
 }

@@ -54,6 +54,7 @@ export function register(hostApi: HostApi): () => Promise<void> {
 
   const offOpen = commandRegistrar(api)({
     id: 'open', outputSchema: assistantResults['open'],
+    menu: false,
     label: 'Assistant: Open chat', labelKey: 'auto.61d90e3d9930',
     hotkey: 'Mod-Shift-a',
     sideEffect: 'read',
@@ -64,6 +65,7 @@ export function register(hostApi: HostApi): () => Promise<void> {
   })
   const offNew = commandRegistrar(api)({
     id: 'new-chat', outputSchema: assistantResults['new-chat'],
+    menu: { group: 'chat', order: 10, label: 'New Chat', labelKey: 'menu.newChat' },
     label: 'Assistant: New chat', labelKey: 'auto.2dacd6a705d1',
     sideEffect: 'read',
     run: () => {
