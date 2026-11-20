@@ -12,11 +12,6 @@
       "@testing-library/jest-dom"
     ],
     "resolveJsonModule": true,
-    "baseUrl": ".",
-    "paths": {
-      "@assistant/harness-sdk": [
-        "src/harnessTypes.ts"
-      ]
-    }
+    "baseUrl": "."
   }
 }

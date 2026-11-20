@@ -80,15 +80,13 @@
 - Render full chat messages with the SDK MarkdownView so KaTeX layout, active code blocks, embeds, code-copy actions and authenticated shared links remain intact. Raw rendered HTML in the sandbox is not an equivalent Markdown surface. Check superscripts and the plan controls visually in the installed app.
 
 - Assistant sidebar empty messages are horizontally centered at their existing vertical position. Use the one new-chat glyph (react-icons `SlNote`, inlined as `Compose`) for standalone and project chat creation, including Recents; project folders use `FaRegFolder` closed and `FaRegFolderOpen` open (14 Nov). Cancel and delete confirmations include X and trash icons.
-- Assistant Settings uses native preference and connection controls backed by the existing Markdown records, with long-form instructions in linked notes. General, Chat, Projects, channels, and Evaluations have distinct content. Preserve Markdown bodies, advanced configuration, histories, credentials, and folders; localize configuration links by stable IDs.
+- Assistant Settings uses native preference and connection controls backed by the existing Markdown records, with long-form instructions in linked notes. General, Chat, Projects and channels have distinct content. Preserve Markdown bodies, advanced configuration, histories, credentials, and folders; localize configuration links by stable IDs.
 
 - Grouped native Settings fields use the shared settings-row-control wrapper so sandboxed widgets fit beside labels. Icon/text button content carries its own inline alignment because host-widget portals do not retain the Assistant wrapper ancestor.
 
 - Keep sidebar empty-state centering on a dedicated class beside sidebar styles so removing obsolete Settings styles cannot remove it; verify both empty and no-results messages in the installed app.
 
 - Put standalone native dropdowns and number fields inside settings-row-control wrappers. Do not override sandbox widget placeholder flex bases or widths: this can make host controls overlap labels. Verify the exact final deployed bundle at both widths after every layout correction; earlier screenshots do not validate a later patch.
-
-- Keep Evaluations out of the left Settings navigation; preserve its packages, histories, and backend capabilities.
 
 - Assistant errors use compact, themed alerts with a clear title and actionable message. Strip repeated Error/IPC wrappers, explain missing credentials at the connection, and never show duplicate raw transport errors.
 

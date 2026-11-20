@@ -19,8 +19,6 @@ import { projectRequest, resumeProjectCleanup, executionContext, executionFile }
 import { datasetFixture } from './backendDatasetFixture'
 import { encodePluginBackendOperationValue, decodePluginBackendOperationValue } from '@valley/plugin-sdk/pluginBackendOperations'
 import { transportValue } from '../src/backend/transport'
-import { clearHarnessCache, harnessCacheNamespace, readHarnessCache, writeHarnessCache } from '../src/backend/harness/cache'
-import type { HarnessCompletion } from '../src/harnessTypes'
 import { record } from '../src/backend/persistence/repositories'
 import { assertCommandOutput } from './commandContracts'
 const files = new Map<string, Uint8Array>()
@@ -34,17 +32,13 @@ const snapshot = (path: string) => {
   return value
 }
 const operation = (owner: PluginBackendOperationContext['api'] = api as unknown as PluginBackendApi): PluginBackendOperationContext => ({ id: crypto.randomUUID(), api: owner, cancellation: valleyCancellationOf(new AbortController()) })
-let ledger: Uint8Array | null = null
-let writing: Uint8Array[] = []
-let readOffset = 0
 const encoder = new TextEncoder(), decoder = new TextDecoder()
 const locate = (location: { handle: string; path: string }) => `${grants.get(location.handle)}/${location.path}`.replace(/\/$/, '')
 const credentials = { presence: vi.fn<PluginCredentialApi['presence']>(async () => 'stored'), state: vi.fn<PluginCredentialApi['state']>(async () => 'ok'), handle: vi.fn<PluginCredentialApi['handle']>(async () => 'opaque-handle'), set: vi.fn<PluginCredentialApi['set']>(), delete: vi.fn<PluginCredentialApi['delete']>() }
 const cacheStore = new Map<string, Map<string, { value: unknown; expiresAt?: number }>>()
 const liveCache = (namespace: string, key: string) => { const entry = cacheStore.get(namespace)?.get(key); return entry && (entry.expiresAt === undefined || entry.expiresAt > Date.now()) ? entry : undefined }
-const cachedEntries = (namespace: string) => structuredClone([...(cacheStore.get(namespace) ?? new Map<string, { value: unknown }>())].map(([key, entry]) => [key, entry.value]))
 const rpc = { handleOperation: vi.fn<PluginBackendApi['rpc']['handleOperation']>(() => () => {}), handle: vi.fn<PluginBackendApi['rpc']['handle']>(() => () => {}), emit: vi.fn() }
-const api: { agent: Pick<PluginBackendApi['agent'], 'captureTarget'>; process: Pick<PluginBackendApi['process'], 'shutdown'>; settings: Pick<PluginBackendApi['settings'], 'get'>; data: PluginBackendApi['data']; ai: Pick<PluginBackendApi['ai'], 'onStream' | 'cancel' | 'connections' | 'models'>; policy: Pick<PluginBackendApi['policy'], 'read' | 'checkFile'>; rpc: typeof rpc; storage: Pick<PluginBackendApi['storage'], 'readDocument'|'writeDocument'|'writeDocuments'|'open'|'close'|'stat'|'readBytes'|'writeBytes'|'write'|'mkdir'|'move'|'remove'|'list'>; credentials: typeof credentials; cache: Pick<PluginBackendApi['cache'], 'get'|'set'|'delete'|'keys'|'clear'>; sealed: Pick<PluginBackendApi['sealed'], 'openRead'|'readChunk'|'beginWrite'|'writeChunk'|'commitWrite'|'close'> } = {
+const api: { agent: Pick<PluginBackendApi['agent'], 'captureTarget'>; process: Pick<PluginBackendApi['process'], 'shutdown'>; settings: Pick<PluginBackendApi['settings'], 'get'>; data: PluginBackendApi['data']; ai: Pick<PluginBackendApi['ai'], 'onStream' | 'cancel' | 'connections' | 'models'>; policy: Pick<PluginBackendApi['policy'], 'read' | 'checkFile'>; rpc: typeof rpc; storage: Pick<PluginBackendApi['storage'], 'readDocument'|'writeDocument'|'writeDocuments'|'open'|'close'|'stat'|'readBytes'|'writeBytes'|'write'|'mkdir'|'move'|'remove'|'list'>; credentials: typeof credentials; cache: Pick<PluginBackendApi['cache'], 'get'|'set'|'delete'|'keys'|'clear'> } = {
   agent: { captureTarget: vi.fn(async () => null) },
   process: { shutdown: async () => {} }, settings: { get: () => ({}) }, data: datasetFixture(), ai: { onStream: () => () => {}, cancel: async () => true, connections: async () => [], models: async () => [] },
   policy: { checkFile: async () => {}, read: async () => ({ defaultWrite: { decision: 'confirm' }, tools: {}, commands: {}, files: { visitMode: 'allow-all-except-blocked', defaultRead: { decision: 'allow' }, defaultWrite: { decision: 'confirm' }, allowedToVisit: ['**'], allowedToWrite: [], blocked: [], readOverrides: {}, writeOverrides: {} }, dangerousMode: { enabled: false, scope: 'off' }, pluginPresets: {} }) },
@@ -79,16 +73,9 @@ const api: { agent: Pick<PluginBackendApi['agent'], 'captureTarget'>; process: P
     delete: async (namespace: string, key: string) => cacheStore.get(namespace)?.delete(key) ?? false,
     keys: async (namespace: string, { prefix = '', limit = 1000 }: { prefix?: string; limit?: number } = {}) => { const keys = [...(cacheStore.get(namespace)?.keys() ?? [])].filter(key => key.startsWith(prefix) && liveCache(namespace, key)); return { keys: keys.slice(0, limit), more: keys.length > limit } },
     clear: (async ({ namespace }: { namespace: string }) => { const deleted = cacheStore.get(namespace)?.size ?? 0; cacheStore.delete(namespace); return { deleted } }) as PluginBackendApi['cache']['clear']
-  },
-  sealed: {
-    openRead: async () => { readOffset = 0; return ledger ? { handle: 'read', bytes: ledger.length } : null },
-    readChunk: async (_handle, maximum) => { const bytes = ledger!.subarray(readOffset, readOffset + Math.min(maximum ?? 1024, 7)); readOffset += bytes.length; return { base64: Buffer.from(bytes).toString('base64'), done: readOffset >= ledger!.length } },
-    beginWrite: async () => { writing = []; return 'write' },
-    writeChunk: async (_handle, base64) => { writing.push(Buffer.from(base64, 'base64')) },
-    commitWrite: async () => { ledger = Buffer.concat(writing) }, close: async () => {}
   }
 }
-beforeEach(() => { files.clear(); grants.clear(); revisions.clear(); cacheStore.clear(); ledger = null; api.data = datasetFixture(); vi.clearAllMocks(); initBackend(api as unknown as PluginBackendApi) })
+beforeEach(() => { files.clear(); grants.clear(); revisions.clear(); cacheStore.clear(); api.data = datasetFixture(); vi.clearAllMocks(); initBackend(api as unknown as PluginBackendApi) })
 afterEach(async () => { await releaseFileAccess() })
 describe('Assistant package persistence', () => {
   it('reports a failed start once as a plain message and answers requests with it', async () => {
@@ -855,138 +842,6 @@ describe('Assistant package persistence', () => {
       expect(await readChat('/realm', 'rpc-deleteChat')).toBeNull()
       expect((await readChat('/realm', 'rpc-clearChat'))?.messages).toEqual([])
     } finally { await dispose() }
-  })
-
-  it('caches harness completions in the host cache with the harness age as TTL and skips oversized values', async () => {
-    const completion: HarnessCompletion = { text: 'Farn äöü', toolCalls: [], events: [], usage: { inputTokens: 1, outputTokens: 2 }, finishReason: 'stop', latencyMs: 3, cached: false, retries: 0 }
-    expect(await readHarnessCache('fixture', 'k', 2)).toBeNull()
-    await writeHarnessCache('fixture', 'k', completion, 2, 128)
-    expect(api.cache.set).toHaveBeenCalledWith('evaluations.fixture', 'k', expect.objectContaining({ value: completion }), { ttlMs: 2 * 86_400_000 })
-    expect(await readHarnessCache('fixture', 'k', 2)).toEqual({ ...completion, cached: true })
-    expect(await readHarnessCache('other', 'k', 2)).toBeNull()
-    vi.mocked(api.cache.set).mockClear()
-    await writeHarnessCache('fixture', 'big', { ...completion, text: 'x'.repeat(1024 * 1024) }, 2, 128)
-    expect(api.cache.set).not.toHaveBeenCalled()
-    expect(await readHarnessCache('fixture', 'big', 2)).toBeNull()
-    expect(harnessCacheNamespace('a'.repeat(64))).toMatch(/^evaluations\.a{43}\.[0-9a-f]{8}$/)
-    await clearHarnessCache('fixture')
-    expect(await readHarnessCache('fixture', 'k', 2)).toBeNull()
-    expect([...files.keys()].some(file => file.includes('cache/'))).toBe(false)
-  })
-
-  it('keeps each harness cache within its configured size, evicting the oldest entries first', async () => {
-    const completion = (text: string): HarnessCompletion => ({ text, toolCalls: [], events: [], usage: { inputTokens: 1, outputTokens: 2 }, finishReason: 'stop', latencyMs: 3, cached: false, retries: 0 })
-    const now = vi.spyOn(Date, 'now')
-    try {
-      for (const [index, key] of ['a', 'b', 'c'].entries()) {
-        now.mockReturnValue(1_000_000 + index)
-        await writeHarnessCache('fixture', key, completion(`${key} äöü ${'x'.repeat(400 * 1024)}`), 2, 1)
-      }
-      expect(cachedEntries('evaluations.fixture').map(([key]) => key)).toEqual(['b', 'c'])
-      expect(Object.keys(cacheStore.get('evaluation-sizes')?.get('evaluations.fixture')?.value as object)).toEqual(['b', 'c'])
-      await writeHarnessCache('other', 'a', completion('Moos äöü'), 2, 1)
-      expect(cachedEntries('evaluations.other').map(([key]) => key)).toEqual(['a'])
-      await clearHarnessCache('fixture')
-      expect(cacheStore.get('evaluation-sizes')?.has('evaluations.fixture')).toBe(false)
-    } finally { now.mockRestore() }
-  })
-
-  it('restores the exact harness cache entries cleared through the private ai rpc only while the namespace is unchanged', async () => {
-    const dispose = register(api as unknown as PluginBackendApi)
-    const call = (method: string, input: unknown) => rpc.handle.mock.calls.find(([name]) => name === `ai.${method}`)![1](input)
-    const namespace = 'evaluations.fixture', cached = () => cachedEntries(namespace)
-    try {
-      await call('listChats', {})
-      await api.cache.set(namespace, 'a', { createdAt: 1, value: { text: 'Moss äöü' } }, {})
-      await api.cache.set(namespace, 'b', {}, {})
-      const before = cached(), snapshot = await call('captureHarnessCache', { id: 'fixture' })
-      expect(await call('captureHarnessCache', { id: 'absent' })).toBeNull()
-      await call('clearHarnessCache', { id: 'fixture' })
-      expect(cached()).toEqual([])
-      const expectedRevision = await call('harnessCacheRevision', { id: 'fixture' }) as string
-      expect(await call('restoreHarnessCache', { snapshot, expectedRevision })).toEqual({ ok: true })
-      expect(cached()).toEqual(before)
-      await call('clearHarnessCache', { id: 'fixture' })
-      await api.cache.set(namespace, 'c', {}, {})
-      await expect(Promise.resolve(call('restoreHarnessCache', { snapshot, expectedRevision }))).rejects.toMatchObject({ code: 'UNDO_CONFLICT_STALE_TARGET', outcome: 'not-applied' })
-      expect(cached().map(([key]) => key)).toEqual(['c'])
-    } finally { await dispose() }
-  })
-
-  it('forgets exactly one sealed-test conversation turn: chat bytes, coordinator session, its rows and the new instruction snapshot', async () => {
-    const describe = vi.fn(async (command: string) => command === 'ai:usage-forget' ? { id: command, location: 'core', effect: 'write' } : null)
-    const sealedApi = { ...api, commands: { describe } } as unknown as PluginBackendApi
-    const id = 'sealed-turn', chatFiles = () => new Map([...files].filter(([file]) => file.includes(`/chats/${id}/`)).map(([file, bytes]) => [file, Buffer.from(bytes).toString('base64')]))
-    const snapshot = (rowId: string, conversationId: string) => ({ id: rowId, conversationId, state: 'VALID', revision: 0, payload: { hash: rowId }, updatedAt: 1 })
-    const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, _turn, controls) => {
-      await api.data.transaction([{ dataset: 'instruction_snapshots', operation: 'upsert', values: snapshot('shared-hash', id) }, { dataset: 'instruction_snapshots', operation: 'upsert', values: snapshot('new-hash', id) }])
-      await controls.message({ role: 'assistant', content: 'Moos-Antwort äöü' })
-    })
-    const dispose = register(sealedApi)
-    const operationOf = (method: string) => rpc.handleOperation.mock.calls.find(([name]) => name === method)?.[1]
-    const conversationRows = async () => Object.fromEntries(await Promise.all(['sessions', 'session_events', 'turn_queue', 'conversation_deletions'].map(async dataset => [dataset, await api.data.dataset(dataset).count({ conversationId: id })])))
-    try {
-      await saveChat('/realm', { id, title: 'Farn äöü', createdAt: 1, updatedAt: 2, messages: [{ role: 'user', content: 'Moss\r\nfern' }] })
-      await api.data.transaction([{ dataset: 'instruction_snapshots', operation: 'upsert', values: snapshot('shared-hash', 'other-chat') }])
-      await rebuildChatSearch('/realm')
-      expect(operationOf('test.captureSession')).toBeUndefined()
-      expect(await rpc.handle.mock.calls.find(([name]) => name === 'test.sealed')![1]({})).toBe(true)
-      const before = chatFiles(), search = await api.data.dataset('chat_search').get({ id }), instructions = (await api.data.dataset('instruction_snapshots').query({})).rows
-      const { captureId } = await operationOf('test.captureSession')!({ conversationId: id }, operation(sealedApi as never)) as { captureId: string }
-      await operationOf('command.session.submit')!({ id: 'sealed-turn-1', conversationId: id, text: 'Water the moss' }, operation(sealedApi as never))
-      expect(await conversationRows()).toMatchObject({ sessions: 1, turn_queue: 1, conversation_deletions: 0 })
-      expect(chatFiles()).not.toEqual(before)
-      await expect(Promise.resolve(operationOf('test.forgetSession')!({ captureId, conversationId: 'other-chat' }, operation(sealedApi as never)))).rejects.toMatchObject({ code: 'CAPTURE_MISMATCH', outcome: 'not-applied' })
-      const result = await operationOf('test.forgetSession')!({ captureId, conversationId: id }, operation(sealedApi as never)) as { turns: string[]; instructions: number }
-      expect(result).toMatchObject({ conversationId: id, turns: ['sealed-turn-1'], instructions: 2 })
-      expect(chatFiles()).toEqual(before)
-      expect(await conversationRows()).toEqual({ sessions: 0, session_events: 0, turn_queue: 0, conversation_deletions: 0 })
-      expect((await api.data.dataset('instruction_snapshots').query({})).rows).toEqual(instructions)
-      expect(await api.data.dataset('chat_search').get({ id })).toEqual(search)
-      expect(await operationOf('command.session.snapshot')!({ conversationId: id }, operation(sealedApi as never))).toBeNull()
-      await expect(Promise.resolve(operationOf('test.forgetSession')!({ captureId, conversationId: id }, operation(sealedApi as never)))).rejects.toMatchObject({ code: 'CAPTURE_UNAVAILABLE', outcome: 'not-applied' })
-      describe.mockResolvedValue(null)
-      await expect(Promise.resolve(operationOf('test.captureSession')!({ conversationId: id }, operation(sealedApi as never)))).rejects.toMatchObject({ code: 'TEST_MODE_REQUIRED', outcome: 'not-applied' })
-    } finally { await dispose(); run.mockRestore() }
-  })
-
-  it('forgets exactly the sealed-test harness run record and the cache entries it wrote, and refuses a history it cannot attribute', async () => {
-    const sealedApi = { ...api, commands: { describe: async (command: string) => ({ id: command, location: 'core' }) } } as unknown as PluginBackendApi
-    const dispose = register(sealedApi)
-    const operationOf = (method: string) => rpc.handleOperation.mock.calls.find(([name]) => name === method)?.[1]
-    const base = '/realm/.valley/plugins/data/assistant', runs = `${base}/evaluation-runs/fixture`, namespace = 'evaluations.fixture'
-    const tree = () => new Map([...files].filter(([file]) => file.includes('evaluation-runs/')).map(([file, bytes]) => [file, Buffer.from(bytes).toString('base64')]))
-    const record = (runId: string) => JSON.stringify({ id: runId, harnessId: 'fixture', status: 'completed' })
-    try {
-      await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
-      expect(await rpc.handle.mock.calls.find(([name]) => name === 'test.sealed')![1]({})).toBe(true)
-      const older = crypto.randomUUID()
-      await writeFile(`${runs}/${older}.json`, record(older)); await api.cache.set(namespace, 'kept', { createdAt: 1, value: { text: 'Moos äöü' } }, {})
-      const before = tree(), cacheBefore = cachedEntries(namespace), { captureId } = await operationOf('test.captureHarness')!({ id: 'fixture' }, operation(sealedApi as never)) as { captureId: string }
-      const runId = crypto.randomUUID()
-      await writeFile(`${runs}/${runId}.json`, record(runId)); await api.cache.set(namespace, 'new', {}, {}); await api.cache.set(namespace, 'kept', { createdAt: 2 }, {})
-      expect(await operationOf('test.forgetHarness')!({ captureId, runId }, operation(sealedApi as never))).toEqual({ harnessId: 'fixture', runId, cache: ['kept', 'new'] })
-      expect(tree()).toEqual(before)
-      expect(cachedEntries(namespace)).toEqual(cacheBefore)
-      const again = await operationOf('test.captureHarness')!({ id: 'fixture' }, operation(sealedApi as never)) as { captureId: string }, extra = crypto.randomUUID(), other = crypto.randomUUID()
-      await writeFile(`${runs}/${extra}.json`, record(extra)); await writeFile(`${runs}/${other}.json`, record(other))
-      const changed = tree()
-      await expect(Promise.resolve(operationOf('test.forgetHarness')!({ captureId: again.captureId, runId: extra }, operation(sealedApi as never)))).rejects.toMatchObject({ code: 'RUN_MISMATCH', outcome: 'not-applied' })
-      expect(tree()).toEqual(changed)
-    } finally { await dispose() }
-  })
-
-  it('keeps production unchanged: without the sealed-test core descriptor no test operation is registered or applied', async () => {
-    for (const commands of [undefined, { describe: async () => null }, { describe: async (command: string) => ({ id: command, location: 'backend' }) }, { describe: async () => { throw new Error('unavailable') } }]) {
-      rpc.handleOperation.mockClear(); rpc.handle.mockClear()
-      const owner = (commands ? { ...api, commands } : api) as unknown as PluginBackendApi, dispose = register(owner)
-      try {
-        const operations = () => [...rpc.handleOperation.mock.calls, ...rpc.handle.mock.calls].map(([name]) => name).filter(name => name.startsWith('test.'))
-        expect(operations()).toEqual(['test.sealed'])
-        expect(await rpc.handle.mock.calls.find(([name]) => name === 'test.sealed')![1]({})).toBe(false)
-        expect(operations()).toEqual(['test.sealed'])
-      } finally { await dispose() }
-    }
   })
 
 })

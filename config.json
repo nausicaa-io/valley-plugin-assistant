@@ -9700,19 +9700,6 @@
   },
   "assets": "runtime/assets",
   "permissions": {
-    "cache": {
-      "maxBytes": 402653184,
-      "namespaces": [
-        {
-          "id": "evaluations.jarvis",
-          "maxBytes": 268435456
-        },
-        {
-          "id": "evaluations.windmill",
-          "maxBytes": 134217728
-        }
-      ]
-    },
     "network": {
       "hosts": [
         "api.telegram.org",
@@ -9839,14 +9826,7 @@
     "largeData": true
   },
   "commandAliases": {
-    "providers:reload": "providers-reload",
-    "harness:list": "harness-list",
-    "harness:inspect": "harness-inspect",
-    "harness:reload": "harness-reload",
-    "harness:run": "harness-run",
-    "harness:cancel": "harness-cancel",
-    "harness:history": "harness-history",
-    "harness:clear-cache": "harness-clear-cache"
+    "providers:reload": "providers-reload"
   },
   "storageInventory": [
     {
@@ -9910,33 +9890,6 @@
       "location": {
         "area": "metadata",
         "path": "plugins/data/assistant/commands.json"
-      }
-    },
-    {
-      "id": "evaluations",
-      "kind": "directory",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/evaluations"
-      }
-    },
-    {
-      "id": "evaluation-settings.json",
-      "kind": "files",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/evaluation-settings.json"
-      }
-    },
-    {
-      "id": "evaluation-runs",
-      "kind": "directory",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/evaluation-runs"
       }
     },
     {

@@ -1,9 +1,8 @@
 import type { SettingsDocument } from './backend/configuration/settings'
-import type { HarnessEvent } from './harnessTypes'
 import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
 import type { DriverResult } from '@valley/plugin-sdk/types'
 import type { ChannelsInfo, AiStreamEvent, ChannelMessage } from './types'
-import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardOverridesResult, AiGuardResult, AiHarnessPackageResult, AiHarnessRunResult, AiHarnessRunsResult, AiHarnessesResult, AiModelsResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelsResult } from './apiTypes'
+import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardOverridesResult, AiGuardResult, AiModelsResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelsResult } from './apiTypes'
 export type ValleyPluginApi = HostApi & { assistant: AiDriver; channels: ChannelDriver }
 const configurations = new WeakMap<object, { ready(): Promise<void>; dispose(): void }>()
 export function assistantConfigurationReady(api: ValleyPluginApi): Promise<void> { return configurations.get(api)?.ready() ?? Promise.resolve() }
@@ -74,21 +73,7 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         saveCommands: (commands, expectedRevisions) => driverCall('ai', 'saveCommands', { commands, expectedRevisions }),
         onStream: (cb) => api.backend.on('stream', (payload) => cb(payload as AiStreamEvent)),
         ingestAttachment: (request) =>
-          driverCall('ai', 'ingestAttachment', request) as Promise<DriverResult & { data?: { text: string } }>,
-        listHarnesses: () => driverCall('ai', 'listHarnesses', {}) as Promise<AiHarnessesResult>,
-        readHarnessPackage: (id) => driverCall('ai', 'readHarnessPackage', { id }) as Promise<AiHarnessPackageResult>,
-        createHarness: (input) => driverCall('ai', 'createHarness', { package: input }) as Promise<AiHarnessesResult>,
-        writeHarnessFile: (id, path, content, baseline) => driverCall('ai', 'writeHarnessFile', { id, path, content, baseline }) as Promise<import('@valley/plugin-sdk/types').GuardedWriteResult>,
-        updateHarnessManifest: (id, manifest, baseline) => driverCall('ai', 'updateHarnessManifest', { id, manifest, baseline }) as Promise<import('@valley/plugin-sdk/types').GuardedWriteResult>,
-        updateHarnessConfig: (id, config, baseline) => driverCall('ai', 'updateHarnessConfig', { id, config, baseline }) as Promise<import('@valley/plugin-sdk/types').GuardedWriteResult>,
-        saveHarnessSettings: (id, values) => driverCall('ai', 'saveHarnessSettings', { id, values }) as Promise<AiHarnessesResult>,
-        reloadHarnesses: () => driverCall('ai', 'reloadHarnesses', {}) as Promise<AiHarnessesResult>,
-        runHarness: (id, targets, options) => driverCall('ai', 'runHarness', { id, targets, options }) as Promise<AiHarnessRunResult>,
-        cancelHarnessRun: (runId) => driverCall('ai', 'cancelHarnessRun', { runId }),
-        listHarnessRuns: (id, limit) => driverCall('ai', 'listHarnessRuns', { id, limit }) as Promise<AiHarnessRunsResult>,
-        readHarnessRun: (runId) => driverCall('ai', 'readHarnessRun', { runId }) as Promise<AiHarnessRunResult>,
-        clearHarnessCache: (id) => driverCall('ai', 'clearHarnessCache', { id }),
-        onHarnessEvent: (cb) => api.backend.on('harness', (payload) => cb(payload as HarnessEvent))
+          driverCall('ai', 'ingestAttachment', request) as Promise<DriverResult & { data?: { text: string } }>
       },
       channels: {
         list: () => driverCall('channels', 'list', {}) as Promise<ChannelsResult>,

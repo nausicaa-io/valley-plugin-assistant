@@ -515,28 +515,6 @@ export async function restoreChat(realmRoot: string, raw: unknown, expectedRevis
     await updateChatSearch(async () => { const thread = await readChat(realmRoot, snapshot.id, api); if (thread) await indexChat(thread, api) }, api)
   }, api)
 }
-// Sealed test fixtures only (sealedTest.ts): the bounded entries of one app chat folder, [] when absent, null when unbounded or elsewhere.
-export async function chatEntriesOf(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<ChatSnapshot['entries'] | null> {
-  const dir = path.join(chorusChatsDir(realmRoot), safeSegment(id)), current = isSafeName(id) ? await resolveChatDir(realmRoot, id, api) : null
-  return current === null ? [] : current === dir ? chatEntries(dir, api) : null
-}
-// The chat folder becomes exactly the captured entries again: extra files and folders are removed, captured bytes rewritten.
-export async function rewriteChat(realmRoot: string, raw: unknown, api: OwnerApi = backendApi()): Promise<void> {
-  const snapshot = chatSnapshotSchema.parse(raw), dir = path.join(chorusChatsDir(realmRoot), safeSegment(snapshot.id))
-  await runExclusive(`chat:${snapshot.id}`, async () => {
-    const present = await chatEntriesOf(realmRoot, snapshot.id, api)
-    if (!present) throw stale()
-    const kept = new Map(snapshot.entries.map(entry => [entry.path, entry.kind]))
-    for (const entry of [...present].reverse()) if (kept.get(entry.path) !== entry.kind) await fs.rm(path.join(dir, entry.path), { recursive: true, force: true }, api)
-    await fs.mkdir(dir, { recursive: true }, api)
-    for (const entry of snapshot.entries) {
-      const file = path.join(dir, entry.path)
-      if (entry.kind === 'folder') await fs.mkdir(file, { recursive: true }, api)
-      else await runExclusive(file, () => atomicWriteFile(file, fs.base64Bytes(entry.base64 ?? ''), api), api)
-    }
-    await updateChatSearch(async () => { const thread = await readChat(realmRoot, snapshot.id, api); if (thread) await indexChat(thread, api); else await api.data.dataset('chat_search').delete({ id: snapshot.id }) }, api)
-  }, api)
-}
 
 // ── Per-chat guard overrides (guard-overrides.json, narrow-only) ──────────────
 // Remembered approval choices ("Always allow/ask/block here", in-app or remote channel)

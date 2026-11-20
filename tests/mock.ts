@@ -194,54 +194,7 @@ export function createMockValleyApi(options: MockOptions = {}) {
         ingestAttachment: async (request) => {
           await recordDriver('ai', 'ingestAttachment', request)
           return { ok: true, data: { text: '' } }
-        },
-        listHarnesses: async () => {
-          await recordDriver('ai', 'listHarnesses', {})
-          return { ok: true, data: { harnesses: [] } }
-        },
-        readHarnessPackage: async (id) => {
-          await recordDriver('ai', 'readHarnessPackage', { id })
-          return { ok: true, data: { package: null } }
-        },
-        createHarness: async (input) => {
-          await recordDriver('ai', 'createHarness', { package: input })
-          return { ok: true, data: { harnesses: [] } }
-        },
-        writeHarnessFile: async (id, path, content, baseline) => {
-          await recordDriver('ai', 'writeHarnessFile', { id, path, content, baseline })
-          return { ok: false, reason: 'error' }
-        },
-        updateHarnessManifest: async (id, manifest, baseline) => {
-          await recordDriver('ai', 'updateHarnessManifest', { id, manifest, baseline })
-          return { ok: false, reason: 'error' }
-        },
-        updateHarnessConfig: async (id, config, baseline) => {
-          await recordDriver('ai', 'updateHarnessConfig', { id, config, baseline })
-          return { ok: false, reason: 'error' }
-        },
-        saveHarnessSettings: async (id, values) => {
-          await recordDriver('ai', 'saveHarnessSettings', { id, values })
-          return { ok: true, data: { harnesses: [] } }
-        },
-        reloadHarnesses: async () => {
-          await recordDriver('ai', 'reloadHarnesses', {})
-          return { ok: true, data: { harnesses: [] } }
-        },
-        runHarness: async (id, targets, runOptions) => {
-          await recordDriver('ai', 'runHarness', { id, targets, options: runOptions })
-          return { ok: true, data: { run: null } }
-        },
-        cancelHarnessRun: (runId) => recordDriver('ai', 'cancelHarnessRun', { runId }),
-        listHarnessRuns: async (id, limit) => {
-          await recordDriver('ai', 'listHarnessRuns', { id, limit })
-          return { ok: true, data: { runs: [] } }
-        },
-        readHarnessRun: async (runId) => {
-          await recordDriver('ai', 'readHarnessRun', { runId })
-          return { ok: true, data: { run: null } }
-        },
-        clearHarnessCache: (id) => recordDriver('ai', 'clearHarnessCache', { id }),
-        onHarnessEvent: () => () => {}
+        }
       },
       channels: {
         list: async () => {

@@ -1,5 +1,4 @@
 import { listConnections, readGuardPolicy, appendGuardAudit } from './exports'
-import { t } from './runtime'
 import { z } from 'zod'
 import { startRun, cancelRun } from './exports'
 import { readCommandsSnapshot } from './store'
@@ -9,11 +8,6 @@ import { addPending, listPending, removePending } from './exports'
 import { backendApi } from './runtime'
 import type { GuardAuditEntry } from '@valley/plugin-sdk/guard/types'
 import { defineDriver, defineDriverMethod } from './contract'
-import { createHarnessPackage, ensureHarnessPackages, listHarnessPackageStatuses, readHarnessPackage, reloadHarnessPackages, saveHarnessSettings, writeHarnessFile } from './exports'
-import { clearHarnessCache } from './exports'
-import { captureHarnessCache, harnessCacheRevision, restoreHarnessCache } from './harness/cache'
-import { cancelHarnessRun, listHarnessRuns, readHarnessRun, startHarnessRun } from './exports'
-import type { HarnessConfig, HarnessCreatePackage, HarnessManifest, HarnessSettingValue } from '../harnessTypes'
 
 /** Cache TTLs — model lists rarely change; balances move with spend; completions are deterministic. */
 
@@ -57,9 +51,6 @@ const quizPrompt = z.object({
 
 /** A connection id is a file-safe slug — it keys a secret and a cache entry. */
 const connectionId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
-const harnessId = provider
-const harnessTarget = z.object({ provider, connectionId: connectionId.optional(), model: z.string().min(1) }).strict()
-const harnessBaseline = z.object({ mtimeMs: z.number(), size: z.number(), hash: z.string() }).strict().nullable()
 
 const guardAuditEntry: z.ZodType<GuardAuditEntry> = z.object({
   ts: z.number(),
@@ -176,72 +167,6 @@ const personality = z.object({
 })
 
 export const aiDriver = defineDriver({
-  listHarnesses: defineDriverMethod(z.object({}).optional(), async (root) => {
-    await ensureHarnessPackages(root)
-    return { harnesses: listHarnessPackageStatuses() }
-  }),
-  readHarnessPackage: defineDriverMethod(z.object({ id: harnessId }), async (root, payload) => ({
-    package: await readHarnessPackage(root, payload.id)
-  })),
-  createHarness: defineDriverMethod(z.object({ package: z.record(z.unknown()) }), async (root, payload) => {
-    await createHarnessPackage(root, payload.package as unknown as HarnessCreatePackage)
-    return { harnesses: await reloadHarnessPackages(root) }
-  }),
-  writeHarnessFile: defineDriverMethod(z.object({
-    id: harnessId,
-    path: z.string().min(1),
-    content: z.string(),
-    baseline: harnessBaseline
-  }), (root, payload) => writeHarnessFile(root, payload.id, payload.path, payload.content, payload.baseline)),
-  updateHarnessManifest: defineDriverMethod(z.object({
-    id: harnessId,
-    manifest: z.record(z.unknown()),
-    baseline: harnessBaseline
-  }), (root, payload) => {
-    const manifest = payload.manifest as unknown as HarnessManifest
-    if (manifest.id !== payload.id) throw new Error(t('assistant.backend.packageIdMismatch'))
-    return writeHarnessFile(root, payload.id, 'manifest.json', `${JSON.stringify(manifest, null, 2)}\n`, payload.baseline)
-  }),
-  updateHarnessConfig: defineDriverMethod(z.object({
-    id: harnessId,
-    config: z.record(z.unknown()),
-    baseline: harnessBaseline
-  }), (root, payload) => writeHarnessFile(
-    root,
-    payload.id,
-    'config.json',
-    `${JSON.stringify(payload.config as unknown as HarnessConfig, null, 2)}\n`,
-    payload.baseline
-  )),
-  saveHarnessSettings: defineDriverMethod(z.object({
-    id: harnessId,
-    values: z.record(z.union([z.string(), z.number().finite(), z.boolean(), z.array(z.string())]))
-  }), async (root, payload) => {
-    await saveHarnessSettings(root, payload.id, payload.values as Record<string, HarnessSettingValue>)
-    return { harnesses: await reloadHarnessPackages(root) }
-  }),
-  reloadHarnesses: defineDriverMethod(z.object({}).optional(), async (root) => ({
-    harnesses: await reloadHarnessPackages(root)
-  })),
-  runHarness: defineDriverMethod(z.object({
-    id: harnessId,
-    targets: z.array(harnessTarget).min(1).max(32),
-    options: z.object({ useCache: z.boolean().optional(), concurrency: z.number().int().positive().max(8).optional() }).optional()
-  }), async (root, payload) => ({ run: await startHarnessRun(root, payload.id, payload.targets, payload.options) })),
-  cancelHarnessRun: defineDriverMethod(z.object({ runId: z.string().min(1) }), (_root, payload) => ({ cancelled: cancelHarnessRun(payload.runId) })),
-  listHarnessRuns: defineDriverMethod(z.object({ id: harnessId, limit: z.number().int().positive().max(50).optional() }), async (root, payload) => ({
-    runs: await listHarnessRuns(root, payload.id, payload.limit)
-  })),
-  readHarnessRun: defineDriverMethod(z.object({ runId: z.string().min(1) }), async (root, payload) => ({
-    run: await readHarnessRun(root, payload.runId)
-  })),
-  clearHarnessCache: defineDriverMethod(z.object({ id: harnessId }), async (_root, payload) => {
-    await clearHarnessCache(payload.id)
-    return { ok: true }
-  }),
-  captureHarnessCache: defineDriverMethod(z.object({ id: harnessId }), (_root, payload) => captureHarnessCache(payload.id)),
-  harnessCacheRevision: defineDriverMethod(z.object({ id: harnessId }), (_root, payload) => harnessCacheRevision(payload.id)),
-  restoreHarnessCache: defineDriverMethod(z.object({ snapshot: z.unknown(), expectedRevision: z.string().length(64) }), async (_root, payload) => { await restoreHarnessCache(payload.snapshot, payload.expectedRevision); return { ok: true } }),
   chat: defineDriverMethod(chatRequest, (root, payload) => {
       const req = payload
       void startRun(root, req)

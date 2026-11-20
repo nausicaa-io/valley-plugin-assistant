@@ -19,7 +19,6 @@ import { channelsDriver } from './channelsRpc'
 import { initBackend, backendApi, REALM_ROOT, t, closeBackend, drainBackgroundOperations } from './runtime'
 import { releaseFileAccess } from './filesystem'
 import { channelManager } from './channels/manager'
-import { cancelAllHarnessRuns } from './harness/runner'
 import { relayAiStream, cancelAllRuns } from './engine'
 import { transportValue } from './transport'
 import { admitTurn } from './engine/responsiveness'
@@ -27,7 +26,6 @@ import { touchesEffects } from './engine/coordinator'
 import type { TurnSubmission } from '../contracts/execution'
 import type { OutboundDelivery } from './channels/deliveryQueue'
 import type { DurableRecord } from './persistence/repositories'
-import { createSealedTestOperations } from './sealedTest'
 import { trajectoryHandlers } from './trajectory/store'
 export function register(api: PluginBackendApi): () => Promise<void> {
   const workflow = createWorkflowAdapter(api)
@@ -152,19 +150,10 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     await (name === 'deleteChat' ? deleteChat : clearChat)(REALM_ROOT, id, owner)
     return { value: null, ...(snapshot ? { undo: { snapshot, expectedRevision: await chatRevision(REALM_ROOT, id, owner), affectedEntities: [id] } } : {}) }
   }
-  // Sealed test fixtures only: the forget operations exist only after the sealed-test probe (sealedTest.ts) succeeded and re-check it per call.
-  const sealed = createSealedTestOperations(REALM_ROOT, runtime.coordinator)
-  let sealedOperations: Promise<boolean> | undefined
-  const probeSealed = () => sealedOperations ??= sealed.sealed(api).then(on => {
-    if (!on) sealedOperations = undefined
-    else if (active) offSessions.push(...(['captureSession', 'forgetSession', 'captureHarness', 'forgetHarness'] as const).map(name => workflow.operation(`test.${name}`, (input, context) => accepted((): Promise<unknown> => sealed[name](input, context.api)))))
-    return on && active
-  })
   commandHandlers['command.chat.revision'] = (raw, owner) => chatRevision(REALM_ROOT, chatId(raw), owner)
   commandHandlers['command.chat.undo'] = async (raw, owner) => { const value = raw as { snapshot?: unknown; execution?: { expectedRevision?: unknown } } | null; await restoreChat(REALM_ROOT, value?.snapshot, value?.execution?.expectedRevision, owner); return null }
   const offSessions = [
     workflow.operation('chat.capture', (input, context) => accepted(async () => capture(z.object({ id: z.string().min(1).max(256) }).strict().parse(input).id, context.api))),
-    api.rpc.handle('test.sealed', () => accepted(probeSealed)),
     workflow.operation('chat.revision', (input, context) => accepted(async () => chatRevision(REALM_ROOT, z.object({ id: z.string().min(1).max(256) }).strict().parse(input).id, context.api))),
     workflow.operation('chat.restore', (input, context) => accepted(async () => { const value = z.object({ snapshot: z.unknown(), expectedRevision: z.string().length(64) }).strict().parse(input); await restoreChat(REALM_ROOT, value.snapshot, value.expectedRevision, context.api); return null })),
     workflow.local('workflow.telegram.send', (input, context) => accepted(async () => {
@@ -303,7 +292,6 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     const processes = stopProjectProcesses()
     offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offToolbox(); offSkills(); disposers.forEach(dispose => dispose())
     const runs = cancelAllRuns()
-    cancelAllHarnessRuns()
     offChannelKeepAlive()
     const channels = Promise.allSettled([channelManager.stopAll()])
     return disposal = (async () => {

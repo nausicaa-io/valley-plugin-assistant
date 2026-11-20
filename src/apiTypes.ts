@@ -1,7 +1,6 @@
-import type { DriverResult, FileBaseline, GuardedWriteResult } from '@valley/plugin-sdk/types'
+import type { DriverResult } from '@valley/plugin-sdk/types'
 import type { AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
 import type { GuardPolicy, GuardOverrides, GuardAuditEntry, PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
-import type { HarnessPackageStatus, HarnessPackageSnapshot, HarnessRun, HarnessCreatePackage, HarnessManifest, HarnessConfig, HarnessSettingValue, HarnessTarget, HarnessRunOptions, HarnessEvent } from './harnessTypes'
 export interface AiProvidersResult extends DriverResult {
   data?: AiProvidersStatus
 }
@@ -83,22 +82,6 @@ export interface AiBalanceResult extends DriverResult {
 /** `DriverResult` whose `data` carries the Ollama daemon status + installed models. */
 export interface AiOllamaStatusResult extends DriverResult {
   data?: AiOllamaStatus
-}
-
-export interface AiHarnessesResult extends DriverResult {
-  data?: { harnesses: HarnessPackageStatus[] }
-}
-
-export interface AiHarnessPackageResult extends DriverResult {
-  data?: { package: HarnessPackageSnapshot | null }
-}
-
-export interface AiHarnessRunResult extends DriverResult {
-  data?: { run: HarnessRun | null }
-}
-
-export interface AiHarnessRunsResult extends DriverResult {
-  data?: { runs: HarnessRun[] }
 }
 
 /**
@@ -184,23 +167,6 @@ export interface AiDriver {
     kind: 'image' | 'pdf' | 'audio' | 'file'
     parser?: string
   }): Promise<DriverResult & { data?: { text: string } }>
-  /** Live remaining balance for one provider (DeepSeek/Kimi expose one; others → null). */
-  /** Ollama daemon reachability + installed models. */
-  /** Safe API-metadata cache stats (Phase 5): hits + tokens/cost saved. */
-  listHarnesses(): Promise<AiHarnessesResult>
-  readHarnessPackage(id: string): Promise<AiHarnessPackageResult>
-  createHarness(input: HarnessCreatePackage): Promise<AiHarnessesResult>
-  writeHarnessFile(id: string, path: string, content: string, baseline: FileBaseline | null): Promise<GuardedWriteResult>
-  updateHarnessManifest(id: string, manifest: HarnessManifest, baseline: FileBaseline | null): Promise<GuardedWriteResult>
-  updateHarnessConfig(id: string, config: HarnessConfig, baseline: FileBaseline | null): Promise<GuardedWriteResult>
-  saveHarnessSettings(id: string, values: Record<string, HarnessSettingValue>): Promise<AiHarnessesResult>
-  reloadHarnesses(): Promise<AiHarnessesResult>
-  runHarness(id: string, targets: HarnessTarget[], options?: HarnessRunOptions): Promise<AiHarnessRunResult>
-  cancelHarnessRun(runId: string): Promise<DriverResult>
-  listHarnessRuns(id: string, limit?: number): Promise<AiHarnessRunsResult>
-  readHarnessRun(runId: string): Promise<AiHarnessRunResult>
-  clearHarnessCache(id: string): Promise<DriverResult>
-  onHarnessEvent(cb: (event: HarnessEvent) => void): () => void
 }
 
 /** `DriverResult` whose `data` carries the available channels + their status. */

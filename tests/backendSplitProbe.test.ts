@@ -14,7 +14,7 @@ beforeAll(async () => { directory = await mkdtemp(path.join(tmpdir(), 'assistant
 afterAll(async () => { await rm(directory, { recursive: true, force: true }) })
 
 // The backend runs in Valley's guest realm: a module worker without Node globals, where `Worker` is a web worker.
-// This realm reproduces that boundary on Node (a module worker receives its messages once its module has run) so the split chunks, the PDF worker and the compiler run as they do in the guest;
+// This realm reproduces that boundary on Node (a module worker receives its messages once its module has run) so the split chunks and the PDF worker run as they do in the guest;
 // the host serves package files to fetch and installs full DOMMatrix and Uint8Array hex polyfills there; text extraction needs only these minimal forms.
 const realm = `
   const { parentPort, Worker: NodeWorker } = require('node:worker_threads');
@@ -90,19 +90,3 @@ it('extracts synthetic PDF text through the split PDF pipeline and its packaged 
   expect(await inRealm(readPdf, { url: missingWorker, pdf })).toMatchObject({ error: expect.stringMatching(/ENOENT|file|module/i) })
 }, 30_000)
 
-it('loads the split TypeScript compiler on demand and executes the compiled module', async () => {
-  const url = await splitProbe('compiler', 'src/backend/compiler.ts')
-  const files = {
-    '/package/src/provider.ts': `import {value} from './value'; export function register(): number {return value + 2;}`,
-    '/package/src/value.ts': 'export const value: number = 5;'
-  }
-  expect(await inRealm(`
-    const module = await import(input.url);
-    const compiled = await module.compileUserModule('/package/src/provider.ts', { rootPath: '/package', readText: async file => { if (!(file in input.files)) throw Object.assign(new Error('Not found'), { code: 'ENOENT' }); return input.files[file] } });
-    try {
-      const code = await (await fetch(compiled.url)).text();
-      const result = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
-      return { value: result.register(), digest: compiled.sourceDigest };
-    } finally { compiled.dispose() }
-  `, { url, files })).toMatchObject({ value: { value: 7, digest: expect.stringMatching(/^[a-f0-9]{64}$/) } })
-}, 30_000)

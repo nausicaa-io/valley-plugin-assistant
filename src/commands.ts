@@ -1,7 +1,5 @@
 import { commandRegistrar, assistantResults } from './commandResults'
 import { uiText } from './localization'
-import { registerHarnessCommands } from './harnessCommands'
-import { registerSealedTestCommands } from './sealedTestCommands'
 import type { ValleyPluginApi } from './api'
 import type { AiChatThread, CustomCommand } from './types'
 import type { SessionSnapshot } from './contracts/execution'
@@ -105,8 +103,6 @@ export function registerAssistantCommands(api: ValleyPluginApi): () => void {
   const idInput = { schema: schema({ id: stringSchema }, ['id']), parse: (raw: unknown) => ({ id: text(object(raw).id, 'id') }), fromCli: (args: string[]) => ({ id: args[0] }) }
   const patchSchema = schema({ title: stringSchema, pinned: { type: 'boolean' }, model: { anyOf: [{ type: 'null' }, schema({ provider: stringSchema, model: stringSchema, connectionId: stringSchema }, ['provider', 'model'])] }, profileId: { type: ['string', 'null'] }, attachmentParser: { type: ['string', 'null'] }, commands: { type: 'array', items: schema({ name: stringSchema, prompt: stringSchema, description: { type: 'string' } }, ['name', 'prompt']) } })
   const offs = [
-    registerHarnessCommands(api),
-    registerSealedTestCommands(api),
     commandRegistrar(api)({
       id: 'providers-reload', outputSchema: assistantResults['providers-reload'],
       menu: { group: 'providers', order: 20, label: 'Reload Providers', labelKey: 'menu.reloadProviders' },

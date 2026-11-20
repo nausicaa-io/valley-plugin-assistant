@@ -1,5 +1,4 @@
 import { projectSelection, type ProjectContext } from './ProjectMode'
-import { AiHarnessesSection } from './HarnessSettings'
 import { React, api } from './runtime'
 import type { FC, ReactNode } from 'react'
 import type { AiChatSummary, AiChatThread, AiConnectionStatus, AiPersonality, AssistantProject, ChannelInfo } from './types'
@@ -400,6 +399,5 @@ const Overview: FC = () => {
 }
 
 export const Settings: FC<{ section?: string }> = ({ section }) => {
-  if (section === 'evaluations') return <div className="assistant-settings"><AiHarnessesSection /></div>
   return <div className="assistant-settings">{section === 'projects' ? <ProjectsPane /> : section === 'telegram' || section === 'whatsapp' ? <ChannelPane type={section} /> : section === 'instructions' ? <InstructionsPane /> : section === 'voice' ? <SpeechPreferences /> : section === 'chat' ? <ChatPreferences /> : section === 'personalities' ? <PersonalitiesPane /> : <Overview />}</div>
 }
