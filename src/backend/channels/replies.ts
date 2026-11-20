@@ -1,31 +1,16 @@
 import type { SessionSnapshot } from '../../contracts/execution'
 import type { DeliveryReceipt, MessageContent, MessageDestination } from '../../contracts/channel'
-import type { InboundAttachment } from '../../types'
-import { speechSchema, type SpeechSettings } from '../configuration/schemas'
-import { readSpeechSettings } from '../configuration/speech'
-import { importAttachmentFile, referenceAttachments } from '../attachments'
 import { AssistantRepository, record } from '../persistence/repositories'
-import { backendApi, REALM_ROOT } from '../runtime'
 import { runExclusive } from '../fileQueue'
 import { ChannelActions, ChannelChoices, sendChannelChoices } from './actions'
 import type { Question } from './questionManager'
 import type { ChannelBus } from './bus'
-import { formatInline } from './formatting'
 
-interface VoicePart {
-  id: string
-  text: string
-  state: 'PENDING' | 'SYNTHESIZING' | 'READY' | 'UNKNOWN'
-  attachment?: InboundAttachment
-  error?: string
-}
 interface ReplyProjection {
   id: string
   conversationId: string
   destination: MessageDestination
   text: string
-  speech: SpeechSettings
-  voice: VoicePart[]
   state: 'READY'
 }
 interface ReviewProjection {
@@ -35,47 +20,12 @@ interface ReviewProjection {
   content: Extract<MessageContent, { type: 'buttons' }>
   state: 'WAITING' | 'BOUND'
 }
-type SpeechFile = { handle: string; name: string; mimeType: string }
-interface ReplyPorts {
-  settings(): Promise<SpeechSettings>
-  synthesize(input: { provider: 'elevenlabs' | 'openai'; connectionId?: string; model?: string; voice: string; text: string; format: 'opus'; requestId: string }): Promise<SpeechFile>
-  importFile(input: Parameters<typeof importAttachmentFile>[0]): Promise<InboundAttachment>
-  reference(conversationId: string, attachmentId: string): Promise<unknown>
-  release(handle: string): Promise<unknown>
-}
 export interface ReplyDeliveryResult { receipts: DeliveryReceipt[]; errors: string[] }
-
-function speechParts(source: string): string[] {
-  const text = formatInline(source.replace(/```[\s\S]*?```/g, '\nCode is included in the text reply.\n'), 'whatsapp').replace(/[*_`~]/g, '').trim()
-  const result: string[] = []
-  let remaining = text
-  while (remaining) {
-    let length = Math.min(4096, remaining.length)
-    if (length < remaining.length) {
-      const boundary = Math.max(remaining.lastIndexOf('\n', length), remaining.lastIndexOf(' ', length))
-      if (boundary > length / 2) length = boundary
-      if (/^[\uDC00-\uDFFF]$/.test(remaining[length])) length--
-    }
-    const chunk = remaining.slice(0, length).trim()
-    if (chunk) result.push(chunk)
-    remaining = remaining.slice(length).trimStart()
-  }
-  return result
-}
 
 export class ChannelReplyService {
   private actions: ChannelActions
-  private ports: ReplyPorts
-  constructor(private repository: AssistantRepository, private bus: Pick<ChannelBus, 'send'>, ports: Partial<ReplyPorts> = {}) {
+  constructor(private repository: AssistantRepository, private bus: Pick<ChannelBus, 'send'>) {
     this.actions = new ChannelActions(repository)
-    this.ports = {
-      settings: () => readSpeechSettings(REALM_ROOT),
-      synthesize: input => backendApi().ai.speech.synthesize(input),
-      importFile: importAttachmentFile,
-      reference: (conversationId, attachmentId) => referenceAttachments(conversationId, [{ role: 'assistant', content: '', attachmentIds: [attachmentId] }]),
-      release: handle => backendApi().files.release([handle]),
-      ...ports
-    }
   }
 
   private persist(value: ReplyProjection | ReviewProjection) {
@@ -84,14 +34,6 @@ export class ChannelReplyService {
 
   async recover(): Promise<void> {
     await new ChannelChoices(this.repository).recover()
-    for (const reply of await this.repository.rows<ReplyProjection | ReviewProjection>('channel_replies')) {
-      if (!('voice' in reply)) continue
-      let changed = false
-      for (const part of reply.voice) if (part.state === 'SYNTHESIZING') {
-        part.state = 'UNKNOWN'; part.error = 'Speech synthesis was interrupted. Its billing outcome is unknown; it will not be repeated automatically.'; changed = true
-      }
-      if (changed) await this.persist(reply)
-    }
   }
 
   async deliver(session: SessionSnapshot): Promise<ReplyDeliveryResult> {
@@ -107,41 +49,13 @@ export class ChannelReplyService {
     await runExclusive(`reply:${id}`, async () => {
       let reply = await this.repository.get<ReplyProjection>('channel_replies', id)
       if (!reply) {
-        const user = thread.messages.slice(0, index).reverse().find(item => item.role === 'user')
-        const voiceInput = user?.voiceInput || user?.attachmentFiles?.some(item => item.metadata?.media === 'voice')
-        let speech = speechSchema.parse({ replyWithVoice: false })
-        if (voiceInput) try { speech = await this.ports.settings() } catch (error) { result.errors.push(`Voice configuration is unavailable: ${String(error)}`) }
-        reply = { id, conversationId: thread.id, destination, text: message.content, speech, voice: [], state: 'READY' }
-        if (voiceInput && speech.replyWithVoice && speech.voiceId) reply.voice = speechParts(message.content).map((text, part) => ({ id: `voice:${thread.id}:${message.id}:${part}`, text, state: 'PENDING' }))
-        if (voiceInput && speech.replyWithVoice && !speech.voiceId) result.errors.push('Voice reply is unavailable until a voice is selected in speech.md. The text reply is preserved.')
+        reply = { id, conversationId: thread.id, destination, text: message.content, state: 'READY' }
         await this.persist(reply)
       }
       const text = await this.bus.send({ id, conversationId: thread.id, destination: reply.destination, content: { type: 'text', text: reply.text } })
       result.receipts.push(text)
       if (text.error) result.errors.push(text.error)
       if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(text.state)) return
-      for (const part of reply.voice) {
-        if (part.state === 'SYNTHESIZING') { part.state = 'UNKNOWN'; part.error = 'Speech synthesis outcome is unknown; automatic retry is blocked.'; await this.persist(reply) }
-        if (part.state === 'UNKNOWN') { result.errors.push(part.error ?? 'Voice synthesis outcome is unknown'); break }
-        if (part.state === 'PENDING') {
-          part.state = 'SYNTHESIZING'; await this.persist(reply)
-          let file: SpeechFile | undefined
-          try {
-            file = await this.ports.synthesize({ requestId: part.id, provider: reply.speech.provider, connectionId: reply.speech.connectionId, model: reply.speech.synthesisModel, voice: reply.speech.voiceId!, text: part.text, format: 'opus' })
-            part.attachment = await this.ports.importFile({ fileHandle: file.handle, fileName: file.name, mime: file.mimeType, kind: 'audio', chatId: thread.id })
-            if (!part.attachment.id) throw new Error('Synthesized audio has no durable attachment identity')
-            await this.ports.reference(thread.id, part.attachment.id)
-            part.state = 'READY'; await this.persist(reply)
-          } catch (error) {
-            part.state = 'UNKNOWN'; part.error = `Voice synthesis or persistence failed; billing may have occurred. Automatic retry is blocked: ${String(error)}`
-            await this.persist(reply); result.errors.push(part.error); break
-          } finally { if (file) await this.ports.release(file.handle).catch(() => undefined) }
-        }
-        const receipt = await this.bus.send({ id: part.id, conversationId: thread.id, destination: reply.destination, content: { type: 'attachment', attachmentId: part.attachment!.id, media: 'voice', metadata: { media: 'voice' } } })
-        result.receipts.push(receipt)
-        if (receipt.error) result.errors.push(receipt.error)
-        if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state)) break
-      }
     })
     if (thread.question && thread.channelSenderId && result.receipts.some(receipt => receipt.id === id && ['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state))) {
       const question = await this.repository.get<Question>('questions', thread.question.id)

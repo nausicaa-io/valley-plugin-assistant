@@ -11,7 +11,6 @@ const instructionLinks = z.object({
   realm: link.default(relativeAssistantNote('instructions/realm.md')),
   external: link.default(relativeAssistantNote('instructions/external.md')),
   tools: link.default(relativeAssistantNote('instructions/tools.md')),
-  voice: link.default(relativeAssistantNote('instructions/voice.md')),
   plan: link.default(relativeAssistantNote('instructions/plan.md')),
   telegram: link.default(relativeAssistantNote('instructions/telegram.md')),
   whatsapp: link.default(relativeAssistantNote('instructions/whatsapp.md')),

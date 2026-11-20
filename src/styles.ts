@@ -205,8 +205,6 @@ const CSS = `
 .assistant-plan-review > span { flex:1 1 100%; min-width:0; font-size:var(--small-font-size); color:var(--text-secondary); }
 .assistant-plan-review > span:nth-child(2) { display:flex; flex-wrap:wrap; gap:4px; }
 .assistant-plan-review > button:last-child { margin-left:auto; }
-.assistant-composer-dock > .assistant-voice-entry { padding:0 var(--reading-gutter) 6px; }
-.assistant-composer-dock > .assistant-voice-panel { margin:8px var(--reading-gutter); }
 .assistant-composer-dock::before { content:''; position:absolute; pointer-events:none; height:40px; left:0; right:0; bottom:100%; background:linear-gradient(to bottom,transparent,var(--surface-color-alt)); }
 .assistant-jump-latest { position:absolute; z-index:1; top:-46px; left:50%; transform:translateX(-50%); display:flex; align-items:center; justify-content:center; width:30px; height:30px; padding:0; border:1px solid var(--menu-glass-border); border-radius:50%; background:var(--menu-bg); color:var(--title-color); box-shadow:var(--menu-glass-shadow); cursor:pointer; transition:background-color .12s ease, transform .12s ease; }
 .assistant-jump-latest svg { width:16px; height:16px; stroke-width:2.2; }

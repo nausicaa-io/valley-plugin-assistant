@@ -1,12 +1,9 @@
 import { React, api } from './runtime'
 import { uiText } from './localization'
-import { fileOpenHandlers } from './tabs'
 import { flattenModels } from './models'
 import { FolderOpen, Warning } from './icons'
 import type { AiConnectionStatus, AiPersonality } from './types'
 import type { MarkdownSettings, SettingsDocument } from './backend/configuration/settings'
-import type { SpeechSettings } from './backend/configuration/schemas'
-import type { SpeechVoice } from '@valley/plugin-sdk/speech'
 
 export const words = (key: string) => uiText(`assistant.preferences.${key}`)
 export const Row: typeof api.ui.settings.Row = props => React.createElement(api.ui.settings.Row, props)
@@ -118,14 +115,6 @@ export function useMarkdownSettings() {
   return { ...state, settings: state.value?.values, set }
 }
 
-const SPEECH_PROVIDERS = [{ value: 'elevenlabs', label: 'ElevenLabs' }, { value: 'openai', label: 'OpenAI' }]
-export const speechProviderLabel = (id: string) => SPEECH_PROVIDERS.find(provider => provider.value === id)?.label ?? id
-export function useSpeechSettings() {
-  const read = React.useCallback(() => api.backend.call<{ revision: number; values: SpeechSettings }>('configuration.speech'), [])
-  const state = useSettingsResource(read)
-  const set = (patch: Partial<SpeechSettings>) => state.save(() => api.backend.call('configuration.speech.set', { patch, expectedRevision: state.value?.revision }))
-  return { ...state, speech: state.value?.values, set }
-}
 
 export function ChatPreferences() {
   const state = useMarkdownSettings(), choices = useChoices(), settings = state.settings, save = state.set
@@ -164,37 +153,3 @@ export function AttachmentFolder({ compact }: { compact?: boolean }) {
 
 export const Storage = ({ path = '.valley/plugins/data/assistant' }: { path?: string }) => <Row title={words('storage')} description={path}><Button variant="ghost" onClick={() => api.files.revealInFinder(path)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{words('openFolder')}</span></Button></Row>
 
-export function SpeechPreferences() {
-  const state = useSpeechSettings(), value = state.speech, save = state.set, choices = useChoices()
-  const [voices, setVoices] = React.useState<SpeechVoice[]>([]), [voiceError, setVoiceError] = React.useState(''), [loadingVoices, setLoadingVoices] = React.useState(false)
-  React.useEffect(() => { setVoices([]); setVoiceError('') }, [value?.provider, value?.connectionId])
-  const loadVoices = async () => {
-    if (!value || loadingVoices) return
-    setLoadingVoices(true); setVoiceError('')
-    try { setVoices(await api.ai.speech.voices({ provider: value.provider, connectionId: value.connectionId || undefined })) } catch (error) { setVoiceError(String(error)) } finally { setLoadingVoices(false) }
-  }
-  const connections = (provider: string, current: string) => {
-    const options = [{ value: '', label: uiText('assistant.settings.automatic') }, ...(choices.value?.connections ?? []).filter(connection => connection.provider === provider).map(connection => ({ value: connection.id, label: connection.label || connection.providerName }))]
-    if (current && !options.some(option => option.value === current)) options.push({ value: current, label: current })
-    return options
-  }
-  const model = (key: 'synthesisModel' | 'transcriptionModel' | 'realtimeModel', description?: string) => <Row title={words(key)} description={description}><SavedText label={words(key)} value={value?.[key] ?? ''} placeholder={words('providerDefault')} disabled={state.pending} onSave={text => save({ [key]: text.trim() })} /></Row>
-  return <><Status loading={!value && !state.error} error={state.error || voiceError} />{value && <>
-    <Section title={words('speaking')}>
-      <Row title={words('replyWithVoice')} description={words('replyWithVoiceHelp')}><Toggle label={words('replyWithVoice')} checked={value.replyWithVoice} disabled={state.pending} onChange={replyWithVoice => { void save({ replyWithVoice }) }} /></Row>
-      <Row title={words('provider')}><Select ariaLabel={words('provider')} value={value.provider} disabled={state.pending} options={SPEECH_PROVIDERS} onChange={provider => { void save({ provider: provider as SpeechSettings['provider'], connectionId: '', voiceId: '' }) }} /></Row>
-      <Row title={words('voice')} description={words('voiceHelp')}><div className="settings-row-control"><Select ariaLabel={words('voice')} disabled={state.pending} value={value.voiceId ?? ''} options={[{ value: '', label: words('chooseVoice') }, ...voices.map(voice => ({ value: voice.id, label: voice.name })), ...(value.voiceId && !voices.some(voice => voice.id === value.voiceId) ? [{ value: value.voiceId, label: value.voiceId }] : [])]} onChange={voiceId => { void save({ voiceId }) }} /><Button size="small" disabled={loadingVoices} onClick={() => void loadVoices()}>{words(loadingVoices ? 'loading' : 'loadVoices')}</Button></div></Row>
-      <Row title={words('fallbackProvider')} description={words('fallbackProviderHelp')}><Select ariaLabel={words('fallbackProvider')} value={value.fallbackProvider ?? ''} disabled={state.pending} options={[{ value: '', label: words('disabled') }, ...SPEECH_PROVIDERS]} onChange={fallbackProvider => { void save({ fallbackProvider: (fallbackProvider || null) as SpeechSettings['fallbackProvider'] }) }} /></Row>
-    </Section>
-    <Section title={words('listening')}>
-      <Row title={words('liveMode')} description={words('liveModeHelp')}><Select ariaLabel={words('liveMode')} value={value.liveMode} disabled={state.pending} options={['push-to-talk', 'hands-free'].map(mode => ({ value: mode, label: words(mode) }))} onChange={liveMode => { void save({ liveMode: liveMode as SpeechSettings['liveMode'] }) }} /></Row>
-      <Row title={words('transcriptionProvider')}><Select ariaLabel={words('transcriptionProvider')} value={value.transcriptionProvider ?? value.provider} disabled={state.pending} options={SPEECH_PROVIDERS} onChange={provider => { void save({ transcriptionProvider: provider as SpeechSettings['transcriptionProvider'] }) }} /></Row>
-    </Section>
-    <Section title={words('advanced')} description={words('advancedSpeechHelp')}>
-      <Row title={words('connectionId')}><Select ariaLabel={words('connectionId')} value={value.connectionId ?? ''} disabled={state.pending} options={connections(value.provider, value.connectionId ?? '')} onChange={connectionId => { void save({ connectionId }) }} /></Row>
-      <Row title={words('transcriptionConnectionId')}><Select ariaLabel={words('transcriptionConnectionId')} value={value.transcriptionConnectionId ?? ''} disabled={state.pending} options={connections(value.transcriptionProvider ?? value.provider, value.transcriptionConnectionId ?? '')} onChange={transcriptionConnectionId => { void save({ transcriptionConnectionId }) }} /></Row>
-      {model('synthesisModel')}{model('transcriptionModel')}{model('realtimeModel')}
-      <Row title={words('speechNote')} description=".valley/plugins/data/assistant/speech.md"><Button variant="ghost" {...fileOpenHandlers('.valley/plugins/data/assistant/speech.md')}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{uiText('auto.cf9b77061f7b')}</span></Button></Row>
-    </Section>
-  </>}</>
-}

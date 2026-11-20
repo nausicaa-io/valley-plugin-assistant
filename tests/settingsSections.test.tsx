@@ -7,7 +7,6 @@ import { createMockValleyApi as createBaseMock } from './mock'
 import { initRuntime } from '../src/runtime'
 import { getStore, disposeStore } from '../src/store'
 import { settingsSchema } from '../src/backend/configuration/settings'
-import { speechSchema } from '../src/backend/configuration/schemas'
 import { ChatDetail, Settings } from '../src/Settings'
 import { registerAssistantCommands } from '../src/commands'
 import { registerAssistantSurfaces } from '../src/surfaces'
@@ -19,7 +18,6 @@ function createMockValleyApi(options: Parameters<typeof createBaseMock>[0] = {})
   const mock = createBaseMock(options), original = mock.api.backend.call.bind(mock.api.backend)
   mock.api.backend.call = vi.fn(async (method: string, input?: unknown) => {
     if (method === 'configuration.settings') return { revision: 0, values: settingsSchema.parse(mock.api.settings.get()) }
-    if (method === 'configuration.speech') return { revision: 0, values: speechSchema.parse({}) }
     if (method === 'configuration.set') { const { key, value } = input as { key: string; value: unknown }; await mock.api.settings.set(key, value); return { revision: 0, values: settingsSchema.parse(mock.api.settings.get()) } }
     if (method === 'configuration.note') return { path: `${root}/instructions/global.md`, body: 'Discover tools and read plugin help.', includes: [], revision: 0, hash: 'a'.repeat(64), settingsRevision: 0 }
     if (method === 'configuration.note.set') return { ...(input as object), path: `${root}/instructions/global.md` }
@@ -86,18 +84,16 @@ describe('assistant settings — parent pane', () => {
   it('lists every area once in the overview, each with its current state and no controls of its own', async () => {
     const { container, mock } = await mountSection('settings', { channels: [channel('telegram', 'Field bot'), channel('telegram-2', 'Reading bot', { configured: false })] })
     const rows = [...container.querySelectorAll('.settings-list-row')]
-    expect(rows.map(row => row.querySelector('.settings-list-name')?.textContent)).toEqual(['Chat', 'Personalities', 'Instructions', 'Projects', 'Voice', 'Telegram', 'WhatsApp'])
-    await waitFor(() => expect(rows[5].querySelector('.settings-list-sub')?.textContent).toBe('1 of 2 connected'))
-    expect(rows[6].querySelector('.settings-list-sub')?.textContent).toBe('No connections')
+    expect(rows.map(row => row.querySelector('.settings-list-name')?.textContent)).toEqual(['Chat', 'Personalities', 'Instructions', 'Projects', 'Telegram', 'WhatsApp'])
+    await waitFor(() => expect(rows[4].querySelector('.settings-list-sub')?.textContent).toBe('1 of 2 connected'))
+    expect(rows[5].querySelector('.settings-list-sub')?.textContent).toBe('No connections')
     expect(rows[2].querySelector('.settings-list-sub')?.textContent).toBe('1 built-in · 0 always applied')
-    expect(rows[4].querySelector('.settings-list-sub')?.textContent).toBe('ElevenLabs · Push to talk')
-    expect([...container.querySelectorAll('.settings-label')].map(label => label.textContent)).toEqual(['Conversations', 'Voice and channels', 'Data'])
+    expect([...container.querySelectorAll('.settings-label')].map(label => label.textContent)).toEqual(['Conversations', 'Chat channels', 'Data'])
     expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.queryByLabelText('Voice provider')).toBeNull()
     expect(screen.queryByLabelText('Attachment reader')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Voice/ }))
-    expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#voice')
+    fireEvent.click(screen.getByRole('button', { name: /Telegram/ }))
+    expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#telegram')
     fireEvent.keyDown(rows[1], { key: 'Enter' })
     expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#personalities')
   })
@@ -144,16 +140,6 @@ describe('assistant settings — parent pane', () => {
     await waitFor(() => expect(mock.api.backend.call).toHaveBeenCalledWith('configuration.note.set', expect.objectContaining({ body: 'Read plugin help and verify results.', expectedRevision: 0 })))
     fireEvent.click(screen.getByRole('button', { name: 'Open instruction note' }))
     expect(mock.api.workspace.openFile).toHaveBeenCalledWith(`${root}/instructions/global.md`)
-  })
-
-  it('groups voice settings into Speaking, Listening and Advanced, with connections as choices', async () => {
-    const { container } = await mountSection('voice')
-    expect(await screen.findByLabelText('Voice provider')).toBeTruthy()
-    expect(screen.queryByLabelText('Attachment folder')).toBeNull()
-    expect([...container.querySelectorAll('.settings-label')].map(label => label.textContent)).toEqual(['Speaking', 'Listening', 'Advanced'])
-    expect(screen.getByRole('combobox', { name: 'Voice connection' })).toBeTruthy()
-    expect(screen.getByRole('combobox', { name: 'Transcription connection' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
   it('leaves subscription controls to Home', async () => {
@@ -357,10 +343,9 @@ describe('assistant settings — chat pane', () => {
     offSurfaces(); offCommands()
   })
 
-  it('edits new-chat defaults without duplicating General instruction and speech groups', async () => {
+  it('edits new-chat defaults without duplicating General instruction groups', async () => {
     const { container, mock } = await mountSection('chat')
     expect(container.textContent).toContain('New chats')
-    expect(screen.queryByLabelText('Voice provider')).toBeNull()
     expect(screen.queryByText('Global instructions')).toBeNull()
     expect(screen.queryByRole('switch', { name: 'Show Telegram in sidebar' })).toBeNull()
     expect(mock.chatThreads.size).toBe(0)

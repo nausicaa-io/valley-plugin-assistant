@@ -5,86 +5,36 @@ import { ChannelReplyService } from '../../src/backend/channels/replies'
 import { ChannelActions } from '../../src/backend/channels/actions'
 import { ChannelBus } from '../../src/backend/channels/bus'
 import { DeliveryQueue } from '../../src/backend/channels/deliveryQueue'
-import { AssistantRepository, record } from '../../src/backend/persistence/repositories'
-import { speechSchema } from '../../src/backend/configuration/schemas'
+import { AssistantRepository } from '../../src/backend/persistence/repositories'
 import { initBackend } from '../../src/backend/runtime'
 import { datasetFixture } from '../backendDatasetFixture'
 
 beforeEach(() => initBackend({} as PluginBackendApi))
-function session(voiceInput = true): SessionSnapshot {
+function session(): SessionSnapshot {
   return { conversationId: 'fern', revision: 1, state: 'IDLE', runId: null, streamingText: '', queue: [], paused: false, error: null, context: null, thread: {
     id: 'fern', title: 'Fern', createdAt: 1, updatedAt: 1, source: 'telegram', channelId: 'bot', chatRef: '123', channelSenderId: 'sender', channelTopicId: 'topic',
-    messages: [{ id: 'input', role: 'user', content: 'Moss', voiceInput }, { id: 'output', role: 'assistant', content: 'A fern grows here.' }]
+    messages: [{ id: 'input', role: 'user', content: 'Moss' }, { id: 'output', role: 'assistant', content: 'A fern grows here.' }]
   } }
 }
 function fixture() {
   const repository = new AssistantRepository(datasetFixture()), queue = new DeliveryQueue(repository)
   const dispatch = vi.fn(async (input: Parameters<ChannelBus['send']>[0]) => [`remote:${input.id}`])
   const bus = { send: (input: Parameters<ChannelBus['send']>[0]) => queue.send(input, () => dispatch(input)) }
-  const ports = {
-    settings: vi.fn(async () => speechSchema.parse({ voiceId: 'voice' })),
-    synthesize: vi.fn(async () => ({ handle: 'handle', name: 'reply.ogg', mimeType: 'audio/ogg' })),
-    importFile: vi.fn(async () => ({ id: 'audio', path: 'media/audio', fileName: 'reply.ogg', kind: 'audio' as const, mime: 'audio/ogg' })),
-    reference: vi.fn(async () => {}), release: vi.fn(async () => {})
-  }
-  return { repository, dispatch, ports, service: new ChannelReplyService(repository, bus, ports), bus }
+  return { repository, dispatch, service: new ChannelReplyService(repository, bus), bus }
 }
 
 describe('durable automatic channel replies', () => {
-  it('synthesizes a voice reply once with a separate delivery identity and attachment reference', async () => {
-    const { service, ports, dispatch } = fixture()
-    const result = await service.deliver(session())
-    await service.deliver(session())
-    expect(result.errors).toEqual([])
-    expect(dispatch).toHaveBeenCalledTimes(2)
-    expect(dispatch.mock.calls.map(([input]) => input.id)).toEqual(['reply:fern:output', 'voice:fern:output:0'])
-    expect(ports.synthesize).toHaveBeenCalledOnce()
-    expect(ports.synthesize).toHaveBeenCalledWith(expect.objectContaining({ provider: 'elevenlabs', voice: 'voice', format: 'opus', text: 'A fern grows here.' }))
-    expect(ports.importFile).toHaveBeenCalledWith({ fileHandle: 'handle', fileName: 'reply.ogg', mime: 'audio/ogg', kind: 'audio', chatId: 'fern' })
-    expect(ports.reference).toHaveBeenCalledWith('fern', 'audio')
-    expect(ports.release).toHaveBeenCalledWith('handle')
-  })
-  it('does not synthesize for uploaded music, ordinary text, or disabled voice replies', async () => {
-    const first = fixture(), value = session(false)
-    value.thread!.messages[0].attachmentFiles = [{ fileName: 'music.mp3', path: 'music', kind: 'audio', metadata: { media: 'audio' } }]
-    await first.service.deliver(value)
-    expect(first.ports.synthesize).not.toHaveBeenCalled()
-    const second = fixture()
-    second.ports.settings.mockResolvedValue(speechSchema.parse({ voiceId: 'voice', replyWithVoice: false }))
-    await second.service.deliver(session())
-    expect(second.ports.synthesize).not.toHaveBeenCalled()
-  })
-  it('preserves delivered text and does not repeat potentially billed synthesis after a failure', async () => {
-    const { service, ports, dispatch } = fixture()
-    ports.importFile.mockRejectedValueOnce(new Error('Disk full'))
-    const result = await service.deliver(session())
-    await service.deliver(session())
-    expect(result.errors.join(' ')).toContain('Automatic retry is blocked')
-    expect(dispatch).toHaveBeenCalledOnce()
-    expect(ports.synthesize).toHaveBeenCalledOnce()
-    expect(ports.release).toHaveBeenCalledWith('handle')
-  })
-  it('marks interrupted synthesis unknown on restart without requesting more speech', async () => {
-    const { service, ports, repository } = fixture()
-    await service.deliver(session())
-    const value = await repository.get<{ id: string; voice: Array<{ state: string }> }>('channel_replies', 'reply:fern:output')
-    value!.voice[0].state = 'SYNTHESIZING'
-    await repository.data.transaction([{ dataset: 'channel_replies', operation: 'upsert', values: record(value!.id, 'fern', 'READY', value) }])
-    ports.synthesize.mockClear()
-    await service.recover()
-    const result = await service.deliver(session())
-    expect(result.errors.join(' ')).toContain('billing outcome is unknown')
-    expect(ports.synthesize).not.toHaveBeenCalled()
-  })
-  it('keeps the text response available when the linked speech settings are invalid', async () => {
-    const { service, ports, dispatch } = fixture()
-    ports.settings.mockRejectedValueOnce(new Error('Invalid Markdown'))
-    const result = await service.deliver(session())
-    expect(dispatch).toHaveBeenCalledOnce()
-    expect(result.errors).toEqual(['Voice configuration is unavailable: Error: Invalid Markdown'])
+  it('delivers the reply that ends a turn once, as text, with its own delivery identity', async () => {
+    const { service, dispatch } = fixture(), value = session()
+    value.thread!.messages[0].attachmentFiles = [{ fileName: 'note.ogg', path: 'note', kind: 'audio', metadata: { media: 'voice' } }]
+    const first = await service.deliver(value)
+    expect(first.errors).toEqual([])
+    await service.deliver(value)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(dispatch.mock.calls[0][0]).toMatchObject({ id: 'reply:fern:output', content: { type: 'text', text: 'A fern grows here.' } })
   })
   it('binds persisted plan choices to the source sender and delivered message across repeated projections', async () => {
-    const { service, repository, dispatch } = fixture(), value = session(false)
+    const { service, repository, dispatch } = fixture(), value = session()
     value.thread!.plan = { id: 'plan', revision: 2, artifactHash: 'artifact', instructionSnapshotId: 'instructions', status: 'review', text: 'Plan' }
     await service.deliver(value)
     await service.deliver(value)

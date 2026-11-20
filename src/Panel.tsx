@@ -6,7 +6,7 @@ import type { FC } from 'react'
 import type { AiChatSummary } from './types'
 import { usePluginSetting, useAssistant, useChannels } from './hooks'
 import { Chat, ChevronLeft, ChevronRight, Clock, Search, More, Pencil, PinFilled, PinOutline, Compose, Telegram, Trash, WhatsApp, X } from './icons'
-import { LuSettings, RiVoiceAiFill } from './settingsIcons'
+import { LuSettings } from './settingsIcons'
 import { uiText } from './localization'
 import { ConversationProperties } from './surfaces'
 import { ErrorNotice } from './Preferences'
@@ -210,7 +210,6 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
       <span className="panel-title">{uiText('assistant.project.chat')}</span>
       <div className="assistant-source-filters">
         {([...(showTelegram ? ['telegram'] : []), ...(showWhatsApp ? ['whatsapp'] : []), 'chat'] as SourceFilter[]).map(source => <button key={source} className="assistant-iconbtn" title={uiText(`assistant.sidebar.source.${source}`)} aria-label={uiText(`assistant.sidebar.source.${source}`)} aria-pressed={filter === source} onClick={() => { setFilter(source); setQuery('') }}>{source === 'telegram' ? <Telegram /> : source === 'whatsapp' ? <WhatsApp /> : <Chat />}</button>)}
-        <button type="button" className="assistant-iconbtn" disabled title={uiText('assistant.composer.voiceUnavailable')} aria-label={uiText('assistant.composer.voiceUnavailable')}><RiVoiceAiFill /></button>
         <button className="assistant-iconbtn" title={uiText('assistant.sidebar.time')} aria-label={uiText('assistant.sidebar.time')} aria-pressed={chronological} onClick={() => void api.settings.set(chronologicalKey, !chronological)}><Clock /></button>
       </div>
     </div>}
@@ -258,7 +257,6 @@ export const SidebarPage: FC = () => {
             {value === 'telegram' ? <Telegram /> : value === 'whatsapp' ? <WhatsApp /> : <Chat />}
           </button>)}
         </nav>
-        <button type="button" className="assistant-iconbtn" disabled title={uiText('assistant.composer.voiceUnavailable')} aria-label={uiText('assistant.composer.voiceUnavailable')}><RiVoiceAiFill /></button>
         {screen === 'list' && <>
           <button className="assistant-iconbtn" title={uiText('assistant.sidebar.time')} aria-label={uiText('assistant.sidebar.time')} aria-pressed={chronological} onClick={() => void api.settings.set(chronologicalKey, !chronological)}><Clock /></button>
           {snap.active && <button className="assistant-iconbtn" aria-label={uiText('assistant.mobile.resume')} title={uiText('assistant.mobile.resume')} onClick={() => setScreen('chat')}><ChevronRight /></button>}

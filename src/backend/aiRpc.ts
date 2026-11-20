@@ -21,7 +21,6 @@ const provider = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
 
 const aiMessage = z.object({
   ingestionState: z.enum(['pending', 'complete']).optional(),
-  voiceInput: z.boolean().optional(),
   stopped: z.boolean().optional(),
   channelDeliveryId: z.string().max(1024).optional(),
   id: z.string().optional(),

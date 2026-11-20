@@ -176,7 +176,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
       context.cancellation.throwIfAborted()
       return configurationDomainHandlers(REALM_ROOT, context.api)[method as keyof typeof configurationDomainSchemas](input)
     }))),
-    ...['configuration.status', 'configuration.note', 'configuration.note.set', 'configuration.link', 'configuration.speech', 'configuration.speech.set', 'configuration.conversation', 'configuration.conversation.set', 'configuration.project', 'configuration.project.set'].map(method => workflow.operation(`command.${method}`, (input, context) => accepted(async () => {
+    ...['configuration.status', 'configuration.note', 'configuration.note.set', 'configuration.link', 'configuration.conversation', 'configuration.conversation.set', 'configuration.project', 'configuration.project.set'].map(method => workflow.operation(`command.${method}`, (input, context) => accepted(async () => {
       context.cancellation.throwIfAborted()
       return configurationHandlers(REALM_ROOT, context.api)[method](input)
     }))),
@@ -184,8 +184,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     ...Object.entries(configurationHandlers(REALM_ROOT)).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input)))),
     api.rpc.handle('session.channelSend', input => accepted(async () => runtime.sendAsChannel(sessionInput.extend({ id: z.string().uuid(), text: z.string().trim().min(1).max(500000) }).strict().parse(input), api))),
     api.rpc.handle('session.snapshot', input => accepted(async () => runtime.coordinator.load(sessionInput.parse(input).conversationId))),
-    workflow.operation('session.submit', async (input, context) => { const value = z.object({ id: z.string().min(1).max(512), conversationId: z.string().min(1).max(256), text: z.string().max(500000), thread: chatThread.optional(), origin: z.literal('voice').optional(), attachments: z.array(z.object({ id: z.string().uuid(), path: z.string().min(1).max(4096), fileName: z.string().min(1).max(256), kind: z.enum(['image', 'pdf', 'audio', 'file']), mime: z.string().max(128).optional() }).strict()).max(32).optional() }).strict().parse(input); return admitSubmission(value, context, api) }),
-    api.rpc.handle('session.interruptVoice', input => accepted(async () => { const id = sessionInput.parse(input).conversationId; if (['INFERRING', 'PREPARING'].includes(runtime.coordinator.snapshot(id)?.state ?? '')) await runtime.coordinator.stop(id, api) })),
+    workflow.operation('session.submit', async (input, context) => { const value = z.object({ id: z.string().min(1).max(512), conversationId: z.string().min(1).max(256), text: z.string().max(500000), thread: chatThread.optional(), attachments: z.array(z.object({ id: z.string().uuid(), path: z.string().min(1).max(4096), fileName: z.string().min(1).max(256), kind: z.enum(['image', 'pdf', 'audio', 'file']), mime: z.string().max(128).optional() }).strict()).max(32).optional() }).strict().parse(input); return admitSubmission(value, context, api) }),
     api.rpc.handle('session.stop', input => accepted(() => runtime.coordinator.stop(sessionInput.parse(input).conversationId, api))),
     api.rpc.handle('session.resume', input => accepted(() => runtime.coordinator.resume(sessionInput.parse(input).conversationId, api))),
     api.rpc.handle('session.queue', input => accepted(async () => { const value = sessionInput.extend({ turnId: z.string(), patch: z.object({ text: z.string().optional(), editing: z.boolean().optional(), index: z.number().int().nonnegative().optional(), remove: z.boolean().optional() }) }).strict().parse(input); await runtime.coordinator.edit(value.conversationId, value.turnId, value.patch, api) })),

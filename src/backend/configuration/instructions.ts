@@ -22,7 +22,7 @@ export async function dropInInstructionNotes(root: string, settings: MarkdownSet
 
 export const INSTRUCTION_LIMIT = 8192
 const includeSchema = z.object({ includes: z.array(z.string().min(1).max(4096)).max(64).default([]) }).passthrough()
-const scopeSchema = z.object({ conversationId: z.string().min(1).max(256), mode: z.enum(['plan', 'execute']), context: z.enum(['REALM', 'EXTERNAL', 'MIXED']), profileId: z.string().max(256).optional(), source: z.enum(['telegram', 'whatsapp']).optional(), voice: z.boolean().optional(), channelInstruction: z.string().optional(), projectInstruction: z.string().optional(), conversationInstruction: z.string().optional(), channelReplacesPersonality: z.boolean().optional() }).strict()
+const scopeSchema = z.object({ conversationId: z.string().min(1).max(256), mode: z.enum(['plan', 'execute']), context: z.enum(['REALM', 'EXTERNAL', 'MIXED']), profileId: z.string().max(256).optional(), source: z.enum(['telegram', 'whatsapp']).optional(), channelInstruction: z.string().optional(), projectInstruction: z.string().optional(), conversationInstruction: z.string().optional(), channelReplacesPersonality: z.boolean().optional() }).strict()
 export type InstructionScope = z.infer<typeof scopeSchema>
 export interface InstructionBundle { text: string; hash: string; bytes: number; sources: Array<{ path: string; hash: string }>; scope: string; retained: boolean; error?: string }
 
@@ -72,7 +72,6 @@ export async function compileInstructions(root: string, input: InstructionScope,
   roots.push(settings.instructions.tools)
   if (scope.context !== 'EXTERNAL') roots.push(settings.instructions.realm)
   if (scope.context !== 'REALM') roots.push(settings.instructions.external)
-  if (scope.voice) roots.push(settings.instructions.voice)
   if (scope.mode === 'plan') roots.push(settings.instructions.plan)
   const key = contentHash(JSON.stringify({ root, ...scope, roots }))
   const file = configurationPath(root, `runtime/configuration/bundles/${key}.json`)

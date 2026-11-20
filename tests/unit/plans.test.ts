@@ -23,7 +23,7 @@ beforeEach(() => {
 async function setup() {
   const repository = new AssistantRepository(datasetFixture()), service = new PlanService(repository)
   const thread: AiChatThread = { id: 'fern', title: 'Fern catalog', mode: 'plan', source: 'telegram', channelId: 'telegram-fern', createdAt: 1, updatedAt: 1, messages: [] }
-  const plan = await service.present(thread, 'scope', '00000000-0000-4000-8000-000000000001', 1, files, state.hash, { conversationId: thread.id, mode: 'plan', context: 'REALM', voice: true, channelInstruction: state.channel })
+  const plan = await service.present(thread, 'scope', '00000000-0000-4000-8000-000000000001', 1, files, state.hash, { conversationId: thread.id, mode: 'plan', context: 'REALM', channelInstruction: state.channel })
   thread.plan = { ...plan, text: files['plan.md'] }
   const expected = { planId: plan.id, revision: plan.revision, artifactHash: plan.artifactHash, instructionSnapshotId: plan.instructionSnapshotId }
   return { repository, service, thread, plan, expected }
@@ -35,10 +35,10 @@ describe('immutable plan approval', () => {
     expect(await service.reserveRevision(thread, plan.id)).toBe(3)
   })
 
-  it('binds every artifact and recompiles the same voice guidance with current channel links', async () => {
+  it('binds every artifact and recompiles the same guidance with current channel links', async () => {
     const { service, thread, expected } = await setup()
     await expect(service.validate(thread, expected)).resolves.toMatchObject({ artifactHash: planHash(files) })
-    expect(state.compile).toHaveBeenLastCalledWith('/realm', expect.objectContaining({ mode: 'plan', voice: true, channelInstruction: 'notes/channel.md' }), expect.any(Object))
+    expect(state.compile).toHaveBeenLastCalledWith('/realm', expect.objectContaining({ mode: 'plan', channelInstruction: 'notes/channel.md' }), expect.any(Object))
     state.channel = 'notes/new-channel.md'
     await service.validate(thread, expected)
     expect(state.compile).toHaveBeenLastCalledWith('/realm', expect.objectContaining({ channelInstruction: 'notes/new-channel.md' }), expect.any(Object))

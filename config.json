@@ -46,14 +46,6 @@
       "descriptionKey": "assistant.instructions.description"
     },
     {
-      "id": "voice",
-      "label": "Voice",
-      "labelKey": "assistant.preferences.voiceProvider",
-      "icon": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22black%22%3E%3Cpath%20d%3D%22M20.7134%207.12811L20.4668%207.69379C20.2864%208.10792%2019.7136%208.10792%2019.5331%207.69379L19.2866%207.12811C18.8471%206.11947%2018.0555%205.31641%2017.0677%204.87708L16.308%204.53922C15.8973%204.35653%2015.8973%203.75881%2016.308%203.57612L17.0252%203.25714C18.0384%202.80651%2018.8442%201.97373%2019.2761%200.930828L19.5293%200.319534C19.7058%20-0.106511%2020.2942%20-0.106511%2020.4706%200.319534L20.7238%200.930828C21.1558%201.97373%2021.9616%202.80651%2022.9748%203.25714L23.6919%203.57612C24.1027%203.75881%2024.1027%204.35653%2023.6919%204.53922L22.9323%204.87708C21.9445%205.31641%2021.1529%206.11947%2020.7134%207.12811ZM8.5%206H6.5V18H8.5V6ZM4%2010H2V14H4V10ZM13%202H11V22H13V2ZM17.5%208H15.5V18H17.5V8ZM22%2010H20V14H22V10Z%22%2F%3E%3C%2Fsvg%3E",
-      "description": "Speech provider, voice and conversation mode.",
-      "descriptionKey": "assistant.instructions.voiceDescription"
-    },
-    {
       "id": "projects",
       "label": "Projects",
       "labelKey": "assistant.project.projects",
@@ -2343,9 +2335,6 @@
                         "tools": {
                           "type": "string"
                         },
-                        "voice": {
-                          "type": "string"
-                        },
                         "plan": {
                           "type": "string"
                         },
@@ -2364,7 +2353,6 @@
                         "realm",
                         "external",
                         "tools",
-                        "voice",
                         "plan",
                         "telegram",
                         "whatsapp",
@@ -2567,9 +2555,6 @@
                         "tools": {
                           "type": "string"
                         },
-                        "voice": {
-                          "type": "string"
-                        },
                         "plan": {
                           "type": "string"
                         },
@@ -2588,7 +2573,6 @@
                         "realm",
                         "external",
                         "tools",
-                        "voice",
                         "plan",
                         "telegram",
                         "whatsapp",
@@ -2676,11 +2660,6 @@
                           "maxLength": 4096
                         },
                         "tools": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 4096
-                        },
-                        "voice": {
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 4096
@@ -2799,9 +2778,6 @@
                         "tools": {
                           "type": "string"
                         },
-                        "voice": {
-                          "type": "string"
-                        },
                         "plan": {
                           "type": "string"
                         },
@@ -2820,7 +2796,6 @@
                         "realm",
                         "external",
                         "tools",
-                        "voice",
                         "plan",
                         "telegram",
                         "whatsapp",
@@ -3300,356 +3275,6 @@
               "additionalProperties": false
             },
             "requiresHumanApproval": true
-          }
-        }
-      },
-      {
-        "id": "command.configuration.speech",
-        "version": "1.0.0",
-        "method": "command.configuration.speech",
-        "operation": true,
-        "request": {
-          "type": "unknown"
-        },
-        "response": {
-          "type": "unknown"
-        },
-        "metadata": {
-          "command": {
-            "id": "configuration.speech",
-            "description": "Read speech configuration and its integer physical revision",
-            "effect": "read",
-            "inputSchema": {
-              "type": "object",
-              "properties": {},
-              "required": [],
-              "additionalProperties": false
-            },
-            "outputSchema": {
-              "type": "object",
-              "properties": {
-                "revision": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "values": {
-                  "type": "object",
-                  "properties": {
-                    "schemaVersion": {
-                      "type": "number",
-                      "const": 1,
-                      "default": 1
-                    },
-                    "provider": {
-                      "type": "string",
-                      "enum": [
-                        "elevenlabs",
-                        "openai"
-                      ],
-                      "default": "elevenlabs"
-                    },
-                    "transcriptionProvider": {
-                      "type": "string",
-                      "enum": [
-                        "elevenlabs",
-                        "openai"
-                      ]
-                    },
-                    "connectionId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "transcriptionConnectionId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "voiceId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "transcriptionModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "realtimeModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "synthesisModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "liveMode": {
-                      "type": "string",
-                      "enum": [
-                        "hands-free",
-                        "push-to-talk"
-                      ],
-                      "default": "push-to-talk"
-                    },
-                    "fallbackProvider": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "enum": [
-                            "elevenlabs",
-                            "openai"
-                          ]
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ],
-                      "default": null
-                    },
-                    "replyWithVoice": {
-                      "type": "boolean",
-                      "default": true
-                    },
-                    "includes": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 4096
-                      },
-                      "maxItems": 64,
-                      "default": []
-                    }
-                  },
-                  "additionalProperties": false,
-                  "$schema": "http://json-schema.org/draft-07/schema#"
-                }
-              },
-              "required": [
-                "revision",
-                "values"
-              ],
-              "additionalProperties": false
-            }
-          }
-        }
-      },
-      {
-        "id": "command.configuration.speech.set",
-        "version": "1.0.0",
-        "method": "command.configuration.speech.set",
-        "operation": true,
-        "request": {
-          "type": "unknown"
-        },
-        "response": {
-          "type": "unknown"
-        },
-        "metadata": {
-          "command": {
-            "id": "configuration.speech.set",
-            "description": "Patch reviewed speech provider, voice and model settings",
-            "effect": "write",
-            "inputSchema": {
-              "type": "object",
-              "properties": {
-                "expectedRevision": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "patch": {
-                  "type": "object",
-                  "properties": {
-                    "schemaVersion": {
-                      "type": "number",
-                      "const": 1,
-                      "default": 1
-                    },
-                    "provider": {
-                      "type": "string",
-                      "enum": [
-                        "elevenlabs",
-                        "openai"
-                      ],
-                      "default": "elevenlabs"
-                    },
-                    "transcriptionProvider": {
-                      "type": "string",
-                      "enum": [
-                        "elevenlabs",
-                        "openai"
-                      ]
-                    },
-                    "connectionId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "transcriptionConnectionId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "voiceId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "transcriptionModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "realtimeModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "synthesisModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "liveMode": {
-                      "type": "string",
-                      "enum": [
-                        "hands-free",
-                        "push-to-talk"
-                      ],
-                      "default": "push-to-talk"
-                    },
-                    "fallbackProvider": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "enum": [
-                            "elevenlabs",
-                            "openai"
-                          ]
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ],
-                      "default": null
-                    },
-                    "replyWithVoice": {
-                      "type": "boolean",
-                      "default": true
-                    },
-                    "includes": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 4096
-                      },
-                      "maxItems": 64,
-                      "default": []
-                    }
-                  },
-                  "additionalProperties": false,
-                  "$schema": "http://json-schema.org/draft-07/schema#"
-                }
-              },
-              "required": [
-                "expectedRevision",
-                "patch"
-              ],
-              "additionalProperties": false
-            },
-            "outputSchema": {
-              "type": "object",
-              "properties": {
-                "revision": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "values": {
-                  "type": "object",
-                  "properties": {
-                    "schemaVersion": {
-                      "type": "number",
-                      "const": 1,
-                      "default": 1
-                    },
-                    "provider": {
-                      "type": "string",
-                      "enum": [
-                        "elevenlabs",
-                        "openai"
-                      ],
-                      "default": "elevenlabs"
-                    },
-                    "transcriptionProvider": {
-                      "type": "string",
-                      "enum": [
-                        "elevenlabs",
-                        "openai"
-                      ]
-                    },
-                    "connectionId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "transcriptionConnectionId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "voiceId": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "transcriptionModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "realtimeModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "synthesisModel": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "liveMode": {
-                      "type": "string",
-                      "enum": [
-                        "hands-free",
-                        "push-to-talk"
-                      ],
-                      "default": "push-to-talk"
-                    },
-                    "fallbackProvider": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "enum": [
-                            "elevenlabs",
-                            "openai"
-                          ]
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ],
-                      "default": null
-                    },
-                    "replyWithVoice": {
-                      "type": "boolean",
-                      "default": true
-                    },
-                    "includes": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 4096
-                      },
-                      "maxItems": 64,
-                      "default": []
-                    }
-                  },
-                  "additionalProperties": false,
-                  "$schema": "http://json-schema.org/draft-07/schema#"
-                }
-              },
-              "required": [
-                "revision",
-                "values"
-              ],
-              "additionalProperties": false
-            }
           }
         }
       },
@@ -9739,9 +9364,7 @@
     "ai": [
       "discovery",
       "chat",
-      "transcription",
-      "speech",
-      "voice"
+      "transcription"
     ],
     "projectRoots": true,
     "process": {

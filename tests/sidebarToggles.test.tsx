@@ -427,10 +427,10 @@ it('keeps Chat and ordered icons on one header row above persistent search and a
   const mock = await mountPanel({})
   const header = document.querySelector('.assistant-panel-head')!
   expect(header).toHaveTextContent('Chat')
-  expect(header.querySelectorAll('button')).toHaveLength(5)
+  expect(header.querySelectorAll('button')).toHaveLength(4)
   expect(document.querySelectorAll('.assistant-sidebar-toolbar')).toHaveLength(1)
   const controls = Array.from(document.querySelectorAll('.assistant-source-filters button'))
-  expect(controls.map(button => button.getAttribute('aria-label'))).toEqual(['Telegram', 'WhatsApp', 'Chat', 'Voice is not available yet', 'Sort by time'])
+  expect(controls.map(button => button.getAttribute('aria-label'))).toEqual(['Telegram', 'WhatsApp', 'Chat', 'Sort by time'])
   expect(controls.every(button => !button.textContent)).toBe(true)
   const input = screen.getByRole('textbox', { name: 'Search chats' })
   fireEvent.change(input, { target: { value: 'Absent fern' } })

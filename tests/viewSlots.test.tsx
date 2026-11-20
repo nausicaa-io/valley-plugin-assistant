@@ -63,7 +63,7 @@ describe('declared Assistant view slots', () => {
     expect(openMain).not.toHaveBeenCalled()
   }, 15000)
 
-  it('parks voice behind an inert button and removes disabled channel navigation', async () => {
+  it('has no voice controls and removes disabled channel navigation', async () => {
     const mock = createMockValleyApi({ manifest: { id: 'assistant' }, settings: { showTelegram: false, showWhatsApp: false } })
     dispose = register(mock.api)
     const store = getStore(mock.api)
@@ -71,15 +71,10 @@ describe('declared Assistant view slots', () => {
     const openMain = vi.spyOn(mock.api.workspace, 'openMainTab')
     const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
+    await act(async () => {})
     expect(view.queryByRole('button', { name: 'Telegram' })).toBeNull()
     expect(view.queryByRole('button', { name: 'WhatsApp' })).toBeNull()
-    const voice = view.getAllByRole('button', { name: 'Voice is not available yet' })
-    expect(voice).toHaveLength(1)
-    expect(voice[0].closest('.assistant-composer')).toBeNull()
-    for (const button of voice) expect(button).toBeDisabled()
-    await act(async () => { voice.forEach(button => fireEvent.click(button)) })
-    expect(store.getSnapshot().voiceConversationId).toBeUndefined()
-    expect(view.queryByRole('button', { name: 'Start voice' })).toBeNull()
+    expect(view.queryByRole('button', { name: /voice/i })).toBeNull()
     expect(view.container.querySelector('.assistant-voice-page, .assistant-voice-panel, .assistant-voice-entry')).toBeNull()
     expect(openMain).not.toHaveBeenCalled()
   })

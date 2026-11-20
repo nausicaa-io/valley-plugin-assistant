@@ -5,8 +5,7 @@ import { channelConfigurationNote } from './channels'
 import { projectConfigurationNote } from './conversations'
 import { configurationPath, contentHash, formatMarkdown, noteReference, parseMarkdown, readInstructionDocument, writeInstructionDocument, readInstructionNote, relativeAssistantNote } from './markdown'
 import { configurationDiagnostics, effectiveSettings, readSettingsDocument, saveInstructionLink, saveSettings } from './settings'
-import { readSpeechSettings, readSpeechDocument, saveSpeechSettings } from './speech'
-import { includesSchema, speechSchema, conversationSettingsSchema } from './schemas'
+import { includesSchema, conversationSettingsSchema } from './schemas'
 import { compileInstructionRoots, dropInInstructionNotes, isBuiltInInstructionNote } from './instructions'
 import { runExclusive } from '../fileQueue'
 import { backendApi } from '../runtime'
@@ -37,7 +36,7 @@ export async function configurationStatus(root: string, input: unknown = {}, api
     if (!request.id) throw new Error('Connection identity is required')
     notes = [{ id: 'channel', group: 'instructions', path: relativeAssistantNote(channelConfigurationNote(request.id)) }]
   } else {
-    await Promise.all([readSpeechSettings(root, api), readCommands(root, api)])
+    await readCommands(root, api)
     notes = request.scope === 'instructions' ? [
       ...Object.entries(settings.instructions).map(([key, value]) => ({ id: key, group: 'instructions' as const, key, path: noteReference(value) })),
       ...(await dropInInstructionNotes(root, settings, api)).map(path => ({ id: `extra:${path.slice(path.lastIndexOf('/') + 1)}`, group: 'instructions' as const, path }))
@@ -99,7 +98,7 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
       })
     },
     'configuration.link': async input => {
-      const value = z.object({ key: z.enum(['global', 'realm', 'external', 'tools', 'voice', 'plan', 'telegram', 'whatsapp', 'chatNaming']), path: z.string().max(4096), expectedRevision: z.number().int().nonnegative() }).strict().parse(input)
+      const value = z.object({ key: z.enum(['global', 'realm', 'external', 'tools', 'plan', 'telegram', 'whatsapp', 'chatNaming']), path: z.string().max(4096), expectedRevision: z.number().int().nonnegative() }).strict().parse(input)
       await saveInstructionLink(root, value.key, value.path, value.expectedRevision, api)
       return configurationStatus(root, {}, api)
     },
@@ -127,12 +126,6 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
       return { removed: note.path }
     },
     'configuration.validateNote': async input => { const value = z.object({ path: z.string().max(4096) }).strict().parse(input); await readInstructionNote(root, value.path, api); return { path: noteReference(value.path) } },
-    'configuration.speech': () => readSpeechDocument(root, api),
-    'configuration.speech.set': async input => {
-      const value = z.object({ expectedRevision: z.number().int().nonnegative(), patch: speechSchema.partial().strict() }).strict().parse(input)
-      await saveSpeechSettings(root, value.patch, value.expectedRevision, api)
-      return readSpeechDocument(root, api)
-    },
     'configuration.conversation': async input => {
       const value = z.object({ id: z.string().min(1).max(256) }).strict().parse(input), current = await conversationDocument(value.id)
       return { revision: current.document.revision, values: current.note.metadata }

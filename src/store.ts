@@ -68,7 +68,6 @@ export interface AssistantSnapshot {
   sessionState?: SessionSnapshot['state']
   contextUsage?: SessionSnapshot['context']
   runningChatCount?: number
-  voiceConversationId?: string
   busyChatIds?: string[]
   unreadChatIds?: string[]
   erroredChatIds?: string[]
@@ -119,7 +118,6 @@ interface StableState {
 
 class AssistantStore {
   readonly api: ValleyPluginApi
-  private voiceConversationId?: string
   private sessions = new Map<string, SessionSnapshot>()
   private deliveryErrors = new Map<string, string>()
   private conversationErrors = new Map<string, string>()
@@ -298,18 +296,6 @@ class AssistantStore {
 
   getSnapshot = (): AssistantSnapshot => this.snap
 
-  openVoice(openMainTab = true): void {
-    if (!this.state.active || this.state.active.source) this.newChat()
-    this.voiceConversationId = this.state.active?.id
-    if (openMainTab) this.api.workspace.openMainTab()
-    this.notify()
-  }
-
-  closeVoice(): void {
-    this.voiceConversationId = undefined
-    this.notify()
-  }
-
   private policy(): GuardPolicy {
     return this.state.config?.guard ?? FALLBACK_GUARD
   }
@@ -340,7 +326,6 @@ class AssistantStore {
       sessionState: session?.state,
       contextUsage: session?.context ?? null,
       runningChatCount: new Set([...this.sessions.values()].filter(value => !['IDLE', 'FAILED', 'INTERRUPTED', 'QUEUED', 'AWAITING_QUESTION', 'AWAITING_APPROVAL'].includes(value.state)).map(value => value.conversationId)).size,
-      voiceConversationId: this.voiceConversationId,
       unreadChatIds: [...this.unreadChats],
       erroredChatIds: [...this.erroredChats],
       busyChatIds: [...new Set([...this.sessions.values()].filter(isSessionBusy).map(value => value.conversationId).concat([...this.admissions.keys()]))],
@@ -551,7 +536,6 @@ class AssistantStore {
 
   /** A new in-app chat, seeded from the Chat settings' defaults for new chats. */
   newChat(projectId?: string, userInitiated = true): void {
-    this.voiceConversationId = undefined
     if (userInitiated) this.hasUserSelection = true
     const now = Date.now()
     const settings = this.api.settings.get()
@@ -584,7 +568,6 @@ class AssistantStore {
   }
 
   async openChat(id: string, recordHistory = true, failRefusal = false): Promise<boolean> {
-    if (id !== this.state.active?.id) this.voiceConversationId = undefined
     this.unreadChats.delete(id); this.erroredChats.delete(id)
     if (recordHistory) this.hasUserSelection = true
     // If this thread is mid-run, show the live in-memory copy (stays in sync).
@@ -751,10 +734,6 @@ class AssistantStore {
     void this.api.assistant.appendGuardAudit(entry).catch(() => {})
   }
 
-  interruptVoice(): void {
-    if (this.state.active) void this.api.backend.call('session.interruptVoice', { conversationId: this.state.active.id })
-  }
-
   stop(id = this.state.active?.id): void {
     if (id) for (const admission of this.admissions.get(id) ?? []) admission.abort()
     if (id && this.sessions.has(id)) { void this.api.backend.call('session.stop', { conversationId: id }); return }
@@ -784,7 +763,7 @@ class AssistantStore {
   }
 
   /** Send a message from the in-app chat UI. A read-only remote thread starts a fresh chat. */
-  send(text: string, attachments?: InboundAttachment[], submissionId: string = crypto.randomUUID(), origin?: 'voice'): Promise<void> {
+  send(text: string, attachments?: InboundAttachment[], submissionId: string = crypto.randomUUID()): Promise<void> {
     if (this.preparing || this.disposed || (!text.trim() && !attachments?.length)) return Promise.resolve()
     if (!this.state.active || this.state.active.source) this.newChat()
     const thread = this.state.active!
@@ -797,7 +776,7 @@ class AssistantStore {
       // /clear stops this chat's other admissions, never the one carrying the /clear itself.
       if (text.trim() === '/clear') { admissions.delete(controller); await this.clearActive(thread); return }
       if (!thread.messages.length && thread.titleOrigin !== 'manual') { thread.title = titleFrom(text.trim() || attachments?.map(item => item.fileName).join(', ') || 'New chat'); thread.titleOrigin = 'fallback' }
-      const session = await admission.step('submitting the instruction', () => this.api.backend.callOperation<SessionSnapshot>('session.submit', transportValue({ id: submissionId, conversationId: thread.id, text: text.trim(), attachments, thread, origin }), { cancellation: valleyCancellationOf(controller) }))
+      const session = await admission.step('submitting the instruction', () => this.api.backend.callOperation<SessionSnapshot>('session.submit', transportValue({ id: submissionId, conversationId: thread.id, text: text.trim(), attachments, thread }), { cancellation: valleyCancellationOf(controller) }))
       this.unsavedThreads.delete(thread.id)
       this.acceptSession(session)
     }, controller.signal).catch(error => { controller.abort(); throw error }).finally(() => { admissions.delete(controller); if (!admissions.size) this.admissions.delete(thread.id) }), thread.id)

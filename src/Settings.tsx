@@ -6,9 +6,9 @@ import { useAssistant, useChannels } from './hooks'
 import { Chat, Folder, ChevronLeft, ChevronRight, Telegram, WhatsApp, Trash, X, Plus, FolderOpen } from './icons'
 import { uiText } from './localization'
 import { fileOpenHandlers } from './tabs'
-import { ChatPreferences, ChannelVisibility, AttachmentFolder, SpeechPreferences, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions, coalesced, useSettingsResource, useMarkdownSettings, useSpeechSettings, speechProviderLabel } from './Preferences'
+import { ChatPreferences, ChannelVisibility, AttachmentFolder, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions, coalesced, useSettingsResource, useMarkdownSettings } from './Preferences'
 import { modelValue, parseModelValue } from './models'
-import { LuPlus, RiVoiceAiFill, LuSparkles, LuGlobe, LuScrollText, LuExternalLink, LuSettings, LuPlay } from './settingsIcons'
+import { LuPlus, LuSparkles, LuGlobe, LuScrollText, LuExternalLink, LuSettings, LuPlay } from './settingsIcons'
 import { readConversation, updateConversation } from './commands'
 import type { ConfigurationStatus, ConfigurationDraft, ConfigurationNote } from './backend/configuration'
 import { InsightSection } from './trajectory/ConversationInsights'
@@ -128,7 +128,7 @@ const InstructionsPane: FC = () => {
   }
   const current = status?.notes.find(note => note.id === selected)
   const builtIn = status?.notes.filter(note => note.group === 'instructions' && !isDropIn(note)) ?? [], dropIns = status?.notes.filter(isDropIn) ?? []
-  const glyph = (id: string) => id === 'global' ? <LuGlobe /> : id === 'external' ? <LuExternalLink /> : id === 'tools' ? <LuSettings /> : id === 'voice' ? <RiVoiceAiFill /> : id === 'plan' ? <LuPlay /> : id === 'telegram' ? <Telegram /> : id === 'whatsapp' ? <WhatsApp /> : id === 'chatNaming' ? <Chat /> : <FolderOpen />
+  const glyph = (id: string) => id === 'global' ? <LuGlobe /> : id === 'external' ? <LuExternalLink /> : id === 'tools' ? <LuSettings /> : id === 'plan' ? <LuPlay /> : id === 'telegram' ? <Telegram /> : id === 'whatsapp' ? <WhatsApp /> : id === 'chatNaming' ? <Chat /> : <FolderOpen />
   return <><Status loading={!status && !error} error={error} />{status?.diagnostics.map(diagnostic => <ErrorNotice key={diagnostic.path} error={`${diagnostic.message}${diagnostic.retained ? ` · ${uiText('assistant.configuration.retained')}` : ''}`} />)}{current
     ? <><CrumbBand backTo={words('instructions')} current={noteName(current)} onBack={() => setSelected(undefined)} /><InstructionEditor key={current.path} scope="instructions" note={current} onRemoved={() => { setSelected(undefined); void refresh() }} /></>
     : <><ListPage title={words('builtInGuidance')} className="assistant-instruction-list"><p className="settings-description assistant-list-note">{words('readyInstructions')}</p>{builtIn.map(note => <ListRow key={note.id} glyph={glyph(note.id)} name={noteName(note)} sub={noteHelp(note)} onOpen={() => setSelected(note.id)} />)}</ListPage>
@@ -361,7 +361,7 @@ const PersonalitiesPane: FC = () => {
 
 /** Settings → Assistant: every area as one row with its current state, so the whole setup reads at a glance. */
 const Overview: FC = () => {
-  const prefs = useMarkdownSettings(), choices = useChoices(), speech = useSpeechSettings()
+  const prefs = useMarkdownSettings(), choices = useChoices()
   const [notes, setNotes] = React.useState<ConfigurationNote[]>(), [projects, setProjects] = React.useState<AssistantProject[]>(), [channels, setChannels] = React.useState<ChannelInfo[]>()
   React.useEffect(() => {
     let live = true
@@ -382,15 +382,14 @@ const Overview: FC = () => {
   }
   const builtIn = notes?.filter(note => note.group === 'instructions' && !isDropIn(note)).length, extra = notes?.filter(isDropIn).length
   return <>
-    <Status error={prefs.error || choices.error || speech.error} />
+    <Status error={prefs.error || choices.error} />
     <ListPage title={words('conversations')}>
       <ListRow glyph={<Chat />} name={uiText('plugin.assistant.section.chat')} sub={settings ? uiText('assistant.preferences.summaryChat', { model: model ?? '', personality: personality ?? '' }) : words('chatSummaryFallback')} onOpen={open('chat')} />
       <ListRow glyph={<LuSparkles />} name={words('personalities')} sub={profiles?.length ? profiles.map(profile => profile.name).join(', ') : uiText('assistant.settings.personalitiesDescription')} onOpen={open('personalities')} />
       <ListRow glyph={<FolderOpen />} name={words('instructions')} sub={notes ? uiText('assistant.preferences.summaryInstructions', { builtIn: builtIn ?? 0, extra: extra ?? 0 }) : uiText('assistant.instructions.description')} onOpen={open('instructions')} />
       <ListRow glyph={<Folder />} name={uiText('assistant.project.projects')} sub={projects?.length ? projects.map(project => project.name).join(', ') : projects ? uiText('assistant.settings.noProjects') : uiText('assistant.settings.projectsDescription')} onOpen={open('projects')} />
     </ListPage>
-    <ListPage title={words('voiceAndChannels')}>
-      <ListRow glyph={<RiVoiceAiFill />} name={words('voiceProvider')} sub={speech.speech ? `${speechProviderLabel(speech.speech.provider)} · ${words(speech.speech.liveMode)}` : uiText('assistant.instructions.voiceDescription')} onOpen={open('voice')} />
+    <ListPage title={words('channels')}>
       <ListRow glyph={<Telegram />} name="Telegram" sub={channel('telegram') ?? words('channelSummaryFallback')} onOpen={open('telegram')} />
       <ListRow glyph={<WhatsApp />} name="WhatsApp" sub={channel('whatsapp') ?? words('channelSummaryFallback')} onOpen={open('whatsapp')} />
     </ListPage>
@@ -399,5 +398,5 @@ const Overview: FC = () => {
 }
 
 export const Settings: FC<{ section?: string }> = ({ section }) => {
-  return <div className="assistant-settings">{section === 'projects' ? <ProjectsPane /> : section === 'telegram' || section === 'whatsapp' ? <ChannelPane type={section} /> : section === 'instructions' ? <InstructionsPane /> : section === 'voice' ? <SpeechPreferences /> : section === 'chat' ? <ChatPreferences /> : section === 'personalities' ? <PersonalitiesPane /> : <Overview />}</div>
+  return <div className="assistant-settings">{section === 'projects' ? <ProjectsPane /> : section === 'telegram' || section === 'whatsapp' ? <ChannelPane type={section} /> : section === 'instructions' ? <InstructionsPane /> : section === 'chat' ? <ChatPreferences /> : section === 'personalities' ? <PersonalitiesPane /> : <Overview />}</div>
 }

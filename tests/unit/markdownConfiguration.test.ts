@@ -11,7 +11,6 @@ import { compileInstructionRoots, compileInstructions, INSTRUCTION_LIMIT } from 
 import { configurationPath, formatMarkdown, noteReference, parseMarkdown, readInstructionNote, utf8Size } from '../../src/backend/configuration/markdown'
 import { configurationDiagnostics, effectiveSettings, readSettingsDocument, saveSettings } from '../../src/backend/configuration/settings'
 import { readChannelConfigurations, writeChannelConfigurations, channelConfigurationRevisions } from '../../src/backend/configuration/channels'
-import { readSpeechSettings, readSpeechDocument, saveSpeechSettings } from '../../src/backend/configuration/speech'
 import { meaningfulNamingContent, generateChatName, normalizeGeneratedTitle } from '../../src/backend/chatNaming'
 import { configurationHandlers } from '../../src/backend/configuration'
 import { instructionSeeds } from '../../src/backend/configuration/seeds'
@@ -82,8 +81,6 @@ describe('canonical Markdown configuration', () => {
     await call('configuration.note.set', { ...noteTarget, expectedRevision: note.revision, body: 'Use the reviewed configuration.', includes: [] })
     const settings = await readSettingsDocument(root)
     await call('configuration.link', { key: 'global', path: '.valley/plugins/data/assistant/instructions/tools.md', expectedRevision: settings.revision })
-    const speech = await call('configuration.speech')
-    await call('configuration.speech.set', { expectedRevision: speech.revision, patch: { replyWithVoice: false } })
     await saveChat(root, thread())
     const conversation = await call('configuration.conversation', { id: 'chat-1' })
     await call('configuration.conversation.set', { id: 'chat-1', expectedRevision: conversation.revision, patch: { attachmentParser: 'reviewed-parser' } })
@@ -96,9 +93,9 @@ describe('canonical Markdown configuration', () => {
     await call('configuration.project.set', { id, expectedRevision: project.revision, patch: { name: 'Updated survey' } })
   })
 
-  it('compiles ready-to-use defaults for mixed, voice and planning channel work with room for local guidance', async () => {
+  it('compiles ready-to-use defaults for mixed and planning channel work with room for local guidance', async () => {
     for (const channel of ['telegram', 'whatsapp']) {
-      const names = ['global', 'personality', 'tools', 'realm', 'external', 'voice', 'plan', channel]
+      const names = ['global', 'personality', 'tools', 'realm', 'external', 'plan', channel]
       const paths = names.map(name => `.valley/plugins/data/assistant/instructions/${name}.md`)
       const bundle = await compileInstructionRoots(paths, async path => formatMarkdown({ includes: [] }, instructionSeeds[path.split('/').pop()!.replace('.md', '')]))
       expect(bundle.bytes).toBeLessThan(INSTRUCTION_LIMIT - 512)
@@ -228,13 +225,6 @@ describe('canonical Markdown configuration', () => {
     await expect(writeChannelConfigurations(root, { x: { ...config.telegram, token: 'secret' } }, channelConfigurationRevisions(result))).rejects.toThrow()
   })
 
-  it('keeps speech settings independent and requires an actual selected voice', async () => {
-    expect(await readSpeechSettings(root)).toMatchObject({ provider: 'elevenlabs', fallbackProvider: null, liveMode: 'push-to-talk' })
-    expect((await readSpeechSettings(root)).voiceId).toBeUndefined()
-    expect(await saveSpeechSettings(root, { provider: 'openai', voiceId: 'coral', transcriptionProvider: 'elevenlabs' }, (await readSpeechDocument(root)).revision)).toMatchObject({ provider: 'openai', voiceId: 'coral', transcriptionProvider: 'elevenlabs' })
-    await expect(saveSpeechSettings(root, { apiKey: 'secret' }, (await readSpeechDocument(root)).revision)).rejects.toThrow()
-  })
-
   it('reads custom command text directly from Markdown edits', async () => {
     await saveCommands(root, [{ name: 'review', prompt: 'First prompt' }], (await readCommandsSnapshot(root)).configurationRevisions)
     await saveNote('commands/review.md', formatMarkdown({ name: 'review', includes: [] }, 'Updated Markdown prompt'))
@@ -279,7 +269,7 @@ describe('bounded explicit instruction graphs', () => {
     const scope = { conversationId: 'scope-a', mode: 'execute' as const, context: 'REALM' as const, projectInstruction: 'Notes/behavior.md' }
     const first = await compileInstructions(root, scope)
     expect(first.bytes).toBeLessThanOrEqual(INSTRUCTION_LIMIT)
-    const complete = await compileInstructions(root, { conversationId: 'complete', mode: 'plan', context: 'MIXED', source: 'whatsapp', voice: true })
+    const complete = await compileInstructions(root, { conversationId: 'complete', mode: 'plan', context: 'MIXED', source: 'whatsapp' })
     expect(complete.bytes).toBeLessThanOrEqual(INSTRUCTION_LIMIT)
     await saveNote('instructions/global.md', 'large'.repeat(3000))
     expect(await compileInstructions(root, scope)).toMatchObject({ hash: first.hash, retained: true })

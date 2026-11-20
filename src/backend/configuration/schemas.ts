@@ -13,17 +13,3 @@ export const conversationSettingsSchema = z.object({
   includes: includesSchema,
 }).strict()
 
-export const speechSchema = z.object({
-  schemaVersion: z.literal(1).default(1),
-  provider: z.enum(['elevenlabs', 'openai']).default('elevenlabs'),
-  transcriptionProvider: z.enum(['elevenlabs', 'openai']).optional(),
-  connectionId: z.string().max(256).optional(), transcriptionConnectionId: z.string().max(256).optional(),
-  voiceId: z.string().max(256).optional(), transcriptionModel: z.string().max(256).optional(),
-  realtimeModel: z.string().max(256).optional(), synthesisModel: z.string().max(256).optional(),
-  liveMode: z.enum(['hands-free', 'push-to-talk']).default('push-to-talk'),
-  fallbackProvider: z.enum(['elevenlabs', 'openai']).nullable().default(null),
-  replyWithVoice: z.boolean().default(true),
-  includes: includesSchema,
-}).strict()
-
-export type SpeechSettings = z.infer<typeof speechSchema>

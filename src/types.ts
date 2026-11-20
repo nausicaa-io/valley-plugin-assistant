@@ -97,7 +97,6 @@ export interface AiAttachment {
 export interface AiMessage {
   channelDeliveryId?: string
   ingestionState?: 'pending' | 'complete'
-  voiceInput?: boolean
   /** Set on a user message whose turn the user stopped; the model is told not to carry it out unasked. */
   stopped?: boolean
   id?: string

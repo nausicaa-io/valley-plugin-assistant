@@ -11,7 +11,6 @@ export interface QueuedTurn {
   questionId?: string
   channelActor?: { senderId: string; topicId?: string; chatType?: import('./channel').MessageDestination['chatType'] }
   callbackData?: string
-  origin?: 'voice'
   id: string
   conversationId: string
   text: string
@@ -49,7 +48,6 @@ export interface TurnSubmission {
   questionId?: string
   channelActor?: { senderId: string; topicId?: string; chatType?: import('./channel').MessageDestination['chatType'] }
   callbackData?: string
-  origin?: 'voice'
   id: string
   conversationId: string
   text: string

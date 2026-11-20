@@ -1,5 +1,4 @@
 import type { ConfigurationApi } from './configuration/documents'
-import { readSpeechSettings } from './configuration/speech'
 import { openOwnedAttachment, findAttachment } from './attachments'
 import { readPdf } from './attachments/pdfPipeline'
 import { visionReader } from './attachments/visualPipeline'
@@ -47,6 +46,13 @@ async function readBytes(_root: string, relPath: string, api: ConfigurationApi =
   } finally { await api.files.release([file.handle]) }
 }
 
+/** Core's default transcription model (Settings → Artificial Intelligence); audio is never transcribed by a model the user did not choose there. */
+async function transcriptionModel(api: ConfigurationApi): Promise<{ provider: 'elevenlabs' | 'openai'; connectionId?: string; model?: string }> {
+  const chosen = (await api.ai.defaults()).transcription
+  if (chosen && (chosen.provider === 'elevenlabs' || chosen.provider === 'openai')) return { provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model }
+  throw new Error(t('assistant.backend.transcriptionUnavailable'))
+}
+
 export async function ingestAttachment(
   root: string,
   opts: { path: string; kind: IngestKind; parser?: string; startPage?: number; mode?: 'auto' | 'text' | 'visual'; signal?: AbortSignal },
@@ -60,8 +66,7 @@ export async function ingestAttachment(
     if (!owned) await guardFilePath(root, opts.path, 'read', api)
     const file = owned ?? await api.files.openRealm(opts.path)
     try {
-      const settings = await readSpeechSettings(root, api)
-      const result = await api.ai.speech.transcribe({ provider: settings.transcriptionProvider ?? settings.provider, connectionId: settings.transcriptionConnectionId ?? settings.connectionId, model: settings.transcriptionModel, fileHandle: file.handle, fileName: metadata?.fileName ?? path.basename(opts.path), mimeType: metadata?.mime })
+      const result = await api.ai.speech.transcribe({ ...await transcriptionModel(api), fileHandle: file.handle, fileName: metadata?.fileName ?? path.basename(opts.path), mimeType: metadata?.mime })
       return { text: result.text }
     } finally { await api.files.release([file.handle]) }
   }

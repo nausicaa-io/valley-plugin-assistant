@@ -35,9 +35,8 @@ import { AttachmentExtractions } from '../attachments/extractions'
 import { sendChannelChoices } from '../channels/actions'
 import { runNativeRuntime, steerRuntime } from '../runtimes'
 import { scheduleChatNaming } from '../chatNaming'
-import { referenceAttachments, importAttachmentFile } from '../attachments'
+import { referenceAttachments } from '../attachments'
 import { QuestionManager, type Question } from '../channels/questionManager'
-import { readSpeechSettings } from '../configuration/speech'
 import { REALM_ROOT } from '../runtime'
 import { callBudget } from './callBudget'
 import { TrajectoryRecorder } from '../trajectory/recorder'
@@ -79,7 +78,7 @@ export class AssistantRuntime {
           this.naming.delete(session.conversationId)
           if (!restoring && !session.error && ['IDLE', 'AWAITING_QUESTION'].includes(session.state)) scheduleChatNaming(REALM_ROOT, session.conversationId, naming.model, api)
         }
-        const replies = owner ? new ChannelReplyService(repository, new ChannelBus(repository, async () => { throw new Error('Local delivery uses the conversation transcript') }, owner), { settings: () => readSpeechSettings(REALM_ROOT, owner), synthesize: input => owner.ai.speech.synthesize(input), importFile: input => importAttachmentFile(input, owner), reference: (id, attachmentId) => referenceAttachments(id, [{ role: 'assistant', content: '', attachmentIds: [attachmentId] }], owner), release: handle => owner.files.release([handle]) }) : this.replies
+        const replies = owner ? new ChannelReplyService(repository, new ChannelBus(repository, async () => { throw new Error('Local delivery uses the conversation transcript') }, owner)) : this.replies
         const delivery = await replies.deliver(session)
         for (const error of delivery.errors) api.rpc.emit('delivery.error', { conversationId: session.conversationId, error })
       },
@@ -157,7 +156,7 @@ export class AssistantRuntime {
   }
   private async enqueue(input: TurnSubmission, connectionId: string, senderId: string, effects: Parameters<AssistantRepository['commit']>[3] = [], api: PluginBackendOperationContext['api'] = this.api) {
     const repository = new AssistantRepository(api.data)
-    const inputFingerprint = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([input.conversationId, connectionId, senderId, input.text, input.questionId ?? null, input.callbackData ?? null, input.origin ?? null, input.channelActor?.topicId ?? null, input.channelActor?.chatType ?? null, (input.attachments ?? []).map(value => [value.id ?? null, value.path, value.fileName, value.kind, value.mime ?? null])]))))
+    const inputFingerprint = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([input.conversationId, connectionId, senderId, input.text, input.questionId ?? null, input.callbackData ?? null, input.channelActor?.topicId ?? null, input.channelActor?.chatType ?? null, (input.attachments ?? []).map(value => [value.id ?? null, value.path, value.fileName, value.kind, value.mime ?? null])]))))
     const known = await repository.get<TurnSubmission>('turn_queue', input.id)
     if (known) {
       if (known.inputFingerprint !== inputFingerprint) throw new Error('Turn identity was already used with a different submission')
@@ -259,7 +258,7 @@ export class AssistantRuntime {
       thread.channelId ? channelManager.list(root, api).then(list => list.find(value => value.id === thread.channelId)) : undefined,
       thread.profileId ? readPersonality(root, thread.profileId, api) : null
     ])
-    const instructionScope = { ...instructionContext(thread), channelInstruction: channel?.instructionsPath, voice: turn?.origin === 'voice' || turn?.attachments?.some(item => item.metadata?.media === 'voice') }
+    const instructionScope = { ...instructionContext(thread), channelInstruction: channel?.instructionsPath }
     progress.stage('loading conversation instructions')
     const instructionsStarted = Date.now()
     const instructions = await compileInstructions(root, instructionScope, api)
@@ -289,7 +288,7 @@ export class AssistantRuntime {
         } catch (error) { unreadable.add(attachment.path); blocks.push(`[Attachment ${attachment.fileName} preserved; extraction unavailable: ${String(error)}]`) }
         trajectory.context({ source: 'attachment', text: blocks.slice(before).join('\n\n'), startedAt: extractionStarted, failed: unreadable.has(attachment.path) })
       }
-      const userMessage = { id: turn.id, role: 'user' as const, ingestionState: 'complete' as const, voiceInput: turn.origin === 'voice' || turn.attachments?.some(item => item.metadata?.media === 'voice'), content: [...blocks, turn.text].filter(Boolean).join('\n\n'), displayContent: turn.text || undefined, attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata, warning: unreadable.has(item.path) })), ts: Date.now() }
+      const userMessage = { id: turn.id, role: 'user' as const, ingestionState: 'complete' as const, content: [...blocks, turn.text].filter(Boolean).join('\n\n'), displayContent: turn.text || undefined, attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata, warning: unreadable.has(item.path) })), ts: Date.now() }
       await controls.update(value => { const index = value.messages.findIndex(message => message.id === userMessage.id); if (index < 0) throw new Error('User message disappeared during attachment extraction'); value.messages[index] = userMessage })
     }
     const chosen = route({ text: thread.messages.at(-1)?.content ?? '', override: thread.model, connections: config.connections, configured: config.providers.filter(value => value.configured).map(value => value.provider), modelFor: provider => config.providers.find(value => value.provider === provider)?.models[0]?.id }, resolveRouting(config.routing, { channel: channel?.defaultRouting, profile: personality?.routing }))
