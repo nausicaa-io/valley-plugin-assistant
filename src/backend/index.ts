@@ -46,6 +46,17 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   let disposal: Promise<void> | undefined
   // Window and command reads share one bound; a user's turn has its own few slots on top, so a burst of reads can never refuse a message.
   const pending = new Map<Promise<unknown>, { turn: boolean; startedAt: number }>()
+  // Keep-alive (GODS G6): while a messaging channel is enabled (Telegram long-poll, WhatsApp webhook) or a turn runs, the
+  // host keeps this backend resident and starts it at launch; otherwise it starts on the first call and may sleep.
+  let enabledChannels = 0
+  let keptAlive: string | null | undefined
+  const syncKeepAlive = (): void => {
+    if (!active || typeof api.lifecycle?.keepAlive !== 'function') return
+    const reason = enabledChannels ? 'Messaging channel on' : [...pending.values()].some(entry => entry.turn) ? 'Assistant turn running' : null
+    if (reason === keptAlive) return
+    keptAlive = reason
+    void api.lifecycle.keepAlive(reason).catch(() => undefined)
+  }
   const PENDING_LIMIT = 64, TURN_RESERVE = 8
   // A failed start names its step and reaches the user as one plain message (the host drops backend logs); every request then gets the same message.
   let step = 'importing attachments'
@@ -62,9 +73,11 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     }
     const task = ready.then(() => { if (backendApi() !== api) throw new Error('Assistant backend changed before request'); return operation() }).then(transportValue)
     pending.set(task, { turn, startedAt: Date.now() })
-    void task.then(() => pending.delete(task), () => pending.delete(task))
+    syncKeepAlive()
+    void task.then(() => { pending.delete(task); syncKeepAlive() }, () => { pending.delete(task); syncKeepAlive() })
     return task
   }
+  const offChannelKeepAlive = channelManager.onEnabledChange(count => { enabledChannels = count; syncKeepAlive() })
   const startup = ready.then(() => { if (active) return channelManager.ensureStarted(REALM_ROOT).then(() => channelManager.recoverInbound()) }, () => undefined).catch((error) => { if (active) api.rpc.emit('backendError', String(error)) })
   // Old session events go in the background; a failed pass only leaves rows for the next start.
   const compaction = ready.then(() => active ? runtime.repository.compactEvents(() => active) : undefined, () => undefined).catch(error => console.warn('[assistant] session event compaction stopped', error instanceof Error ? error.message : String(error)))
@@ -296,6 +309,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offToolbox(); offSkills(); offEmbeddings(); offEmbeddingsV2(); disposers.forEach(dispose => dispose())
     const runs = cancelAllRuns()
     cancelAllHarnessRuns()
+    offChannelKeepAlive()
     const channels = Promise.allSettled([channelManager.stopAll()])
     return disposal = (async () => {
       await sessions

@@ -130,6 +130,26 @@ describe('channel manager (multi-instance, pluggable)', () => {
     } finally { credential.mockRestore(); finish?.('opaque-old'); await starting }
   })
 
+  it('reports the number of enabled channels after every configuration read and write, for the backend keep-alive (GODS G6)', async () => {
+    const counts: number[] = []
+    const off = channelManager.onEnabledChange(count => counts.push(count))
+    try {
+      const id = await channelManager.add(root, 'fake', 'Keep-alive', await revisions())
+      await setSecret(root, channelKey(id), 'TOK', [{ host: 'api.telegram.org', port: 443, security: 'tls' }])
+      await channelManager.start(root, id, await revisions())
+      expect(counts.at(-1)).toBe(1)
+      await channelManager.stop(root, id, await revisions())
+      expect(counts.at(-1)).toBe(0)
+      await channelManager.ensureStarted(root)
+      expect(counts.at(-1)).toBe(0)
+      await channelManager.remove(root, id, await revisions())
+      expect(counts.at(-1)).toBe(0)
+    } finally { off() }
+    const before = counts.length
+    await channelManager.ensureStarted(root)
+    expect(counts).toHaveLength(before)
+  })
+
   it('adds, names, starts/stops, routes sends, and removes an instance', async () => {
     const id = await channelManager.add(root, 'fake', 'My Fake', await revisions())
     let info = (await channelManager.list(root)).find((c) => c.id === id)

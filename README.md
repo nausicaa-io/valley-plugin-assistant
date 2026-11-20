@@ -85,3 +85,7 @@ Chat Settings shows the active DeepSeek harness, current new-chat defaults, comp
 The backend explicitly registers its supported blocks through `registerWorkflowContribution`. Workflow calls the owning operations with their original authentication, cancellation, grants, revisions, and receipts. The catalogue publishes Draft-07 parameter and port contracts; credential administration and approval bypasses are excluded. Workflow availability is configured separately in Workflow → Plugins. Existing account, connection, and profile settings remain owned by this plugin.
 
 Workflow output collections are explicit: `listChats` → `$.chats`, `readChat` → `$.thread.messages`, `readMemory` → `$.memory`. Selectors are relative to each execution item’s `json`. Session state contains queues, thread messages and attachments, so those snapshots have no collection selector. Telegram delivery IDs remain receipt metadata.
+
+## When the backend runs
+
+The Assistant backend starts on first use. While a messaging channel is enabled (Telegram long-poll, WhatsApp webhook) or a turn runs it holds a keep-alive, so Valley keeps it running and starts it at the next launch; otherwise it stops after ten idle minutes. The chat search index is reconciled on the first call after a start.

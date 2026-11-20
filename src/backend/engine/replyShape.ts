@@ -34,6 +34,7 @@ export function channelPresence(input: { runId: string; destination: MessageDest
     void input.signal({ type: 'activity', action: 'typing', ...(input.messageId && destination.kind === 'whatsapp' ? { messageId: input.messageId } : {}) }).catch(() => undefined)
   }
   typing()
+  // valley-plugin: interval while a channel turn runs (stop() clears it when the turn ends)
   const timer = setInterval(typing, destination.kind === 'whatsapp' ? 20000 : 4500)
   return {
     async open(text: string | undefined) {

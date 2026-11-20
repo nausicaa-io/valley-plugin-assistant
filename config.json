@@ -1,6 +1,7 @@
 {
   "icon": "icon.svg",
   "main": "runtime/index.js",
+  "indexState": "scoped",
   "uiSlots": {
     "left_sidebar": "assistant.panel",
     "right_sidebar": "assistant.sidebar",
@@ -10135,7 +10136,15 @@
     ],
     "largeDataOperations": [
       "workflow.execute"
-    ]
+    ],
+    "activation": {
+      "backend": [
+        "capability"
+      ],
+      "idle": {
+        "stopAfterMs": 600000
+      }
+    }
   },
   "assets": "runtime/assets",
   "permissions": {

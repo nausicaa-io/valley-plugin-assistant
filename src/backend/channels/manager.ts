@@ -119,6 +119,16 @@ class ChannelManager {
   private runtime?: ChannelRuntimeBinding
   private mediaQueue?: InboundMediaQueue
   private actions?: ChannelActions
+  private enabledListeners = new Set<(enabled: number) => void>()
+
+  /**
+   * Reports how many channels are enabled after every configuration read: the backend holds its keep-alive while any is
+   * on, so the host restarts it at launch and never hibernates it (GODS G6); with none it may sleep until a call.
+   */
+  onEnabledChange(listener: (enabled: number) => void): () => void {
+    this.enabledListeners.add(listener)
+    return () => { this.enabledListeners.delete(listener) }
+  }
 
   bindRuntime(runtime: ChannelRuntimeBinding): void {
     if (this.mediaQueue) throw new Error('Channel runtime is already bound')
@@ -265,8 +275,14 @@ class ChannelManager {
     )
   }
 
+  private reportEnabled(file: ChannelsFile): void {
+    const enabled = Object.values(file).filter(cfg => cfg.enabled).length
+    for (const listener of [...this.enabledListeners]) { try { listener(enabled) } catch { /* A listener never blocks channel work. */ } }
+  }
+
   private async writeConfig(realmRoot: string, file: ChannelsFile, expectedRevisions: Record<string, number>): Promise<void> {
     await writeChannelConfigurations(realmRoot, file, expectedRevisions)
+    this.reportEnabled(file)
   }
 
   /**
@@ -278,6 +294,7 @@ class ChannelManager {
     const version = this.generation
     const file = await this.readConfig(realmRoot)
     if (version !== this.generation) return {}
+    this.reportEnabled(file)
     for (const [id, cfg] of Object.entries(file)) {
       const factory = this.factories.get(cfg.type)
       if (!factory) continue
