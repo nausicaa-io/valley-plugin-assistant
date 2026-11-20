@@ -5,6 +5,7 @@ import { SUMMARY_OPEN_TAG } from '../src/backend/context/compaction'
 import { compactionThreshold } from '../src/backend/context/limits'
 import { trajectoryDetail, trajectorySink } from '../src/backend/trajectory/store'
 import { TrajectoryRecorder } from '../src/backend/trajectory/recorder'
+import { chatStore } from '../src/backend/persistence/chatStore'
 import type { RuntimeHooks, TurnInput } from '../src/backend/runtimes'
 import type { AiChatThread, AiMessage, AiStreamEvent } from '../src/types'
 
@@ -87,13 +88,29 @@ describe('compaction through the turn service', () => {
     expect(tool.spill).toEqual({ file: 'k9.txt', bytes: full.length, chars: full.length })
     expect(tool.content).toContain('Full result stored at: .valley/plugins/data/assistant/chats/spill/outputs/k9.txt')
     expect(channelFixture.files.text(`${runtime.store.outputsDir(chat.id)}/k9.txt`)).toBe(full)
-    // The Step tab reads the full result from the stored file, with its full size.
+    // The trajectory keeps the result once: its record names the stored file and holds no copy of the output.
     const recorder = new TrajectoryRecorder(chat.id, 'run', trajectorySink({ storage: {} as never, rpc: { emit: () => {} } }, runtime.store))
-    recorder.tool({ id: 'k9', name: 'files_read', arguments: { path: 'rows.md' } }).finish(full)
+    recorder.tool({ id: 'k9', name: 'files_read', arguments: { path: 'rows.md' } }).finish(full, tool.spill)
     recorder.close('completed'); await recorder.flush()
-    const detail = await trajectoryDetail(chat.id, `${chat.id}:run:0`, log.messages, runtime.store)
-    expect(detail).toMatchObject({ outputChars: full.length })
-    expect(detail?.output?.startsWith(full.slice(0, 2000))).toBe(true)
+    const line = channelFixture.files.text(`${runtime.store.file(chat.id, 'trajectory.jsonl')}`)!.trim().split('\n').at(-1)!
+    expect(JSON.parse(line)).toMatchObject({ callId: 'k9', spill: { file: 'k9.txt', bytes: full.length, chars: full.length }, detail: { outputChars: full.length } })
+    expect(JSON.parse(line).detail.output).toBeUndefined()
+    expect(line).not.toContain('row 2999: moss')
+    expect(line.length).toBeLessThan(1500)
+    // The Step tab reads the whole result from the stored file, with its size and path, also from a store opened afresh (a restart).
+    const stored = { outputChars: full.length, outputBytes: full.length, outputPath: '.valley/plugins/data/assistant/chats/spill/outputs/k9.txt' }
+    for (const store of [runtime.store, chatStore(api, '/realm')]) {
+      const detail = await trajectoryDetail(chat.id, `${chat.id}:run:0`, log.messages, store)
+      expect(detail).toMatchObject({ ...stored, output: full })
+      expect(detail?.outputMissing).toBeUndefined()
+    }
+    // A record whose message is not saved yet still finds the stored file through its own reference.
+    expect(await trajectoryDetail(chat.id, `${chat.id}:run:0`, [], runtime.store)).toMatchObject({ ...stored, output: full })
+    // With the file gone the detail says so, with the size it had, and never falls back to the model's preview.
+    await channelFixture.files.remove(`${runtime.store.outputsDir(chat.id)}/k9.txt`)
+    const gone = await trajectoryDetail(chat.id, `${chat.id}:run:0`, log.messages, chatStore(api, '/realm'))
+    expect(gone).toMatchObject({ ...stored, outputMissing: true })
+    expect(gone?.output).toBeUndefined()
   })
 
   it('compacts now on request, records a failed summary as an error and leaves the conversation usable', async () => {

@@ -93,8 +93,7 @@ export async function runTurn(input: TurnInput, context: PluginBackendOperationC
       if (!settled.toolCalls?.length) break
       for (const call of settled.toolCalls) {
         if (stopReason) throw stopReason
-        const full = steering.has(input.runId) ? 'Skipped because the conversation was redirected.' : await runTool(call, hooks, stopReason, cancellation).catch(error => { throw stopReason ?? error })
-        const { content, spill } = hooks.spill ? await hooks.spill(call, full) : { content: full }
+        const { content, spill } = steering.has(input.runId) ? { content: 'Skipped because the conversation was redirected.', spill: undefined } : await runTool(call, hooks, stopReason, cancellation).catch(error => { throw stopReason ?? error })
         const result: AiMessage = { role: 'tool', toolCallId: call.id, name: call.name, content, ts: Date.now(), activityRunId: input.runId, ...(spill ? { spill } : {}) }
         turn.push(result)
         hooks.event({ type: 'message', message: result })
@@ -129,7 +128,8 @@ export function uniqueCallIds(calls: AiToolCall[], earlier: readonly AiMessage[]
   })
 }
 
-async function runTool(call: AiToolCall, hooks: RuntimeHooks, stopped: Error | undefined, cancellation: ValleyCancellation): Promise<string> {
+/** Runs one call and stores an oversized result before the trajectory records it, so the record references the stored file. */
+async function runTool(call: AiToolCall, hooks: RuntimeHooks, stopped: Error | undefined, cancellation: ValleyCancellation): Promise<{ content: string; spill?: AiMessage['spill'] }> {
   const step = hooks.trajectory?.tool(call)
   try {
     if (stopped) throw stopped
@@ -140,8 +140,9 @@ async function runTool(call: AiToolCall, hooks: RuntimeHooks, stopped: Error | u
     if (cancellation.aborted) onAbort()
     cancellation.addEventListener('abort', onAbort, { once: true })
     const text = await Promise.race([hooks.tool(call), aborted]).finally(() => cancellation.removeEventListener('abort', onAbort))
-    step?.finish(text)
-    return text
+    const stored = hooks.spill ? await hooks.spill(call, text) : { content: text }
+    step?.finish(text, stored.spill)
+    return stored
   } catch (error) {
     step?.fail(error, cancellation.aborted)
     throw error

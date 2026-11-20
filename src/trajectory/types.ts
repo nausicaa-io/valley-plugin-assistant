@@ -75,10 +75,17 @@ export interface TrajectoryDetail {
   /** Full length in characters of the input and output before any shortening. */
   inputChars?: number
   outputChars?: number
+  /** A tool result stored whole in the chat's `outputs/` folder: its size in UTF-8 bytes and its realm-relative path. */
+  outputBytes?: number
+  outputPath?: string
+  /** The stored output file is gone (removed outside Assistant); `output` is then absent. */
+  outputMissing?: boolean
 }
 
 export interface StoredTrajectoryRecord extends TrajectoryRecord {
   detail?: TrajectoryDetail
+  /** A tool result above the spill limit is kept once, in `outputs/<file>`: the record names it instead of copying it. */
+  spill?: { file: string; bytes: number; chars: number }
 }
 
 export interface TrajectoryPage {

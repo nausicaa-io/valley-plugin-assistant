@@ -830,6 +830,8 @@
   "assistant.trajectory.inspector.tokensPerSecond": "{{value}} tok/s",
   "assistant.trajectory.inspector.noPayload": "未捕获参数",
   "assistant.trajectory.inspector.noResult": "未捕获结果",
+  "assistant.trajectory.inspector.outputMissing": "输出已不可用：保存的结果（{{chars}} 个字符，{{bytes}} 字节）位于 {{path}}，该文件已不存在。",
+  "assistant.trajectory.inspector.outputShortened": "此处已截断；完整结果（{{chars}} 个字符，{{bytes}} 字节）保存在 {{path}}。",
   "assistant.trajectory.inspector.noSchema": "未记录 Schema",
   "assistant.trajectory.inspector.noOutput": "无输出",
   "assistant.trajectory.inspector.noContent": "无内容",

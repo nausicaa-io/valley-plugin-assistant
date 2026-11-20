@@ -155,14 +155,15 @@ describe('in-backend turn loop', () => {
 })
 
 describe('long tool output and metered context in the loop', () => {
-  it('gives the model the spilled preview, records the full result in the trajectory step and settles the message with its spill reference', async () => {
+  it('gives the model the spilled preview, hands the trajectory step the spill reference and settles the message with it', async () => {
     const full = 'plot '.repeat(10_000)
-    const turn = hooks(async () => full), recorded: string[] = []
+    const turn = hooks(async () => full), recorded: unknown[] = []
     turn.value.spill = vi.fn(async (_call, content) => ({ content: `preview of ${content.length}`, spill: { file: 'read-one.txt', bytes: content.length, chars: content.length } }))
-    turn.value.trajectory = { tool: () => ({ finish: (text: string) => { recorded.push(text) }, fail: () => {} }), model: () => ({ firstToken: () => {}, finish: () => {}, fail: () => {} }) } as never
+    turn.value.trajectory = { tool: () => ({ finish: (text: string, spill?: unknown) => { recorded.push([text.length, spill]) }, fail: () => {} }), model: () => ({ firstToken: () => {}, finish: () => {}, fail: () => {} }) } as never
     await runTurn({ runId: crypto.randomUUID(), chatId: 'fern', request: request() }, context(), turn.value)
     expect(turn.value.spill).toHaveBeenCalledWith(call(), full)
-    expect(recorded).toEqual([full])
+    // The step learns the stored file before it settles, so its record can reference the file instead of copying the result.
+    expect(recorded).toEqual([[full.length, { file: 'read-one.txt', bytes: 50000, chars: 50000 }]])
     expect(turn.messages()[1]).toMatchObject({ role: 'tool', content: 'preview of 50000', spill: { file: 'read-one.txt', bytes: 50000, chars: 50000 } })
     expect(requests[1].messages.at(-1)).toMatchObject({ role: 'tool', content: 'preview of 50000' })
   })

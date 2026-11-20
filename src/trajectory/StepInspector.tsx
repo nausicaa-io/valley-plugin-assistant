@@ -146,15 +146,21 @@ function CodeHead({ source }: { source: CodeSource }): React.ReactElement {
   </div>
 }
 
+/** A note about a tool result kept in the chat's outputs/ folder: its size and where it is (or was). */
+function storedOutputText(key: 'outputMissing' | 'outputShortened', detail: { outputChars?: number; outputBytes?: number; outputPath?: string }): string {
+  const format = new Intl.NumberFormat(api.ui.language())
+  return t(key, { chars: format.format(detail.outputChars ?? 0), bytes: format.format(detail.outputBytes ?? 0), path: detail.outputPath ?? '' })
+}
+
 /** Read-only, selectable code: coloured JSON when it parses, else the text as it is. */
 function CodeBody({ detail, source, missing }: { detail: DetailState | undefined; source: CodeSource | undefined; missing: string }): React.ReactElement {
   if (!detail || detail.status === 'loading') return <p className="assistant-inspector-note">{uiText('assistant.trajectory.loading')}</p>
   if (detail.status === 'error') return <p className="assistant-inspector-note" data-tone="error">{detail.error}</p>
-  if (!source) return <p className="assistant-inspector-note">{missing}</p>
+  if (!source) return <p className="assistant-inspector-note" data-part={detail.value.outputMissing ? 'output-missing' : undefined}>{detail.value.outputMissing ? storedOutputText('outputMissing', detail.value) : missing}</p>
   const pretty = prettyJson(source.text)
   return <>
     <pre className="assistant-inspector-code" data-json={pretty ? '' : undefined} data-tone={!pretty && source.failed ? 'error' : undefined} tabIndex={0}>{pretty ? <JsonText text={pretty} /> : source.text}</pre>
-    {detail.value.truncated && <p className="assistant-inspector-note">{uiText('assistant.trajectory.truncated')}</p>}
+    {detail.value.truncated && <p className="assistant-inspector-note">{detail.value.outputPath ? storedOutputText('outputShortened', detail.value) : uiText('assistant.trajectory.truncated')}</p>}
   </>
 }
 

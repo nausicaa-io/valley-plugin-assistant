@@ -830,6 +830,8 @@
   "assistant.trajectory.inspector.tokensPerSecond": "{{value}} tok/s",
   "assistant.trajectory.inspector.noPayload": "Keine Parameter erfasst",
   "assistant.trajectory.inspector.noResult": "Kein Ergebnis erfasst",
+  "assistant.trajectory.inspector.outputMissing": "Ausgabe nicht mehr verfügbar: Das gespeicherte Ergebnis ({{chars}} Zeichen, {{bytes}} Bytes) lag unter {{path}} und ist nicht mehr vorhanden.",
+  "assistant.trajectory.inspector.outputShortened": "Hier gekürzt; das ganze Ergebnis ({{chars}} Zeichen, {{bytes}} Bytes) ist unter {{path}} gespeichert.",
   "assistant.trajectory.inspector.noSchema": "Schema nicht aufgezeichnet",
   "assistant.trajectory.inspector.noOutput": "Keine Ausgabe",
   "assistant.trajectory.inspector.noContent": "Kein Inhalt",

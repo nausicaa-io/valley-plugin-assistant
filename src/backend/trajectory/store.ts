@@ -7,6 +7,7 @@ import { DETAIL_TRANSPORT_LIMIT, PAGE_LIMIT, TRAJECTORY_CHANGED_EVENT, type Conv
 import type { TrajectorySink } from './recorder'
 import { chatStore, isChatId, type ChatStore } from '../persistence/chatStore'
 import { jsonLines, readJsonl } from '../persistence/jsonl'
+import { spillPath } from '../context/spill'
 
 // A conversation's trajectory is `chats/<id>/trajectory.jsonl` (one line per record write; the latest line of a record
 // wins) and `tool-schemas.json` (each tool definition the model saw, once per content hash). The parsed records stay in
@@ -113,9 +114,14 @@ export async function trajectoryDetail(conversationId: string, id: string, messa
   if (record.kind === 'tool' && record.callId && !record.derived) {
     const call = messages.flatMap(message => message.toolCalls ?? []).find(value => value.id === record.callId)
     const result = messages.find(message => message.role === 'tool' && message.toolCallId === record.callId)
-    // A spilled result shows in full: its whole text is in the chat's outputs/ folder, the message holds the model's preview.
-    const output = result?.spill ? await store.files.read(`${store.outputsDir(conversationId)}/${result.spill.file}`).catch(() => null) ?? result.content : result?.content
-    if (call || result) detail = detailOf({ input: call?.arguments ?? record.detail?.input, output: output ?? record.detail?.output }, DETAIL_TRANSPORT_LIMIT) ?? {}
+    // A spilled result is kept once, in the chat's outputs/ folder: the message holds the model's preview and the record
+    // only its reference. Shown in full from the file, or as missing when the file is gone, never as the preview.
+    const spill = result?.spill ?? (record as StoredTrajectoryRecord).spill
+    if (spill) {
+      const text = await store.files.read(`${store.outputsDir(conversationId)}/${spill.file}`).catch(() => null)
+      detail = detailOf({ input: call?.arguments ?? record.detail?.input, ...(text === null ? {} : { output: text }) }, DETAIL_TRANSPORT_LIMIT) ?? {}
+      Object.assign(detail, { outputChars: spill.chars, outputBytes: spill.bytes, outputPath: spillPath(conversationId, spill.file), ...(text === null ? { outputMissing: true } : {}) })
+    } else if (call || result) detail = detailOf({ input: call?.arguments ?? record.detail?.input, output: result?.content ?? record.detail?.output }, DETAIL_TRANSPORT_LIMIT) ?? {}
   }
   if (!detail) {
     const stored = record.detail

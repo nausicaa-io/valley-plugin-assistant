@@ -263,3 +263,27 @@ it('shows a structured tool error as its code and message, and colours JSON resu
   expect(code(container)?.getAttribute('data-tone')).toBe('error')
 })
 
+
+it('shows a spilled result with its stored size, and says plainly when its stored file is gone', async () => {
+  const spilled: TrajectoryRecord = { ...base, id: 't4', turnId: 'run-b', turnStartedAt: 5000, position: 3, kind: 'tool', text: 'files_read', toolName: 'files_read', callId: 'k4', modelRecordId: 'm2', resultPreview: 'row 0: moss', startedAt: 6500, completedAt: 6600 }
+  const records = [...log, spilled], path = '.valley/plugins/data/assistant/chats/fern-chat/outputs/k4.txt'
+  let present = true
+  call.mockImplementation(async (method: string, input: { id?: string }) => {
+    if (method === 'trajectory.read') return { records, total: records.length }
+    if (method === 'trajectory.detail' && input.id === 't4') return present
+      ? { input: '{"path":"rows.md"}', output: 'row 0: moss\n'.repeat(5461), truncated: true, outputChars: 120000, outputBytes: 120000, outputPath: path }
+      : { input: '{"path":"rows.md"}', outputChars: 40812, outputBytes: 40812, outputPath: path, outputMissing: true }
+    return { input: `input of ${input.id}` }
+  })
+  const { container } = render(<StepInspector activeConversationId="fern-chat" />)
+  act(() => { selectionStore().select('fern-chat', 't4', inspectorTabs(spilled)); selectionStore().setTab('result') })
+  await waitFor(() => expect(container.querySelector('.assistant-inspector-code-chars')?.textContent).toContain('120,000'))
+  expect(container.textContent).toContain(`the whole result (120,000 characters, 120,000 bytes) is stored at ${path}`)
+  cleanup()
+  present = false
+  const again = render(<StepInspector activeConversationId="fern-chat" />)
+  act(() => { selectionStore().select('fern-chat', 't4', inspectorTabs(spilled)); selectionStore().setTab('result') })
+  await waitFor(() => expect(again.container.querySelector('[data-part="output-missing"]')).toBeTruthy())
+  expect(again.container.querySelector('[data-part="output-missing"]')?.textContent).toBe(`Output no longer available: the stored result (40,812 characters, 40,812 bytes) was at ${path}, which is gone.`)
+  expect(again.container.querySelector('pre.assistant-inspector-code')).toBeNull()
+})

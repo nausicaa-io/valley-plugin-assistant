@@ -830,6 +830,8 @@
   "assistant.trajectory.inspector.tokensPerSecond": "{{value}} tok/s",
   "assistant.trajectory.inspector.noPayload": "No se capturaron parámetros",
   "assistant.trajectory.inspector.noResult": "No se capturó ningún resultado",
+  "assistant.trajectory.inspector.outputMissing": "La salida ya no está disponible: el resultado guardado ({{chars}} caracteres, {{bytes}} bytes) estaba en {{path}}, que ya no existe.",
+  "assistant.trajectory.inspector.outputShortened": "Acortado aquí; el resultado completo ({{chars}} caracteres, {{bytes}} bytes) está guardado en {{path}}.",
   "assistant.trajectory.inspector.noSchema": "Esquema no registrado",
   "assistant.trajectory.inspector.noOutput": "Sin salida",
   "assistant.trajectory.inspector.noContent": "Sin contenido",

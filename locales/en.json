@@ -830,6 +830,8 @@
   "assistant.trajectory.inspector.tokensPerSecond": "{{value}} tok/s",
   "assistant.trajectory.inspector.noPayload": "No payload captured",
   "assistant.trajectory.inspector.noResult": "No result captured",
+  "assistant.trajectory.inspector.outputMissing": "Output no longer available: the stored result ({{chars}} characters, {{bytes}} bytes) was at {{path}}, which is gone.",
+  "assistant.trajectory.inspector.outputShortened": "Shortened here; the whole result ({{chars}} characters, {{bytes}} bytes) is stored at {{path}}.",
   "assistant.trajectory.inspector.noSchema": "Schema not recorded",
   "assistant.trajectory.inspector.noOutput": "No output",
   "assistant.trajectory.inspector.noContent": "No content",

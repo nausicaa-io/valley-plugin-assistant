@@ -24,7 +24,8 @@ export interface ModelStep {
 }
 
 export interface ToolStep {
-  finish(result: string): void
+  /** `spill` names the file that keeps a result above the spill limit; the record then holds no copy of it. */
+  finish(result: string, spill?: { file: string; bytes: number; chars: number }): void
   fail(error: unknown, cancelled: boolean): void
 }
 
@@ -186,10 +187,11 @@ export class TrajectoryRecorder implements ModelTrace {
       this.save(record)
     })
     return {
-      finish: result => settle(value => {
+      finish: (result, spill) => settle(value => {
         value.state = toolResultFailed(result) ? 'failed' : 'completed'
         value.resultPreview = toolResultPreview(result)
-        value.detail = detailOf({ input: call.arguments, output: result })
+        value.detail = detailOf({ input: call.arguments, ...(spill ? {} : { output: result }) })
+        if (spill) { value.spill = { ...spill }; value.detail = { ...value.detail, outputChars: spill.chars } }
       }),
       fail: (error, cancelled) => settle(value => {
         value.state = cancelled ? 'cancelled' : 'failed'
