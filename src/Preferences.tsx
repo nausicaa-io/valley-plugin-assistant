@@ -1,5 +1,6 @@
 import { React, api } from './runtime'
 import { uiText } from './localization'
+import { fileOpenHandlers, openFileFrom } from './tabs'
 import { flattenModels } from './models'
 import { FolderOpen, Plus, Trash, X, Warning } from './icons'
 import type { AiConnectionStatus, AiPersonality } from './types'
@@ -170,7 +171,7 @@ export function SpeechPreferences() {
     <Row title={words('liveMode')}><Select ariaLabel={words('liveMode')} value={value.liveMode} disabled={state.pending} options={['push-to-talk', 'hands-free'].map(mode => ({ value: mode, label: words(mode) }))} onChange={liveMode => { void save({ liveMode: liveMode as SpeechSettings['liveMode'] }) }} /></Row>
     <Row title={words('fallbackProvider')}><Select ariaLabel={words('fallbackProvider')} value={value.fallbackProvider ?? ''} disabled={state.pending} options={[{ value: '', label: words('disabled') }, ...providers]} onChange={fallbackProvider => { void save({ fallbackProvider: (fallbackProvider || null) as SpeechSettings['fallbackProvider'] }) }} /></Row>
     <Row title={words('replyWithVoice')}><Toggle label={words('replyWithVoice')} checked={value.replyWithVoice} disabled={state.pending} onChange={replyWithVoice => { void save({ replyWithVoice }) }} /></Row>
-    <Button variant="ghost" onClick={() => api.workspace.openFile('.valley/plugins/data/assistant/speech.md')}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{words('openNote')}</span></Button>
+    <Button variant="ghost" {...fileOpenHandlers('.valley/plugins/data/assistant/speech.md')}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{words('openNote')}</span></Button>
   </>}</Section>
 }
 
@@ -181,7 +182,7 @@ export function Personalities() {
   const rename = (profile: AiPersonality, name: string) => state.save(() => checked(api.assistant.savePersonality({ ...profile, name: name.trim() })))
   return <Section title={words('personalities')}><Status loading={!state.value && !state.error} pending={state.pending} error={state.error} />{state.value?.map(profile => <Row key={profile.id} title={profile.name}>
     <div className="assistant-preference-stack"><SavedText label={`${words('name')}: ${profile.name}`} value={profile.name} disabled={state.pending} onSave={name => name.trim() ? rename(profile, name) : Promise.resolve(false)} />
-      <div className="settings-row-control assistant-preference-control"><Button variant="ghost" disabled={!profile.instructionsPath} onClick={() => { if (profile.instructionsPath) api.workspace.openFile(profile.instructionsPath) }}>{words('openNote')}</Button>
+      <div className="settings-row-control assistant-preference-control"><Button variant="ghost" disabled={!profile.instructionsPath} onClick={event => { if (profile.instructionsPath) openFileFrom(profile.instructionsPath, event) }} onAuxClick={event => { if (event.button !== 1 || !profile.instructionsPath) return; event.preventDefault(); openFileFrom(profile.instructionsPath, event) }}>{words('openNote')}</Button>
       {profile.id !== 'default' && (removing === profile.id ? <><Button variant="danger" disabled={state.pending} onClick={() => { void state.save(() => checked(api.assistant.deletePersonality(profile.id, profile.configurationRevision))).then(ok => { if (ok) setRemoving(undefined) }) }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{words('delete')}</span></Button><Button variant="ghost" onClick={() => setRemoving(undefined)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><X />{words('cancel')}</span></Button></> : <Button variant="ghost" onClick={() => setRemoving(profile.id)}><Trash /></Button>)}</div>
     </div></Row>)}
     <Row title={words('newPersonality')}><div className="settings-row-control assistant-preference-control"><api.ui.settings.TextField ariaLabel={words('newPersonality')} value={name} onChange={setName} /><Button disabled={state.pending || !name.trim()} onClick={() => { void state.save(async () => {

@@ -306,7 +306,12 @@ describe('assistant settings — chat pane', () => {
     expect(mock.api.workspace.openMainTab).not.toHaveBeenCalled()
     const snapshot = surface.getSnapshot()!
     const subject = { pluginId: 'assistant', surface: 'main_workspace' as const, view: snapshot.view, item: snapshot.item }
-    const properties = mock.api.interop.extensions.providers(METADATA_PANEL_SEGMENT_V1)[0].extension
+    const segments = mock.api.interop.extensions.providers(METADATA_PANEL_SEGMENT_V1).map(entry => entry.extension)
+    expect(segments.map(segment => [segment.id, segment.label, segment.icon])).toEqual([['assistant.info', 'Info', 'info'], ['assistant.properties', 'Conversation', 'chat'], ['assistant.usage', 'Usage', 'layers'], ['assistant.step', 'Step', 'workflow']])
+    const properties = segments.find(segment => segment.id === 'assistant.properties')!
+    const info = await segments[0].inspect?.({ relPath: '', kind: 'unsupported', subject })
+    expect(info?.map(field => field.id)).toEqual(['title', 'status', 'source', 'access', 'model', 'messages', 'turns', 'steps', 'toolCalls', 'failedSteps', 'cancelledSteps', 'attachments'])
+    expect(info?.filter(field => field.id === 'title' || field.id === 'messages').map(field => field.value)).toEqual(['Canopy report', null])
     expect(await properties.inspect?.({ relPath: '', kind: 'unsupported', subject })).toEqual(expect.arrayContaining([{ id: 'pinned', label: expect.any(String), value: false, type: 'boolean' }]))
     expect(await mock.api.commands.executeOwn('update-properties', { subject, values: { title: 'Canopy 2026', pinned: true } })).toMatchObject({ ok: true })
     expect(mock.chatThreads.get('canopy')).toMatchObject({ title: 'Canopy 2026', pinned: true })

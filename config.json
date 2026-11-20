@@ -11075,6 +11075,85 @@
           "type": "integer"
         }
       }
+    },
+    {
+      "id": "trajectory_records",
+      "store": "durable",
+      "version": 1,
+      "title": "Trajectory records",
+      "primaryKey": [
+        "id"
+      ],
+      "columns": {
+        "id": {
+          "type": "text"
+        },
+        "conversationId": {
+          "type": "text"
+        },
+        "turnId": {
+          "type": "text"
+        },
+        "turnStartedAt": {
+          "type": "integer"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "payload": {
+          "type": "json"
+        },
+        "updatedAt": {
+          "type": "integer"
+        }
+      },
+      "indexes": [
+        {
+          "id": "trajectory_conversation",
+          "columns": [
+            "conversationId",
+            "turnStartedAt",
+            "position"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "trajectory_schemas",
+      "store": "durable",
+      "version": 1,
+      "title": "Trajectory tool schemas",
+      "primaryKey": [
+        "id"
+      ],
+      "columns": {
+        "id": {
+          "type": "text"
+        },
+        "conversationId": {
+          "type": "text"
+        },
+        "schemaId": {
+          "type": "text"
+        },
+        "name": {
+          "type": "text"
+        },
+        "payload": {
+          "type": "json"
+        },
+        "updatedAt": {
+          "type": "integer"
+        }
+      },
+      "indexes": [
+        {
+          "id": "trajectory_schema_conversation",
+          "columns": [
+            "conversationId"
+          ]
+        }
+      ]
     }
   ],
   "searchSources": [

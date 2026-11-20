@@ -2,6 +2,7 @@ import { assetUrlForRelPath } from '@valley/plugin-sdk/fileTypes'
 import type { AiMessage } from '../types'
 import { React, api } from '../runtime'
 import { uiText } from '../localization'
+import { fileOpenHandlers } from '../tabs'
 import { Folder } from '../icons'
 import css from './media.css'
 
@@ -99,7 +100,7 @@ function AttachmentCard({ file }: { file: AttachmentFile }) {
     <figcaption><span className="assistant-media-name" title={file.fileName}>{file.fileName}</span>{details && <span className="assistant-media-detail">{details}</span>}
       {(failed || preview === 'file' && sticker) && <span className="assistant-media-detail">{label('previewUnavailable')}</span>}
       {status && <span className="assistant-media-warning">{label(file.metadata?.interpretation === 'partial' ? 'partial' : 'unreadable')}</span>}
-      <div className="assistant-media-actions">{safe && <Button size="small" variant="ghost" onClick={() => api.workspace.openFile(file.path)}>{label('open')}</Button>}{safe && reducedMotion && animated && !reveal && <Button size="small" variant="ghost" onClick={() => setReveal(true)}>{label('preview')}</Button>}</div>
+      <div className="assistant-media-actions">{safe && <Button size="small" variant="ghost" {...fileOpenHandlers(file.path)}>{label('open')}</Button>}{safe && reducedMotion && animated && !reveal && <Button size="small" variant="ghost" onClick={() => setReveal(true)}>{label('preview')}</Button>}</div>
     </figcaption>
   </figure>
 }

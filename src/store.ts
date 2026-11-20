@@ -1,4 +1,5 @@
 import { assistantConfigurationReady } from './api'
+import { clampChatTitle } from './types'
 import type { SessionSnapshot } from './contracts/execution'
 import { uiText } from './localization'
 import { transportValue } from './backend/transport'
@@ -101,6 +102,7 @@ interface ActiveRun {
 
 export interface AssistantSnapshot {
   sessionState?: SessionSnapshot['state']
+  contextUsage?: SessionSnapshot['context']
   runningChatCount?: number
   voiceConversationId?: string
   busyChatIds?: string[]
@@ -386,6 +388,7 @@ class AssistantStore {
     }
     return {
       sessionState: session?.state,
+      contextUsage: session?.context ?? null,
       runningChatCount: new Set([...this.sessions.values()].filter(value => !['IDLE', 'FAILED', 'INTERRUPTED', 'QUEUED', 'AWAITING_QUESTION', 'AWAITING_APPROVAL'].includes(value.state)).map(value => value.conversationId).concat([...this.runs.keys()])).size,
       voiceConversationId: this.voiceConversationId,
       unreadChatIds: [...this.unreadChats],
@@ -683,7 +686,9 @@ class AssistantStore {
     return true
   }
 
-  async renameChat(id: string, title: string): Promise<void> {
+  async renameChat(id: string, value: string): Promise<void> {
+    const title = clampChatTitle(value)
+    if (!title) return
     const draft = this.unsavedThreads.get(id)
     if (draft) {
       await this.saveThread({ ...draft, title, titleOrigin: 'manual', titleRevision: (draft.titleRevision ?? 0) + 1 })

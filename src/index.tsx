@@ -23,6 +23,7 @@ import { Settings } from './Settings'
 import { initLocalization } from './localization'
 import { registerAssistantCommands } from './commands'
 import { registerAssistantSurfaces } from './surfaces'
+import { openChatTab, registerAssistantTabs } from './tabs'
 
 export function register(hostApi: HostApi): () => Promise<void> {
   const api = createAssistantApi(hostApi)
@@ -35,13 +36,20 @@ export function register(hostApi: HostApi): () => Promise<void> {
   const offBeforeUnload = api.runtime.onBeforeUnload(() => store.prepareUnload(), () => store.resumeAfterUnloadCancellation())
   const offCommands = registerAssistantCommands(api)
   const offSurfaces = registerAssistantSurfaces(api)
+  const offTabs = registerAssistantTabs(api, store)
   const offSearch = api.interop.extensions.provide(SEARCH_RESULT_ACTION_V1, {
     cardKind: 'assistant-chat',
     open: async (record, context) => {
       if (typeof record.id !== 'string' || !record.id) return false
       await store.whenReady
+      if (context.newTab) {
+        const read = await api.assistant.readChat(record.id)
+        if (!read.data?.thread?.id) return false
+        openChatTab(record.id, read.data.thread.title, true)
+        return true
+      }
       if (!await store.openChat(record.id)) return false
-      api.workspace.openMainTab({ newTab: context.newTab })
+      api.workspace.openMainTab()
       return true
     }
   })
@@ -126,6 +134,7 @@ export function register(hostApi: HostApi): () => Promise<void> {
     offAsk()
     offCommands()
     offSurfaces()
+    offTabs()
     offSearch()
     offBeforeUnload()
     disposeAssistantConfiguration(api)

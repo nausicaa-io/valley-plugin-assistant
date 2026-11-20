@@ -31,20 +31,48 @@
 .assistant-project-error { margin:var(--space-2) var(--space-3); color:var(--negative-color); font-size:var(--small-font-size); }
 
 .assistant-projects { overflow:visible; }
-.assistant-project-section-heading { display:flex; align-items:center; padding:12px 10px 6px; color:var(--text-secondary); gap:8px; }
+.assistant-project-section-heading { display:flex; align-items:center; margin-bottom:2px; padding:12px 0 5px 10px; color:var(--text-secondary); gap:8px; }
 .assistant-section-toggle { display:flex; align-items:center; gap:6px; flex:1; padding:0; background:none; border:none; color:inherit; font:inherit; cursor:pointer; text-align:left; }
 .assistant-section-toggle svg { width:12px; height:12px; }
 .assistant-section-toggle .is-expanded { transform:rotate(90deg); }
 .assistant-project-tree { display:flex; flex-direction:column; gap:2px; margin-bottom:2px; }
-.assistant-project-tree-row { padding-right:6px; display:flex; align-items:center; border-radius:3px; color:var(--title-color); }
+.assistant-project-tree:has(> .assistant-project-tree-chats) { margin-bottom:8px; }
+.assistant-project-tree-row { padding-right:2px; display:flex; align-items:center; min-height:31px; box-sizing:border-box; border-radius:4px; color:var(--title-color); }
 .assistant-project-tree-row:hover { background:var(--hover-bg); }
-.assistant-project-tree-toggle { display:flex; align-items:center; gap:8px; min-width:0; flex:1; padding:4px 10px; border:none; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; border-radius:3px; }
+.assistant-project-tree-toggle { display:flex; align-items:center; gap:8px; min-width:0; flex:1; padding:4.5px 10px; border:none; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; border-radius:4px; }
 .assistant-project-tree-toggle svg { flex:0 0 auto; }
+.assistant-project-tree-toggle.is-renaming { cursor:text; }
 .assistant-project-tree-toggle span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .assistant-project-tree-chats { display:flex; flex-direction:column; gap:2px; }
-.assistant-project-tree-chats .assistant-thread-open, .assistant-project-tree-chats .assistant-show-more { padding-left:32px; }
-.assistant-show-more { text-align:left; display:block; border:none; background:none; color:var(--text-secondary); font:inherit; padding:4px 10px; cursor:pointer; }
+.assistant-project-tree-chats .assistant-thread-open, .assistant-project-tree-chats .assistant-show-more { padding-left:34px; }
+.assistant-show-more { text-align:left; display:block; border:none; background:none; color:var(--text-secondary); font:inherit; line-height:22px; padding:4.5px 10px; cursor:pointer; }
 .assistant-show-more:hover { color:var(--title-color); }
 .assistant-panel button:focus-visible { outline:2px solid var(--accent-color); outline-offset:-2px; }
 
 .assistant-project-instructions { box-sizing:border-box; width:100%; min-height:100px; resize:vertical; color:var(--text-color); background:var(--control-bg); border:1px solid var(--control-border); border-radius:var(--control-radius); padding:var(--control-padding); font:inherit; }
+
+/* Edit project modal (api.ui.Modal): the host owns the frame, header and footer. */
+.assistant-project-edit { display:flex; flex-direction:column; gap:var(--space-2); min-width:0; font-size:var(--small-font-size); color:var(--text-color); }
+.assistant-project-edit h4 { margin:var(--space-2) 0 0; font-size:inherit; font-weight:500; color:var(--title-color); }
+.assistant-project-edit-name, .assistant-project-edit-folders { border:1px solid var(--control-border); border-radius:var(--control-radius); background:var(--control-bg); }
+.assistant-project-edit-name { display:flex; align-items:stretch; min-width:0; }
+.assistant-project-edit-name:focus-within { border-color:var(--control-focus-border); }
+.assistant-project-edit-name > span { display:flex; align-items:center; justify-content:center; flex:0 0 36px; border-right:1px solid var(--control-border); color:var(--text-secondary); }
+.assistant-project-edit-name > input { flex:1; min-width:0; height:34px; box-sizing:border-box; padding:0 10px; border:0; outline:0; background:transparent; color:var(--title-color); font:inherit; }
+.assistant-project-edit-folders { display:flex; flex-direction:column; overflow:hidden; }
+.assistant-project-edit-folder, .assistant-project-edit-add { display:flex; align-items:center; gap:10px; min-width:0; min-height:36px; box-sizing:border-box; padding:0 6px 0 12px; color:var(--text-color); }
+.assistant-project-edit-folder { border-bottom:1px solid var(--control-border); }
+.assistant-project-edit-folder > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.assistant-project-edit-folder > svg, .assistant-project-edit-add > svg { flex:0 0 auto; color:var(--text-secondary); }
+.assistant-project-edit-add { width:100%; border:0; background:transparent; font:inherit; text-align:left; cursor:pointer; }
+.assistant-project-edit-add:hover:not(:disabled) { background:var(--hover-bg); }
+.assistant-project-edit-add:disabled { opacity:.5; cursor:default; }
+.assistant-project-edit-note { margin:var(--space-2) 0 0; color:var(--text-secondary); line-height:1.5; }
+.assistant-project-edit .assistant-project-error { margin:var(--space-2) 0 0; }
+.assistant-project-edit-footer { display:flex; align-items:center; justify-content:flex-end; gap:var(--space-2); width:100%; }
+.assistant-project-edit-footer > button { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:5px 12px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text-secondary); font:inherit; font-size:var(--small-font-size); cursor:pointer; }
+.assistant-project-edit-footer > button:hover:not(:disabled) { background:var(--hover-bg); color:var(--text-color); }
+.assistant-project-edit-footer > button:disabled { opacity:.5; cursor:default; }
+.assistant-project-edit-footer > .assistant-project-edit-remove { margin-right:auto; background:var(--tint-red-bg, color-mix(in srgb, var(--negative-color) 14%, transparent)); color:var(--negative-color); }
+.assistant-project-edit-footer > .assistant-project-edit-remove:hover:not(:disabled) { background:color-mix(in srgb, var(--negative-color) 24%, transparent); color:var(--negative-color); }
+.assistant-project-edit-footer > .assistant-project-edit-save, .assistant-project-edit-footer > .assistant-project-edit-save:hover:not(:disabled) { background:var(--accent-color); color:var(--accent-button-text); }

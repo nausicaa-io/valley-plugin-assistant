@@ -78,9 +78,9 @@ describe('package host contracts', () => {
       const cards = mock.api.interop.extensions.providers(SEARCH_RESULT_ACTION_V1)
       expect(cards).toHaveLength(1)
       const card = cards[0].extension
-      expect(await card.open({ id: 'fern-chat' }, { newTab: true })).toBe(true)
+      expect(await card.open({ id: 'fern-chat' }, {})).toBe(true)
       expect(open).toHaveBeenCalledWith('fern-chat')
-      expect(tab).toHaveBeenCalledWith({ newTab: true })
+      expect(tab).toHaveBeenCalledWith()
       expect(await card.open({ id: '' }, {})).toBe(false)
       open.mockResolvedValue(false)
       expect(await card.open({ id: 'deleted-chat' }, {})).toBe(false)
@@ -108,7 +108,7 @@ describe('package host contracts', () => {
       expect(css).not.toContain('light-dark(')
       expect(css).toContain('var(--surface-color-alt)')
       expect(css).toContain('var(--input-elevated-bg)')
-      expect(css).toContain('var(--menu-glass-bg)')
+      expect(css).toContain('var(--input-elevated-shadow)')
     } finally { dispose() }
   })
 })

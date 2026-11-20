@@ -6,6 +6,7 @@ import type { AiChatSummary, AiChatThread, AiConnectionStatus, AiPersonality, As
 import { useAssistant, useChannels } from './hooks'
 import { Chat, Folder, ChevronLeft, ChevronRight, Telegram, WhatsApp, Trash, X, Plus, FolderOpen } from './icons'
 import { uiText } from './localization'
+import { fileOpenHandlers } from './tabs'
 import { ChatPreferences, ChannelVisibility, AttachmentFolder, SpeechPreferences, Personalities, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions, coalesced } from './Preferences'
 import { modelValue, parseModelValue } from './models'
 import { LuPlus, RiVoiceAiFill, LuBot, LuExternalLink, LuSettings, LuPlay } from './settingsIcons'
@@ -65,7 +66,7 @@ export const ConfigurationLinks: FC<{ scope?: 'settings' | 'instructions' | 'cha
     {(['instructions', 'files'] as const).map(group => {
       const notes = status?.notes.filter(note => note.group === group) ?? []
       return notes.length ? <React.Fragment key={group}>{!compact && <h4 className="settings-label">{words(group)}</h4>}{notes.map(note => <Row key={note.id} title={uiText(`assistant.configuration.note.${note.id}`)} description={note.path}>
-        <RowControl><Button variant="ghost" size="small" onClick={() => api.workspace.openFile(note.path)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{uiText('auto.cf9b77061f7b')}</span></Button>{note.key && <Button variant="ghost" size="small" onClick={() => { setChoosing(note.key!); setChoice(note.path); setChoiceRevision(status?.settingsRevision) }}>{uiText('assistant.configuration.choose')}</Button>}</RowControl>
+        <RowControl><Button variant="ghost" size="small" {...fileOpenHandlers(note.path)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{uiText('auto.cf9b77061f7b')}</span></Button>{note.key && <Button variant="ghost" size="small" onClick={() => { setChoosing(note.key!); setChoice(note.path); setChoiceRevision(status?.settingsRevision) }}>{uiText('assistant.configuration.choose')}</Button>}</RowControl>
       </Row>)}</React.Fragment> : null
     })}
     {choosing && <api.ui.Modal title={uiText('assistant.configuration.choose')} size="small" onClose={() => { if (!saving) setChoosing(null) }} footer={<Button disabled={saving || !choice} onClick={() => void choose()}>{uiText('auto.501e8582e34a')}</Button>}>
@@ -102,7 +103,7 @@ const InstructionEditor: FC<{ scope: InstructionScope; id?: string; note: Config
         <div className="assistant-instruction-link"><api.ui.ResourcePicker value={include} onChange={setInclude} kinds={['file']} filters={{ extension: 'md' }} allowCustom={false} ariaLabel={words('linkedNotes')} /><Button size="small" disabled={pending || !include || includes.includes(include)} onClick={() => { setIncludes([...includes, include]); setInclude('') }}>{words('add')}</Button></div>
       </>}</section>
       <div className="assistant-instruction-actions"><Button size="small" disabled={pending || !dirty} onClick={() => void save()}>{uiText('auto.efc007a393f6')}</Button><Button size="small" variant="ghost" disabled={pending} onClick={() => void read().catch(error => setError(String(error)))}>{words('reload')}</Button><span className="assistant-instruction-count">{new TextEncoder().encode(body).length.toLocaleString()} {words('bytes')}</span></div>
-      <div className="assistant-instruction-source"><span title={draft.path}>{draft.path.split('/').pop()}</span><Button size="small" variant="ghost" onClick={() => api.workspace.openFile(draft.path)}>{words('openNote')}</Button>{note.key && <Button size="small" variant="ghost" onClick={() => { setPath(draft.path); setChoiceRevision(draft.settingsRevision); setChoosing(true) }}>{uiText('assistant.configuration.choose')}</Button>}</div>
+      <div className="assistant-instruction-source"><span title={draft.path}>{draft.path.split('/').pop()}</span><Button size="small" variant="ghost" {...fileOpenHandlers(draft.path)}>{words('openNote')}</Button>{note.key && <Button size="small" variant="ghost" onClick={() => { setPath(draft.path); setChoiceRevision(draft.settingsRevision); setChoosing(true) }}>{uiText('assistant.configuration.choose')}</Button>}</div>
     </>}
     {choosing && <api.ui.Modal title={uiText('assistant.configuration.choose')} size="small" onClose={() => setChoosing(false)} footer={<Button disabled={pending || !path} onClick={() => { setPending(true); void api.backend.call('configuration.link', { key: note.key, path, expectedRevision: choiceRevision }).then(() => { setChoosing(false); return read() }).catch(error => setError(String(error))).finally(() => setPending(false)) }}>{uiText('auto.efc007a393f6')}</Button>}><api.ui.ResourcePicker value={path} onChange={setPath} kinds={['file']} filters={{ extension: 'md' }} allowCustom={false} ariaLabel={uiText('assistant.configuration.choose')} /></api.ui.Modal>}
   </div>
@@ -128,7 +129,7 @@ const PropertySection: FC<{ title: string; children: ReactNode }> = ({ title, ch
 
 const PropertyRow: typeof api.ui.settings.Row = ({ title, description, children }) => <div className="assistant-property-row"><div className="assistant-property-label" title={typeof description === 'string' ? description : undefined}>{title}</div><div className="assistant-property-control">{children}</div></div>
 
-export const ChatDetail: FC<{ summary: AiChatSummary; personalities: AiPersonality[]; connections: AiConnectionStatus[]; backTo: string; onBack: () => void; onChanged: () => Promise<void>; embedded?: boolean }> = ({ summary, backTo, onBack, onChanged, embedded }) => {
+export const ChatDetail: FC<{ summary: AiChatSummary; personalities: AiPersonality[]; connections: AiConnectionStatus[]; backTo: string; onBack: () => void; onChanged: () => Promise<void>; embedded?: boolean; titleField?: boolean }> = ({ summary, backTo, onBack, onChanged, embedded, titleField = !embedded }) => {
   const { snap, store } = useAssistant(), Row = embedded ? PropertyRow : SettingsRow
   const choices = useChoices(), { channels } = useChannels()
   const channel = channels.find(channel => channel.id === summary.channelId)
@@ -146,7 +147,7 @@ export const ChatDetail: FC<{ summary: AiChatSummary; personalities: AiPersonali
     {error && <ErrorNotice error={error} />}
     {thread && <>
       <Row title={uiText('assistant.permissions.heading')}><api.ui.AccessControl variant="field" onChange={() => { void action(() => store.reloadConfig()) }} /></Row>
-      <Row title={uiText('assistant.surface.title')}><TextField value={thread.title} ariaLabel={uiText('assistant.surface.title')} onChange={title => setThread({ ...thread, title })} onCommit={title => { void action(() => store.renameChat(thread.id, title)) }} /></Row>
+      {titleField && <Row title={uiText('assistant.surface.title')}><TextField value={thread.title} ariaLabel={uiText('assistant.surface.title')} onChange={title => setThread({ ...thread, title })} onCommit={title => { void action(() => store.renameChat(thread.id, title)) }} /></Row>}
       <Row title={uiText('assistant.surface.pinned')}><Toggle checked={thread.pinned === true} label={uiText('assistant.surface.pinned')} onChange={pinned => { setThread({ ...thread, pinned }); void action(() => store.setPinned(thread.id, pinned)) }} /></Row>
       <PropertySection title={words('behavior')}>
         <Row title={words('defaultModel')}><Select ariaLabel={words('defaultModel')} value={modelValue(thread.model)} options={modelOptions(choices.value?.connections ?? [], modelValue(thread.model))} onChange={value => { void action(async () => { const model = parseModelValue(value, choices.value?.connections ?? []); if (value && !model) return; const result = await updateConversation(api, thread.id, { model: model ?? null }); setThread(result.value) }) }} /></Row>

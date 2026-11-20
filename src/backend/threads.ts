@@ -8,6 +8,7 @@ import { cancelChatRuns } from './engine'
 import { t, backendApi } from './runtime'
 import * as fs from './filesystem'
 import path from 'path-browserify'
+import { clampChatTitle } from '../types'
 import type { AiChatSummary, AiChatSource, AiChatThread, AiMessage, AiProviderId, CustomCommand } from '../types'
 import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
 import { atomicWriteFile } from './filesystem'
@@ -62,10 +63,12 @@ interface ChatMeta {
 const SETTINGS_FILE = 'settings.json'
 const THREAD_FILE = 'thread.jsonl'
 const GUARD_OVERRIDES_FILE = 'guard-overrides.json'
+const RATINGS_FILE = 'ratings.json'
 
 const settingsFile = (dir: string): string => path.join(dir, SETTINGS_FILE)
 const threadFile = (dir: string): string => path.join(dir, THREAD_FILE)
 const guardOverridesFile = (dir: string): string => path.join(dir, GUARD_OVERRIDES_FILE)
+const ratingsFile = (dir: string): string => path.join(dir, RATINGS_FILE)
 
 async function pathExists(file: string, api: OwnerApi = backendApi()): Promise<boolean> {
   try {
@@ -387,7 +390,9 @@ async function existingChat(realmRoot: string, id: string, api: OwnerApi): Promi
   throw Object.assign(new Error(t('assistant.surface.missing')), { code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied', retryable: false })
 }
 
-export async function renameChat(realmRoot: string, id: string, title: string, api: OwnerApi = backendApi()): Promise<void> {
+export async function renameChat(realmRoot: string, id: string, value: string, api: OwnerApi = backendApi()): Promise<void> {
+  const title = clampChatTitle(value)
+  if (!title) throw new Error('Chat title is empty')
   return runExclusive(`chat:${id}`, async () => {
   const { dir, meta } = await existingChat(realmRoot, id, api)
   await queuedWriteJson(settingsFile(dir), { ...meta, ...(meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}), title, titleOrigin: 'manual', titleRevision: (meta.titleRevision ?? 0) + 1 }, api)
@@ -440,6 +445,7 @@ export async function clearChat(realmRoot: string, id: string, api: OwnerApi = b
   const dir = await resolveChatDir(realmRoot, id, api)
   if (dir) {
     await fs.rm(threadFile(dir), { force: true }, api)
+    await fs.rm(ratingsFile(dir), { force: true }, api)
     const meta = await readMeta(dir, api)
     if (meta) {
       const cleared = { ...meta, preview: '', messageCount: 0, updatedAt: Date.now() }
@@ -557,5 +563,36 @@ export async function saveGuardOverrides(realmRoot: string, ref: { id: string } 
     'messages' in ref ? chatDir(realmRoot, ref) : (await resolveChatDir(realmRoot, ref.id, api)) ?? path.join(chorusChatsDir(realmRoot), safeSegment(ref.id))
   await fs.mkdir(dir, { recursive: true }, api)
   await queuedWriteJson(guardOverridesFile(dir), overrides, api)
+  }, api)
+}
+
+// ── Per-message ratings (ratings.json) ────────────────────────────────────────
+// The user's thumbs up or down on an assistant reply, by message id. They stay in this file beside the chat and are
+// never part of the thread, so they cannot reach a model request.
+
+export type MessageRating = 'up' | 'down'
+export type MessageRatings = Record<string, MessageRating>
+
+function validRatings(value: unknown): MessageRatings {
+  const ratings: MessageRatings = {}
+  if (value && typeof value === 'object' && !Array.isArray(value)) for (const [id, rating] of Object.entries(value)) if (rating === 'up' || rating === 'down') ratings[id] = rating
+  return ratings
+}
+
+export async function readRatings(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<MessageRatings> {
+  if (!isSafeName(id)) return {}
+  const dir = await resolveChatDir(realmRoot, id, api)
+  return dir ? validRatings(await readJson<unknown>(ratingsFile(dir), {}, api)) : {}
+}
+
+/** Sets or clears (`null`) one message's rating and returns the chat's ratings. */
+export async function rateMessage(realmRoot: string, id: string, messageId: string, rating: MessageRating | null, api: OwnerApi = backendApi()): Promise<MessageRatings> {
+  return runExclusive(`chat:${id}`, async () => {
+    const { dir } = await existingChat(realmRoot, id, api)
+    const ratings = validRatings(await readJson<unknown>(ratingsFile(dir), {}, api))
+    if (rating) ratings[messageId] = rating
+    else delete ratings[messageId]
+    await queuedWriteJson(ratingsFile(dir), ratings, api)
+    return ratings
   }, api)
 }

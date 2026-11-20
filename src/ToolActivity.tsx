@@ -2,6 +2,7 @@ import type { ProjectActivity } from '@valley/plugin-sdk/pluginExecution'
 import { api, React } from './runtime'
 import { Tool, Warning, ReadBook, Terminal, Pencil, ChevronRight, Stopwatch } from './icons'
 import { uiText } from './localization'
+import { openFileFrom } from './tabs'
 export function formatWorkDuration(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000))
   const hours = Math.floor(seconds / 3600)
@@ -53,7 +54,7 @@ export function ActivityLabel({ name, args, running = false }: { name: string; a
   const { label, detail, path } = toolPresentation(name, args, running)
   const canOpen = path && !path.startsWith('/') && !path.split('/').includes('..') && /\.[^/]+$/.test(path)
   return <span className="assistant-activity-label"><span>{label}</span>{' '}{canOpen
-    ? <button className="assistant-activity-file" title={path} onClick={event => { event.preventDefault(); event.stopPropagation(); api.workspace.openFile(path) }}>{path.split('/').at(-1)}</button>
+    ? <button className="assistant-activity-file" title={path} onClick={event => { event.preventDefault(); event.stopPropagation(); openFileFrom(path, event) }} onAuxClick={event => { if (event.button !== 1) return; event.preventDefault(); event.stopPropagation(); openFileFrom(path, event) }}>{path.split('/').at(-1)}</button>
     : <span className="assistant-activity-detail" title={detail}>{detail}</span>}</span>
 }
 

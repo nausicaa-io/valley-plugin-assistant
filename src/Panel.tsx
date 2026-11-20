@@ -1,14 +1,16 @@
 import { ChatView, formatSendTime } from './Page'
+import { CHAT_TITLE_MAX, clampChatTitle } from './types'
 import { ProjectMode } from './ProjectMode'
 import { React, api } from './runtime'
 import type { FC } from 'react'
 import type { AiChatSummary } from './types'
 import { usePluginSetting, useAssistant, useChannels } from './hooks'
-import { Chat, ChevronLeft, ChevronRight, Clock, Search, More, Pencil, Pin, Compose, Telegram, Trash, WhatsApp, X } from './icons'
+import { Chat, ChevronLeft, ChevronRight, Clock, Search, More, Pencil, PinFilled, PinOutline, Compose, Telegram, Trash, WhatsApp, X } from './icons'
 import { LuSettings, RiVoiceAiFill } from './settingsIcons'
 import { uiText } from './localization'
 import { ConversationProperties } from './surfaces'
 import { ErrorNotice } from './Preferences'
+import { focusedPinnedChat, openChatTab, opensInNewTab } from './tabs'
 
 /**
  * Left-sidebar panel: a conversation list, a New-chat button, and a quick prompt
@@ -30,7 +32,7 @@ function useChatMenu(onRename: (id: string) => void): {
       { label: uiText('auto.d3f4cb898fbe'), icon: <Pencil className="" />, onSelect: () => onRename(thread.id) },
       {
         label: thread.pinned ? uiText('auto.2eba6a03b89a') : uiText('auto.9c918414710c'),
-        icon: <Pin className="" />,
+        icon: thread.pinned ? <PinFilled className="" /> : <PinOutline className="" />,
         onSelect: () => store.setPinned(thread.id, !thread.pinned)
       },
       { type: 'separator' },
@@ -102,26 +104,37 @@ const ThreadPreview: FC<{ threadId: string; content: string; updatedAt: number }
   return <span className="assistant-thread-preview">{rendered?.source === content ? rendered.nodes : content}</span>
 }
 
-const ThreadRow: FC<{ thread: AiChatSummary; busy?: boolean; unread?: boolean; errored?: boolean; preview: boolean; connected: boolean; showTime: boolean; project?: string; active: boolean; editing: boolean; onOpen(): void; onMenu(event: React.MouseEvent): void; onRename(value?: string): void }> = ({ thread, busy, unread, errored, preview, connected, showTime, project, active, editing, onOpen, onMenu, onRename }) => {
+const ThreadRow: FC<{ thread: AiChatSummary; busy?: boolean; unread?: boolean; errored?: boolean; preview: boolean; connected: boolean; showTime: boolean; project?: string; active: boolean; editing: boolean; pinMark?: boolean; onPin?(): void; onOpen(event: React.MouseEvent): void; onMenu(event: React.MouseEvent): void; onStartRename(): void; onRename(value?: string): void }> = ({ thread, busy, unread, errored, preview, connected, showTime, project, active, editing, pinMark, onPin, onOpen, onMenu, onStartRename, onRename }) => {
   const dateFormat = React.useSyncExternalStore(api.subscribe, () => api.getState().dateFormat)
   const timeFormat = React.useSyncExternalStore(api.subscribe, () => api.getState().timeFormat)
   const remote = thread.source === 'telegram' || thread.source === 'whatsapp'
   const lastChatted = showTime ? formatSendTime(thread.updatedAt, dateFormat, timeFormat) : null
   const [name, setName] = React.useState(thread.title)
   const inputRef = React.useRef<HTMLInputElement>(null)
-  React.useEffect(() => { if (editing) { setName(thread.title); inputRef.current?.select() } }, [editing, thread.title])
+  const startedAt = React.useRef(0)
+  React.useEffect(() => { if (editing) { startedAt.current = Date.now(); setName(thread.title); inputRef.current?.select() } }, [editing, thread.title])
+  // The first click of a double-click opens the chat, and the host then focuses its tab: that blur is not the user leaving the field.
+  const onBlur = (event: React.FocusEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget
+    if (event.relatedTarget || Date.now() - startedAt.current > 1500) { onRename(name); return }
+    window.setTimeout(() => {
+      if (input.ownerDocument.hasFocus() && input.ownerDocument.activeElement !== input.ownerDocument.body) { onRename(input.value); return }
+      input.focus({ preventScroll: true }); input.select()
+    }, 0)
+  }
   return <div className={`assistant-thread-row${active ? ' active' : ''}${preview ? ' has-preview' : ''}${remote ? ' assistant-channel-row' : ''}`} onContextMenu={onMenu}>
-    {editing ? <input ref={inputRef} autoFocus className="assistant-thread-rename" aria-label={uiText('auto.d3f4cb898fbe')} value={name} onChange={event => setName(event.target.value)} onBlur={() => onRename(name)} onKeyDown={event => {
-      if (event.key === 'Enter') { event.preventDefault(); onRename(name) }
-      if (event.key === 'Escape') { event.preventDefault(); onRename() }
-    }} /> : <button className="assistant-thread-open" aria-current={active ? 'page' : undefined} onClick={onOpen}>
-      <span className="assistant-thread-line">{thread.pinned && <Pin />}<span className="assistant-thread-title">{thread.title}</span>{busy && <span className="assistant-thread-working" role="status" aria-label={uiText('assistant.activity.working')} title={uiText('assistant.activity.working')}><Clock /></span>}{!busy && (errored || unread) && <span className={`assistant-thread-dot${errored ? ' is-error' : ''}`} role="img" aria-label={uiText(errored ? 'assistant.sidebar.errored' : 'assistant.sidebar.unread')} title={uiText(errored ? 'assistant.sidebar.errored' : 'assistant.sidebar.unread')} />}{preview && project && <span className="assistant-thread-project">{project}</span>}{remote && lastChatted?.full && <time className="assistant-thread-time" dateTime={new Date(thread.updatedAt).toISOString()} title={lastChatted.full}>{lastChatted.full}</time>}</span>
+    {React.createElement(editing ? 'div' : 'button', editing ? { className: 'assistant-thread-open is-renaming' } : { className: 'assistant-thread-open', 'aria-current': active ? 'page' : undefined, onClick: onOpen, onDoubleClick: (event: React.MouseEvent) => { event.preventDefault(); onStartRename() }, onKeyDown: (event: React.KeyboardEvent) => { if (event.key === 'F2') { event.preventDefault(); onStartRename() } }, onAuxClick: (event: React.MouseEvent) => { if (event.button !== 1) return; event.preventDefault(); onOpen(event) } }, <>
+      <span className="assistant-thread-line">{thread.pinned && pinMark && <PinFilled />}{editing ? <input ref={inputRef} autoFocus className="assistant-thread-rename" aria-label={uiText('auto.d3f4cb898fbe')} value={name} maxLength={CHAT_TITLE_MAX} spellCheck={false} onChange={event => setName(event.target.value)} onBlur={onBlur} onKeyDown={event => {
+        if (event.key === 'Enter') { event.preventDefault(); onRename(name) }
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onRename() }
+      }} /> : <span className="assistant-thread-title">{thread.title}</span>}{busy && <span className="assistant-thread-working" role="status" aria-label={uiText('assistant.activity.working')} title={uiText('assistant.activity.working')}><Clock /></span>}{!busy && (errored || unread) && <span className={`assistant-thread-dot${errored ? ' is-error' : ''}`} role="img" aria-label={uiText(errored ? 'assistant.sidebar.errored' : 'assistant.sidebar.unread')} title={uiText(errored ? 'assistant.sidebar.errored' : 'assistant.sidebar.unread')} />}{preview && project && <span className="assistant-thread-project">{project}</span>}{remote && lastChatted?.full && <time className="assistant-thread-time" dateTime={new Date(thread.updatedAt).toISOString()} title={lastChatted.full}>{lastChatted.full}</time>}</span>
       {preview && thread.preview && <ThreadPreview threadId={thread.id} content={thread.preview} updatedAt={thread.updatedAt} />}
       <span className={remote ? 'assistant-channel-meta' : undefined}>
         {remote && <span className="assistant-channel-identity" title={thread.channelIdentity || thread.title}>{connected && <span className="assistant-connection-dot" role="img" aria-label={uiText('assistant.channel.connected')} title={uiText('assistant.channel.connected')} />}<span>{thread.channelIdentity || thread.title}</span></span>}
         {!remote && lastChatted?.label && <time className="assistant-thread-time" dateTime={new Date(thread.updatedAt).toISOString()} title={lastChatted.full}>{lastChatted.label}</time>}
       </span>
-    </button>}
+    </>)}
+    {!editing && onPin && <button className="assistant-iconbtn assistant-row-actions assistant-row-pin" title={uiText(thread.pinned ? 'auto.2eba6a03b89a' : 'auto.9c918414710c')} aria-label={`${uiText(thread.pinned ? 'auto.2eba6a03b89a' : 'auto.9c918414710c')}: ${thread.title}`} aria-pressed={Boolean(thread.pinned)} onClick={onPin}>{thread.pinned ? <PinFilled /> : <PinOutline />}</button>}
     {!editing && <button className="assistant-iconbtn assistant-row-actions" title={uiText('assistant.sidebar.chatActions')} aria-label={`${uiText('assistant.sidebar.chatActions')}: ${thread.title}`} onClick={onMenu}><More /></button>}
   </div>
 }
@@ -137,9 +150,11 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
   const [renamingId, setRenamingId] = React.useState<string | null>(null)
   const [query, setQuery] = React.useState('')
   React.useEffect(() => { setQuery(''); setError('') }, [filter])
-  const [activeInProjects, setActiveInProjects] = React.useState(false)
   const [recentsExpanded, setRecentsExpanded] = React.useState(true)
+  const [pinnedExpanded, setPinnedExpanded] = React.useState(true)
   const [projects, setProjects] = React.useState<import('./types').AssistantProject[]>([])
+  const [projectsReady, setProjectsReady] = React.useState(false)
+  const onProjects = React.useCallback((value: import('./types').AssistantProject[]) => { setProjects(value); setProjectsReady(true) }, [])
   const chronologicalKey = filter === 'chat' ? 'sidebarChronological' : `${filter}Chronological`
   const chronological = usePluginSetting(chronologicalKey, false)
   const showTelegram = usePluginSetting('showTelegram', true)
@@ -148,8 +163,21 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
   React.useEffect(() => {
     if (filter === 'telegram' && !showTelegram || filter === 'whatsapp' && !showWhatsApp) setFilter('chat')
   }, [filter, showTelegram, showWhatsApp])
-  const openChat = async (id: string): Promise<void> => {
+  // ⌘-click opens the conversation in its own pinned tab; a plain click while a pinned tab is focused moves that tab to it.
+  // The first click of a double-click opens the chat; the rename starts once that open, and the focus the host moves with it, are done.
+  const opening = React.useRef<Promise<void>>(Promise.resolve())
+  const startRename = (id: string): void => {
+    void opening.current.then(() => new Promise(resolve => window.setTimeout(resolve, 50))).then(() => setRenamingId(id))
+  }
+  const openChat = (id: string, newTab = false): Promise<void> => {
+    const run = openChatNow(id, newTab)
+    opening.current = run.catch(() => {})
+    return run
+  }
+  const openChatNow = async (id: string, newTab = false): Promise<void> => {
     setError('')
+    const title = snap.threads.find(thread => thread.id === id)?.title ?? uiText('manifest.name')
+    if (newTab || !navigation && focusedPinnedChat()) { openChatTab(id, title, newTab); return }
     try {
       if (!await store.openChat(id)) { setError(uiText('assistant.surface.missing')); return }
       if (navigation) navigation.onOpen()
@@ -167,9 +195,14 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
     const project = projects.find(project => project.id === thread.projectId)
     return !query.trim() || `${thread.title} ${thread.channelIdentity ?? ''} ${thread.preview ?? ''} ${project?.name ?? ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
   }).sort((a, b) => (chronological ? 0 : Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))) || b.updatedAt - a.updatedAt)
-  const row = (thread: AiChatSummary, inProject = false): React.ReactNode => <ThreadRow key={thread.id} thread={thread} busy={snap.busyChatIds?.includes(thread.id)} unread={snap.unreadChatIds?.includes(thread.id)} errored={snap.erroredChatIds?.includes(thread.id)} preview={chronological} showTime={channelView || chronological} connected={channels.some(channel => channel.id === thread.channelId && channel.connected && channel.running && !channel.error)} project={projects.find(project => project.id === thread.projectId)?.name}
-    active={snap.active?.id === thread.id && (chronological || channelView || inProject || !activeInProjects)} editing={renamingId === thread.id} onOpen={() => void openChat(thread.id)} onMenu={event => openChatMenu(event, thread)} onRename={name => {
-      if (name?.trim() && name.trim() !== thread.title) void store.renameChat(thread.id, name.trim())
+  // Pinned chats sit in their own section at the top; Recents holds only the unpinned chats without a project folder.
+  const sections = !chronological && !channelView
+  const pinned = sections ? visible.filter(thread => thread.pinned) : []
+  const recents = visible.filter(thread => !thread.pinned).filter(thread => !thread.projectId || projectsReady && !projects.some(project => project.id === thread.projectId))
+  const row = (thread: AiChatSummary): React.ReactNode => <ThreadRow key={thread.id} thread={thread} busy={snap.busyChatIds?.includes(thread.id)} unread={snap.unreadChatIds?.includes(thread.id)} errored={snap.erroredChatIds?.includes(thread.id)} preview={chronological} showTime={channelView || chronological} connected={channels.some(channel => channel.id === thread.channelId && channel.connected && channel.running && !channel.error)} project={projects.find(project => project.id === thread.projectId)?.name}
+    active={snap.active?.id === thread.id} editing={renamingId === thread.id} pinMark={!sections} onPin={thread.source === 'telegram' || thread.source === 'whatsapp' ? undefined : () => { void store.setPinned(thread.id, !thread.pinned) }} onOpen={event => void openChat(thread.id, opensInNewTab(event))} onMenu={event => openChatMenu(event, thread)} onStartRename={() => startRename(thread.id)} onRename={name => {
+      const next = name === undefined ? undefined : clampChatTitle(name)
+      if (next && next !== thread.title) void store.renameChat(thread.id, next).catch(error => setError(String(error)))
       setRenamingId(null)
     }} />
   return <div className="assistant-panel" aria-busy={!snap.ready}>
@@ -177,7 +210,7 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
       <span className="panel-title">{uiText('assistant.project.chat')}</span>
       <div className="assistant-source-filters">
         {([...(showTelegram ? ['telegram'] : []), ...(showWhatsApp ? ['whatsapp'] : []), 'chat'] as SourceFilter[]).map(source => <button key={source} className="assistant-iconbtn" title={uiText(`assistant.sidebar.source.${source}`)} aria-label={uiText(`assistant.sidebar.source.${source}`)} aria-pressed={filter === source} onClick={() => { setFilter(source); setQuery('') }}>{source === 'telegram' ? <Telegram /> : source === 'whatsapp' ? <WhatsApp /> : <Chat />}</button>)}
-        <button className="assistant-iconbtn" title={uiText('assistant.voice.start')} aria-label={uiText('assistant.voice.start')} aria-pressed={snap.voiceConversationId === snap.active?.id && Boolean(snap.voiceConversationId)} onClick={() => { setFilter('chat'); setQuery(''); store.openVoice() }}><RiVoiceAiFill /></button>
+        <button type="button" className="assistant-iconbtn" disabled title={uiText('assistant.composer.voiceUnavailable')} aria-label={uiText('assistant.composer.voiceUnavailable')}><RiVoiceAiFill /></button>
         <button className="assistant-iconbtn" title={uiText('assistant.sidebar.time')} aria-label={uiText('assistant.sidebar.time')} aria-pressed={chronological} onClick={() => void api.settings.set(chronologicalKey, !chronological)}><Clock /></button>
       </div>
     </div>}
@@ -190,21 +223,22 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
     </div>
     <div className={`assistant-sidebar-scroll${channelView ? ' assistant-channel-scroll' : ''}`}>
       {error && <ErrorNotice error={error} />}
+      {pinned.length > 0 && <section className="assistant-chat-section assistant-pinned-section"><h3><button className="assistant-section-toggle" aria-expanded={pinnedExpanded} onClick={() => setPinnedExpanded(!pinnedExpanded)}>{uiText('assistant.surface.pinned')}<ChevronRight className={pinnedExpanded ? 'is-expanded' : ''} /></button></h3>{pinnedExpanded && pinned.map(thread => row(thread))}</section>}
       {!channelView && <div hidden={chronological}>
-        <ProjectMode projectId={snap.active?.projectId} chats={visible} busy={false} onSelect={newChat} onNewChat={id => { void newChat(id) }} onOpen={openChat}
-          renderChat={thread => row(thread, true)} activeChatId={snap.active?.id} onActiveChatVisibleChange={setActiveInProjects} query={query} onProjectsChange={setProjects} />
+        <ProjectMode projectId={snap.active?.projectId} chats={sections ? visible.filter(thread => !thread.pinned) : visible} busy={false} onSelect={newChat} onNewChat={id => { void newChat(id) }} onOpen={openChat}
+          renderChat={row} query={query} onProjectsChange={onProjects} />
       </div>}
       {chronological ? ['today', 'yesterday', 'week', 'older'].map(group => {
         const threads = visible.filter(thread => chatDateGroup(thread.updatedAt) === group)
         return threads.length ? <section key={group} className="assistant-chat-section"><h3>{uiText(`assistant.sidebar.${group}`)}</h3>{threads.map(thread => row(thread))}</section> : null
-      }) : channelView ? <section className="assistant-chat-section">{visible.map(thread => row(thread))}</section> : <section className="assistant-chat-section"><h3><button className="assistant-section-toggle" aria-expanded={recentsExpanded} onClick={() => setRecentsExpanded(!recentsExpanded)}>{uiText('assistant.sidebar.recents')}<ChevronRight className={recentsExpanded ? 'is-expanded' : ''} /></button><button className="assistant-iconbtn" aria-label={uiText('auto.009bf6b90cde')} title={uiText('auto.009bf6b90cde')} onClick={() => void newChat()}><Compose /></button></h3>{recentsExpanded && visible.map(thread => row(thread))}</section>}
+      }) : channelView ? <section className="assistant-chat-section">{visible.map(thread => row(thread))}</section> : <section className="assistant-chat-section"><h3><button className="assistant-section-toggle" aria-expanded={recentsExpanded} onClick={() => setRecentsExpanded(!recentsExpanded)}>{uiText('assistant.sidebar.recents')}<ChevronRight className={recentsExpanded ? 'is-expanded' : ''} /></button><button className="assistant-iconbtn" aria-label={uiText('auto.009bf6b90cde')} title={uiText('auto.009bf6b90cde')} onClick={() => void newChat()}><Compose /></button></h3>{recentsExpanded && recents.map(thread => row(thread))}</section>}
       {!visible.length && <div className="assistant-empty assistant-sidebar-empty">{uiText(query ? 'assistant.sidebar.noResults' : 'auto.265928933f22')}</div>}
     </div>
   </div>
 }
 
 export const SidebarPage: FC = () => {
-  const { store, snap } = useAssistant()
+  const { snap } = useAssistant()
   const [screen, setScreen] = React.useState<'chat' | 'list' | 'details'>('chat')
   const [source, setSource] = React.useState<SourceFilter>(snap.active?.source ?? 'chat')
   const showTelegram = usePluginSetting('showTelegram', true)
@@ -215,7 +249,6 @@ export const SidebarPage: FC = () => {
   React.useEffect(() => {
     if (source === 'telegram' && !showTelegram || source === 'whatsapp' && !showWhatsApp) { setSource('chat'); setScreen('list') }
   }, [source, showTelegram, showWhatsApp])
-  const openVoice = (): void => { store.openVoice(false); setScreen('chat') }
   return <div className="assistant-mobile">
     <div className="panel-header assistant-panel-head assistant-mobile-head">
       <span className="panel-title">{uiText('assistant.project.chat')}</span>
@@ -225,7 +258,7 @@ export const SidebarPage: FC = () => {
             {value === 'telegram' ? <Telegram /> : value === 'whatsapp' ? <WhatsApp /> : <Chat />}
           </button>)}
         </nav>
-        <button className="assistant-iconbtn" title={uiText('assistant.voice.start')} aria-label={uiText('assistant.voice.start')} aria-pressed={snap.voiceConversationId === snap.active?.id && Boolean(snap.voiceConversationId)} onClick={openVoice}><RiVoiceAiFill /></button>
+        <button type="button" className="assistant-iconbtn" disabled title={uiText('assistant.composer.voiceUnavailable')} aria-label={uiText('assistant.composer.voiceUnavailable')}><RiVoiceAiFill /></button>
         {screen === 'list' && <>
           <button className="assistant-iconbtn" title={uiText('assistant.sidebar.time')} aria-label={uiText('assistant.sidebar.time')} aria-pressed={chronological} onClick={() => void api.settings.set(chronologicalKey, !chronological)}><Clock /></button>
           {snap.active && <button className="assistant-iconbtn" aria-label={uiText('assistant.mobile.resume')} title={uiText('assistant.mobile.resume')} onClick={() => setScreen('chat')}><ChevronRight /></button>}
@@ -239,7 +272,7 @@ export const SidebarPage: FC = () => {
       {screen === 'chat' && <ChatView sidebar={{ onBack: () => setScreen('list'), onProperties: () => setScreen('details') }} />}
       {screen === 'details' && <div className="assistant-mobile-details">
         <div className="assistant-mobile-details-head"><button className="assistant-iconbtn" aria-label={uiText('assistant.mobile.resume')} title={uiText('assistant.mobile.resume')} onClick={() => setScreen('chat')}><ChevronLeft /></button><span>{uiText('assistant.mobile.settings')}</span></div>
-        <div className="assistant-mobile-details-body" data-plugin-widget-layout="fill"><api.ui.ScrollPanel fill><ConversationProperties /></api.ui.ScrollPanel></div>
+        <div className="assistant-mobile-details-body" data-plugin-widget-layout="fill"><api.ui.ScrollPanel fill><ConversationProperties titleField /></api.ui.ScrollPanel></div>
       </div>}
     </div>
   </div>

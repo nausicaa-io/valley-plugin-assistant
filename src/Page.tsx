@@ -1,20 +1,20 @@
 import { ErrorNotice } from './Preferences'
-import { VoiceControls } from './voice/VoiceControls'
 import { MessageAttachments } from './media/MessageAttachments'
 import { route } from './router'
 import { SlashMenu, type SlashCommand } from './composer/SlashMenu'
 import { modelValue, parseModelValue, supportedEfforts } from './models'
+import { contextWindowUsage, modelContextWindow } from './contextUsage'
 import { useToolActivity, ToolActivityRow, toolPresentation, ActivityLabel, WorkDuration, type ActivityStep } from './ToolActivity'
 import { formatIsoDateByPattern } from '@valley/plugin-sdk/datePattern'
 import { React, api } from './runtime'
-import type { FC, ReactNode } from 'react'
-import type { MainWorkspaceViewProps } from '@valley/plugin-sdk'
+import type { FC } from 'react'
+import type { MainWorkspaceViewProps, UiMenuItem } from '@valley/plugin-sdk'
 import type { AiMessage, AiProviderId, AiToolCall, ReasoningEffort } from './types'
 import type { PermissionRequest } from '@valley/plugin-sdk/guard/types'
 import { assetUrlForRelPath } from '@valley/plugin-sdk/fileTypes'
 import { usePluginSetting, useAssistant, useChannels } from './hooks'
 import {
-  Chat, Model, Lightning, Reset, Steer, Queue, ReadBook, ArrowDown,
+  Chat, Steer, Queue, ReadBook, ArrowDown, ReturnKey,
   Pencil,
   Plus,
   Check,
@@ -23,17 +23,31 @@ import {
   Copy,
   Folder,
   Hand,
-  Send,
   Stop,
   Telegram,
+  ThumbDown,
+  ThumbUp,
   Tool,
+  Trajectory,
   Warning,
   WhatsApp,
-  X
+  X,
+  Search,
+  ChevronUp,
+  ChevronDown
 } from './icons'
 import type { InboundAttachment } from './types'
 import { uiText } from './localization'
 import { LuSettings } from './settingsIcons'
+import { fileOpenHandlers } from './tabs'
+import { TrajectoryView } from './trajectory/TrajectoryView'
+import { STEP_SEGMENT_ID } from './trajectory/StepInspector'
+import { ConversationChip, conversationChipShown, TurnUsageChip } from './trajectory/ConversationStats'
+import { useConversationStats } from './trajectory/client'
+import { messageTurnFor } from './trajectory/stats'
+import type { TrajectoryTurnUsage } from './trajectory/types'
+import { useMessageRatings, type MessageRating } from './ratings'
+import { MessageNavigator, NAVIGATOR_MIN_WIDTH, jumpToMessage, navigatorItems, useReadingIndex } from './MessageNavigator'
 
 /** Unsupported formats remain downloadable file attachments. */
 function attachmentKind(file: File): InboundAttachment['kind'] | null {
@@ -106,7 +120,7 @@ interface ActivityEntry {
   result?: AiMessage
 }
 
-type RenderItem =
+export type RenderItem =
   | { kind: 'message'; message: AiMessage }
   | { kind: 'activity'; entries: ActivityEntry[]; startedAt?: number; endedAt?: number }
 
@@ -239,11 +253,46 @@ const WorkDisclosure: FC<{ summary: React.ReactNode; children: React.ReactNode }
   </details>
 }
 
+/** A sent message of plain lines (no block or inline Markdown that renders wider than its source), whose bubble can hug its text. */
+export const plainLines = (content: string): boolean => !/[`$|<]|!\[|\[\[|^\s*(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|-{3,}\s*$|={3,}\s*$)|^( {4}|\t)/m.test(content)
+
 const BubbleContent: FC<{ content: string; className?: string }> = ({ content, className }) => (
   <div className="assistant-bubble-md">
     <api.ui.MarkdownView value={content} context={{}} className={className} />
   </div>
 )
+
+export { CHAT_TITLE_MAX } from './types'
+import { CHAT_TITLE_MAX, clampChatTitle } from './types'
+
+/** The centred chat title; a click, Enter or F2 renames it in place (Enter or blur saves, Escape or an empty field cancels). */
+export const HeaderTitle: FC<{ title: string; editable: boolean; onRename(title: string): Promise<void> | void }> = ({ title, editable, onRename }) => {
+  const [editing, setEditing] = React.useState(false)
+  const [value, setValue] = React.useState(title)
+  const done = React.useRef(false)
+  const buttonRef = React.useRef<HTMLButtonElement | null>(null)
+  const refocus = React.useRef(false)
+  React.useEffect(() => { if (!editing && refocus.current) { refocus.current = false; buttonRef.current?.focus({ preventScroll: true }) } }, [editing])
+  if (!editable) return <div className="assistant-page-title">{title}</div>
+  const start = () => { done.current = false; setValue(title); setEditing(true) }
+  const finish = (save: boolean, focus: boolean) => {
+    if (done.current) return
+    done.current = true
+    refocus.current = focus
+    setEditing(false)
+    const next = clampChatTitle(value)
+    if (save && next && next !== title) void Promise.resolve(onRename(next)).catch(() => {})
+  }
+  if (editing) return <input className="assistant-page-title assistant-page-title-input" autoFocus aria-label={uiText('assistant.header.rename')} value={value} maxLength={CHAT_TITLE_MAX} spellCheck={false}
+    onFocus={event => event.currentTarget.select()}
+    onChange={event => setValue(event.target.value)}
+    onBlur={() => finish(true, false)}
+    onKeyDown={event => {
+      if (event.key === 'Enter') { event.preventDefault(); finish(true, true) }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false, true) }
+    }} />
+  return <button ref={buttonRef} type="button" className="assistant-page-title assistant-page-title-button" aria-label={uiText('assistant.header.rename')} data-tooltip={title} onClick={start} onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); start() } }}>{title}</button>
+}
 
 export function formatSendTime(ts: number, dateFormat: string, timeFormat: '24h' | '12h', now = new Date()): { label: string; full: string } {
   const date = new Date(ts)
@@ -255,8 +304,10 @@ export function formatSendTime(ts: number, dateFormat: string, timeFormat: '24h'
   return { label: date.toDateString() === now.toDateString() ? time : full, full }
 }
 
-/** Copy button + send time revealed on hover under a message (either side). */
-const MessageMeta: FC<{ content: string; ts?: number; showTime: boolean }> = ({ content, ts, showTime }) => {
+export interface MessageRatingControl { value?: MessageRating; onRate(value: MessageRating | null): void }
+
+/** Copy, rating and turn usage under the reply that ends a turn (copy only under the user's own), then the send time revealed on hover. */
+const MessageMeta: FC<{ content: string; ts?: number; showTime: boolean; turn?: TrajectoryTurnUsage; rating?: MessageRatingControl }> = ({ content, ts, showTime, turn, rating }) => {
   const [copied, setCopied] = React.useState(false)
   const copy = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     void copyMessageText(content, event.currentTarget.ownerDocument).then((copied) => {
@@ -279,27 +330,40 @@ const MessageMeta: FC<{ content: string; ts?: number; showTime: boolean }> = ({ 
       >
         {copied ? <Check className="assistant-copy-icon" /> : <Copy className="assistant-copy-icon" />}
       </button>
+      {rating && (['up', 'down'] as const).map(value => {
+        const label = uiText(`assistant.rating.${value}`)
+        const pressed = rating.value === value
+        return <button key={value} type="button" className="assistant-copy-btn assistant-rate-btn" aria-pressed={pressed} title={label} aria-label={label} onClick={() => rating.onRate(pressed ? null : value)}>
+          {value === 'up' ? <ThumbUp className="assistant-copy-icon" /> : <ThumbDown className="assistant-copy-icon" />}
+        </button>
+      })}
+      <TurnUsageChip turn={turn} />
       {showTime && ts != null && formatted?.full && <time className="assistant-msg-time" dateTime={new Date(ts).toISOString()} title={formatted?.full}>{formatted?.label}</time>}
     </div>
   )
 }
 
 /** One message row: user / assistant text. */
-const MessageRow: FC<{ message: AiMessage; showMeta?: boolean; copyText?: string; showTime: boolean }> = ({
+const MessageRow: FC<{ message: AiMessage; showMeta?: boolean; copyText?: string; showTime: boolean; turn?: TrajectoryTurnUsage; rating?: MessageRatingControl; navTurn?: number; renderIndex?: number; searchCurrent?: boolean }> = ({
+  renderIndex,
+  searchCurrent,
   message,
   showMeta,
   copyText,
-  showTime
+  showTime,
+  turn,
+  rating,
+  navTurn
 }) => {
   if (message.role === 'tool') return <ActivityBlock entries={[{ result: message }]} />
   if (message.role === 'system') return null
   const mine = message.role === 'user'
   const content = message.displayContent ?? message.content
   return (
-    <div className={`assistant-msg ${mine ? 'mine' : 'theirs'}`}>
+    <div className={`assistant-msg ${mine ? 'mine' : 'theirs'}${searchCurrent ? ' is-search-current' : ''}`} data-nav-turn={navTurn} data-render-index={renderIndex}>
       <MessageAttachments files={message.attachmentFiles} />
-      {content && (message.error ? <ErrorNotice error={content} /> : <div className="assistant-bubble"><BubbleContent content={content} className="assistant-message-markdown" /></div>)}
-      {showMeta && <MessageMeta content={copyText ?? content} ts={message.ts} showTime={showTime} />}
+      {content && (message.error ? <ErrorNotice error={content} /> : <div className={`assistant-bubble${mine && plainLines(content) ? ' is-fit' : ''}`}>{mine && plainLines(content) && <span className="assistant-bubble-sizer" aria-hidden="true">{content}</span>}<BubbleContent content={content} className="assistant-message-markdown" /></div>)}
+      {showMeta && <MessageMeta content={copyText ?? content} ts={message.ts} showTime={showTime} turn={mine ? undefined : turn} rating={mine ? undefined : rating} />}
     </div>
   )
 }
@@ -348,31 +412,6 @@ const ThinkingIndicator: FC<{ phase: 'thinking' | 'working' }> = ({ phase }) => 
   </div>
 )
 
-function ComposerPopover({ anchor, label, role = 'dialog', onClose, children }: {
-  anchor: HTMLElement
-  label: string
-  role?: 'dialog' | 'menu'
-  onClose(): void
-  children: ReactNode
-}): React.ReactElement {
-  const popover = React.useRef<HTMLDivElement>(null)
-  React.useLayoutEffect(() => {
-    const element = popover.current
-    const Observer = element?.ownerDocument.defaultView?.ResizeObserver
-    if (!element || !Observer) return
-    // Host widgets cut their occlusion holes from the popover's box; re-announce it whenever its size changes.
-    const observer = new Observer(() => element.setAttribute('data-plugin-widget-occluder', ''))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-  return <>
-    <div className="assistant-popover-dismiss" onPointerDown={onClose} />
-    <div ref={popover} className="assistant-composer-popover" data-plugin-widget-occluder="" role={role} aria-label={label} onKeyDown={event => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); anchor.focus() }
-    }}>{children}</div>
-  </>
-}
-
 function QueuedMessage({ item, onEdit, onRemove, onSteer, store }: { store: ReturnType<typeof useAssistant>['store']; item: import('./types').PendingMessage; onEdit(text: string): Promise<void>; onRemove(): Promise<void>; onSteer(): Promise<void> }): React.ReactElement {
   const [editing, setEditing] = React.useState(false)
   const [text, setText] = React.useState(item.text)
@@ -399,78 +438,219 @@ export const PermissionControl: FC<{ disabled?: boolean; onChanged(): void }> = 
   const [iconOnly, setIconOnly] = React.useState(false)
   React.useLayoutEffect(() => {
     const page = wrapper.current?.closest('.assistant-page')
-    if (!page || typeof ResizeObserver === 'undefined') return
+    const Observer = page?.ownerDocument.defaultView?.ResizeObserver
+    if (!page || !Observer) return
     const update = (): void => setIconOnly(page.getBoundingClientRect().width <= 460)
     update()
-    const observer = new ResizeObserver(update)
+    const observer = new Observer(update)
     observer.observe(page)
     return () => observer.disconnect()
   }, [])
-  return <div className="assistant-perm" ref={wrapper} onMouseDown={event => event.stopPropagation()}>
+  // The host draws the access control over this wrapper and re-reads its place only when an ancestor resizes or changes
+  // style; a neighbour appearing or changing width moves it without either, so the moved position is written as a style.
+  React.useLayoutEffect(() => {
+    const own = wrapper.current, line = own?.parentElement, View = own?.ownerDocument.defaultView
+    if (!own || !line || !View?.ResizeObserver || !View.MutationObserver) return
+    let left = Math.round(own.getBoundingClientRect().left)
+    const follow = (): void => {
+      const next = Math.round(own.getBoundingClientRect().left)
+      if (next !== left) { left = next; own.style.setProperty('--assistant-perm-left', String(next)) }
+    }
+    const resize = new View.ResizeObserver(follow)
+    const watch = (): void => { for (const child of line.children) resize.observe(child) }
+    const children = new View.MutationObserver(() => { watch(); follow() })
+    watch(); resize.observe(line)
+    children.observe(line, { childList: true })
+    return () => { resize.disconnect(); children.disconnect() }
+  }, [])
+  return <div className={`assistant-perm${iconOnly ? ' is-icon-only' : ''}`} ref={wrapper} onMouseDown={event => event.stopPropagation()}>
     <api.ui.AccessControl variant="compact" iconOnly={iconOnly} disabled={disabled} onChange={onChanged} />
   </div>
 }
 
-export function ModelPicker({ options, value, onSelect }: {
-  options: { value: string; label: string; description: string }[]
+export interface ModelMenuOption { value: string; label: string }
+
+export function modelMenuItems({ options, value, efforts, effort, onModel, onEffort, primaryCount = 6 }: {
+  options: ModelMenuOption[]
   value: string
-  onSelect(value: string): void
-}): React.ReactElement {
-  const [query, setQuery] = React.useState('')
-  const searchable = options.length > 8
-  const filtered = searchable ? options.filter(option => `${option.label} ${option.description}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : options
-  const move = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-    if ((event.target as HTMLElement).tagName === 'INPUT' && event.key !== 'ArrowDown') return
-    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'))
-    if (!buttons.length) return
-    event.preventDefault()
-    const current = buttons.indexOf(event.target as HTMLButtonElement)
-    const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
-    buttons[index]?.focus()
-  }
-  return <div className="assistant-model-menu" onKeyDown={move}>
-    <p className="assistant-composer-menu-title">{uiText('assistant.composer.model')}</p>
-    {searchable && <div className="search-field-row"><input className="search-field" autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder={uiText('assistant.composer.searchModels')} aria-label={uiText('assistant.composer.searchModels')} /></div>}
-    <div className="assistant-model-options" role="listbox" aria-label={uiText('assistant.composer.model')}>
-      {filtered.map(option => <button key={option.value} role="option" aria-selected={option.value === value} className="assistant-model-option" autoFocus={!searchable && option.value === value} title={option.description} onClick={() => onSelect(option.value)}>
-        <span><strong>{option.label}</strong>{(option.value === 'auto' || options.some(other => other.value !== option.value && other.label === option.label)) && <small>{option.description}</small>}</span>{option.value === value && <Check />}
-      </button>)}
-      {filtered.length === 0 && <p className="assistant-model-empty" role="status">{uiText('assistant.composer.noModels')}</p>}
-    </div>
-  </div>
+  efforts: ReasoningEffort[]
+  effort?: ReasoningEffort
+  onModel(value: string): void
+  onEffort(value?: ReasoningEffort): void
+  primaryCount?: number
+}): UiMenuItem[] {
+  const inline = options.length <= primaryCount + 1 ? options : options.filter((option, index) => index < primaryCount || option.value === value)
+  const more = options.filter(option => !inline.includes(option))
+  const model = (option: ModelMenuOption): UiMenuItem => ({ id: `model:${option.value}`, label: option.label, type: 'radio', checked: option.value === value, onSelect: () => onModel(option.value) })
+  const items = inline.map(model)
+  if (efforts.length) items.push({ type: 'separator' }, {
+    id: 'effort', label: uiText('assistant.effort.label'),
+    submenu: [undefined, ...efforts].map((level): UiMenuItem => ({ id: `effort:${level ?? 'default'}`, label: uiText(level ? `assistant.effort.${level}` : 'assistant.effort.default'), type: 'radio', checked: level === effort, onSelect: () => onEffort(level) }))
+  })
+  if (more.length) items.push({ type: 'separator' }, { id: 'more-models', label: uiText('assistant.composer.moreModels'), submenu: more.map(model) })
+  return items
 }
 
-export function EffortPicker({ value, supported, modelLabel, onChange, onModels }: {
-  value?: ReasoningEffort
-  supported: ReasoningEffort[]
-  modelLabel: string
-  onChange(value?: ReasoningEffort): void
-  onModels(): void
-}): React.ReactElement {
-  const current = value && supported.includes(value) ? value : undefined
-  const sliderIndex = Math.max(0, supported.indexOf(current ?? 'high'))
-  return <div className="assistant-effort-menu">
-    <div className="assistant-effort-heading">
-      <Lightning />
-      <strong>{uiText(current ? `assistant.effort.${current}` : 'assistant.effort.default')}</strong>
-      <button type="button" className="assistant-effort-reset" aria-label={uiText('assistant.effort.reset')} title={uiText('assistant.effort.reset')} disabled={!current} onClick={() => onChange(undefined)}><Reset /></button>
-    </div>
-    <button type="button" className="assistant-effort-model" autoFocus onClick={onModels} aria-label={uiText('assistant.composer.model')}>{modelLabel}<ChevronRight /></button>
-    {supported.length ? <>
-      <input className="assistant-effort-slider" type="range" min={0} max={supported.length - 1} step={1}
-        aria-label={uiText('assistant.effort.label')} aria-valuetext={uiText(current ? `assistant.effort.${current}` : 'assistant.effort.default')}
-        value={sliderIndex} onChange={event => onChange(supported[Number(event.target.value)])}
-        style={{ '--slider-fill': `${sliderIndex / Math.max(1, supported.length - 1) * 100}%` } as React.CSSProperties} />
-      <div className="assistant-effort-levels">{supported.map(effort => <button key={effort} type="button" disabled={!supported.includes(effort)} aria-pressed={current === effort} onClick={() => onChange(effort)}>{uiText(`assistant.effort.${effort}`)}</button>)}</div>
-    </> : <p className="assistant-effort-unavailable">{uiText('assistant.effort.unavailable')}</p>}
-  </div>
+/** Valley's in-app menu, measured in the running app: 28px rows, 4px padding inside a 1px border, separators of 1px plus 4px above and below, at least 178px wide; a row is 8px padding, a 16px check slot and an 8px gap before its label, 8px after it, plus 22px for a submenu caret. */
+const MENU = { row: 28, inset: 5, separator: 9, minWidth: 178, rowChrome: 40, caret: 22, gap: 6, margin: 8 }
+
+/**
+ * Where a host menu opens above `rect`, right edge on its right edge. A sandboxed anchor reaches the host as its bottom-left
+ * point only, so the host would open the menu downward over the composer; without room above, the anchor is used after all.
+ */
+export function menuAboveTarget(items: UiMenuItem[], rect: { top: number; right: number }, textWidth: (text: string) => number): { x: number; y: number } | undefined {
+  const rows = items.filter(item => item.type !== 'separator')
+  const height = 2 * MENU.inset + rows.length * MENU.row + (items.length - rows.length) * MENU.separator
+  const width = Math.max(MENU.minWidth, 2 * MENU.inset + Math.max(0, ...rows.map(item => MENU.rowChrome + Math.ceil(textWidth(item.label ?? '')) + (item.submenu?.length ? MENU.caret : 0))))
+  const y = rect.top - MENU.gap - height
+  return y >= MENU.margin ? { x: rect.right - width, y } : undefined
+}
+
+/** Where the menu of `items` opens above `anchor`, its labels measured in the host menu's font in the anchor's document. */
+function menuAbove(items: UiMenuItem[], anchor: HTMLElement): { x: number; y: number } | undefined {
+  const probe = anchor.ownerDocument.createElement('span')
+  probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;white-space:nowrap;font-family:var(--interface-font);font-size:var(--small-font-size)'
+  anchor.ownerDocument.body.appendChild(probe)
+  try { return menuAboveTarget(items, anchor.getBoundingClientRect(), text => { probe.textContent = text; return probe.getBoundingClientRect().width }) } finally { probe.remove() }
+}
+
+/** Eight lines of composer text, then it scrolls. */
+const COMPOSER_MAX_HEIGHT = 172
+
+/** What Enter does in the composer: send (or queue while a turn runs), with the other key for a new line. */
+export function composerHint(busy: boolean, sendOnEnter: boolean): string {
+  const mod = api.ui.hasModKey({ metaKey: true, ctrlKey: false }) ? '⌘' : 'Ctrl+'
+  return uiText(`assistant.composer.hint.${busy ? 'queue' : 'send'}${sendOnEnter ? 'Enter' : 'Mod'}`, { mod })
+}
+
+type SearchMark = { key: string; left: number; top: number; width: number; height: number; current: boolean }
+
+/** Message text as it reads once rendered: Markdown markers, link targets and HTML tags dropped, so matches count what the reader sees. */
+export function readableText(source: string): string {
+  return source
+    .replace(/```[^\n]*\n?/g, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/(^|[^\w*])\*(?=\S)([^*\n]+?)\*(?!\w)/g, '$1$2')
+}
+
+/** Every occurrence of the search, counted in the message text itself: host-rendered Markdown is not in the plugin's DOM. */
+export function searchMatches(items: RenderItem[], needle: string): Array<{ item: number; occurrence: number }> {
+  if (!needle) return []
+  const found: Array<{ item: number; occurrence: number }> = []
+  items.forEach((item, index) => {
+    if (item.kind !== 'message' || (item.message.role !== 'user' && item.message.role !== 'assistant') || item.message.error) return
+    const text = readableText(item.message.displayContent ?? item.message.content).toLocaleLowerCase()
+    for (let at = text.indexOf(needle), occurrence = 0; at >= 0 && found.length < 2000; at = text.indexOf(needle, at + needle.length)) found.push({ item: index, occurrence: occurrence++ })
+  })
+  return found
+}
+
+/** Ranges of the search in text the plugin itself renders inside one element (the bubble sizer and host widgets are skipped). */
+function textRanges(scope: Element, needle: string): Range[] {
+  const ranges: Range[] = []
+  const owner = scope.ownerDocument
+  const walker = owner.createTreeWalker(scope, NodeFilter.SHOW_TEXT, { acceptNode: node => node.parentElement?.closest('[aria-hidden="true"], .assistant-msg-meta') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT })
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue?.toLocaleLowerCase() ?? ''
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+      const range = owner.createRange()
+      range.setStart(node, at); range.setEnd(node, at + needle.length)
+      ranges.push(range)
+    }
+  }
+  return ranges
+}
+
+/**
+ * Find in chat: the count and order come from the message text; up/down scroll to the message that holds the current match.
+ * Text the plugin renders gets overlay marks (the current one stronger); a host-rendered reply that holds the current match
+ * is tinted instead, since its words are outside the plugin's DOM.
+ */
+function useSearchMatches(root: HTMLElement | null, items: RenderItem[], needle: string, current: number): { count: number; marks: SearchMark[]; currentItem?: number } {
+  const matches = React.useMemo(() => searchMatches(items, needle), [items, needle])
+  const index = matches.length ? ((current % matches.length) + matches.length) % matches.length : -1
+  const target = index >= 0 ? matches[index] : undefined
+  const [marks, setMarks] = React.useState<SearchMark[]>([])
+  const [tinted, setTinted] = React.useState<number | undefined>()
+  React.useEffect(() => {
+    const view = root?.ownerDocument.defaultView
+    if (!root || !needle || !view) { setMarks([]); setTinted(undefined); return }
+    let frame = 0
+    const paint = (): void => {
+      frame = 0
+      const origin = root.getBoundingClientRect()
+      const next: SearchMark[] = []
+      let currentDrawn = false
+      for (const element of Array.from(root.querySelectorAll<HTMLElement>('.assistant-msg[data-render-index]'))) {
+        const item = Number(element.dataset.renderIndex)
+        textRanges(element, needle).forEach((range, occurrence) => {
+          const current = target?.item === item && target.occurrence === occurrence
+          if (current) currentDrawn = true
+          Array.from(range.getClientRects?.() ?? []).filter(rect => rect.width > 0).forEach((rect, part) => next.push({ key: `${item}:${occurrence}:${part}`, left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height, current }))
+        })
+      }
+      setMarks(previous => previous.length === next.length && previous.every((mark, at) => mark.key === next[at].key && mark.left === next[at].left && mark.top === next[at].top && mark.current === next[at].current) ? previous : next)
+      setTinted(target && !currentDrawn ? target.item : undefined)
+    }
+    paint()
+    const ownMarks = (node: Node): boolean => (node instanceof view.Element ? node : node.parentElement)?.closest('.assistant-search-marks') != null
+    const observer = new ((view as unknown as typeof globalThis).MutationObserver)(records => { if (!frame && records.some(record => !ownMarks(record.target))) frame = view.requestAnimationFrame(paint) })
+    observer.observe(root, { childList: true, subtree: true, characterData: true })
+    const Resize = (view as unknown as typeof globalThis).ResizeObserver
+    const resize = Resize ? new Resize(() => { if (!frame) frame = view.requestAnimationFrame(paint) }) : undefined
+    resize?.observe(root)
+    return () => { observer.disconnect(); resize?.disconnect(); if (frame) view.cancelAnimationFrame(frame) }
+  }, [root, needle, target?.item, target?.occurrence])
+  React.useEffect(() => {
+    if (!root || !target) return
+    root.querySelector<HTMLElement>(`.assistant-msg[data-render-index="${target.item}"]`)?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+  }, [root, target?.item, target?.occurrence])
+  return { count: matches.length, marks, currentItem: tinted }
 }
 
 /** The full agent chat — main workspace tab. */
-export const Page: FC<MainWorkspaceViewProps> = ({ navigation }) => <ChatView navigation={navigation} />
+/** Chat | Trajectory switch of one conversation; view state only. */
+const PaneTabs: FC<{ id: string; view: 'chat' | 'trajectory'; onChange(view: 'chat' | 'trajectory'): void }> = ({ id, view, onChange }) => {
+  const views = ['chat', 'trajectory'] as const
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const index = views.indexOf(view)
+    const next = event.key === 'ArrowRight' ? views[(index + 1) % views.length] : event.key === 'ArrowLeft' ? views[(index + views.length - 1) % views.length] : event.key === 'Home' ? views[0] : event.key === 'End' ? views[views.length - 1] : undefined
+    if (!next) return
+    event.preventDefault()
+    onChange(next)
+    event.currentTarget.querySelector<HTMLElement>(`[data-view="${next}"]`)?.focus()
+  }
+  return <div className="assistant-pane-tabs" role="tablist" aria-label={uiText('assistant.trajectory.views')} onKeyDown={onKeyDown}>
+    {views.map(value => {
+      const label = uiText(`assistant.trajectory.tab.${value}`)
+      return <button key={value} type="button" role="tab" id={`${id}-tab-${value}`} data-view={value} className="assistant-iconbtn assistant-pane-tab" aria-label={label} data-tooltip={label} aria-selected={view === value} aria-controls={`${id}-panel-${value}`} tabIndex={view === value ? 0 : -1} onClick={() => onChange(value)}>{value === 'chat' ? <Chat /> : <Trajectory />}</button>
+    })}
+  </div>
+}
 
-export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; sidebar?: { onBack(): void; onProperties(): void } }> = ({ navigation, sidebar }) => {
+export const Page: FC<MainWorkspaceViewProps> = ({ navigation, instanceId }) => instanceId ? <PinnedChat id={instanceId} /> : <ChatView navigation={navigation} />
+
+/**
+ * A main tab pinned to one conversation (opened with ⌘-click). The store shows one conversation at a time and the tab makes
+ * its conversation the active chat whenever it is focused (see tabs.ts); while another chat is active, for example in a
+ * split pane that is not focused, it shows only its own title instead of somebody else's conversation.
+ */
+const PinnedChat: FC<{ id: string }> = ({ id }) => {
+  const { snap } = useAssistant()
+  const title = snap.threads.find(thread => thread.id === id)?.title ?? (snap.active?.id === id ? snap.active.title : undefined)
+  React.useEffect(() => { if (title) api.workspace.setMainTabTitle(title, id) }, [id, title])
+  if (snap.active?.id === id) return <ChatView instanceId={id} />
+  const missing = snap.ready && !title
+  return <div className="assistant-page" aria-busy={!missing}>
+    <div className="assistant-page-head"><div className="assistant-page-title-wrap"><div className="assistant-page-title">{title ?? uiText('manifest.name')}</div></div></div>
+    {missing && <div className="assistant-empty" role="alert">{uiText('assistant.surface.missing')}</div>}
+  </div>
+}
+
+export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; sidebar?: { onBack(): void; onProperties(): void }; instanceId?: string }> = ({ navigation, sidebar, instanceId }) => {
   const { store, snap } = useAssistant()
   const activity = useToolActivity(snap.active?.id)
   React.useEffect(() => {
@@ -494,8 +674,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     store.setDraft(draftId, current.text, typeof value === 'function' ? value(current.attachments) : value)
     refreshDraft()
   }, [draftId, store])
-  const [modelListOpen, setModelListOpen] = React.useState(false)
-  const [modelAnchor, setModelAnchor] = React.useState<HTMLButtonElement | null>(null)
+  const [modelMenuOpen, setModelMenuOpen] = React.useState(false)
   const [scrollRequest, requestScroll] = React.useReducer(value => value + 1, 0)
   const bodyRef = React.useRef<HTMLDivElement | null>(null)
   const [awayFromBottom, setAwayFromBottom] = React.useState(false)
@@ -508,6 +687,24 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const messages = React.useMemo(() => snap.active?.messages ?? [], [snap.active?.messages])
   const renderItems = React.useMemo(() => buildRenderItems(messages, activity.steps), [messages, activity.steps])
   const turnCopy = React.useMemo(() => turnEndCopyText(renderItems), [renderItems])
+  const conversationId = snap.active?.id
+  const hasTurns = messages.length > 0
+  const stats = useConversationStats(conversationId && hasTurns ? conversationId : undefined)
+  const { ratings, rate } = useMessageRatings(conversationId && hasTurns ? conversationId : undefined)
+  const messageIndex = React.useMemo(() => new Map(messages.map((message, index) => [message, index])), [messages])
+  const navItems = React.useMemo(() => navigatorItems(messages), [messages])
+  const navTurns = React.useMemo(() => {
+    const turns = new Map<number, number>()
+    renderItems.forEach((item, index) => { if (item.kind === 'message' && item.message.role === 'user') turns.set(index, turns.size) })
+    return turns
+  }, [renderItems])
+  const [messageContent, setMessageContent] = React.useState<HTMLDivElement | null>(null)
+  const messagesRef = React.useRef<HTMLDivElement | null>(null)
+  const [messagesArea, setMessagesArea] = React.useState({ width: 0, height: 0 })
+  const [paneViews, setPaneViews] = React.useState<Record<string, 'chat' | 'trajectory'>>({})
+  const paneView = conversationId && hasTurns ? paneViews[conversationId] ?? 'chat' : 'chat'
+  const paneId = `assistant-pane-${React.useId().replace(/:/g, '')}`
+  const showPane = (view: 'chat' | 'trajectory'): void => { if (conversationId) setPaneViews(current => ({ ...current, [conversationId]: view })) }
   const stoppedWork = snap.stopped && !snap.activeBusy ? renderItems.reduce((last, item, index) => item.kind === 'activity' ? index : item.message.role === 'user' ? -1 : last, -1) : -1
   const source = snap.active?.source
   const readOnly = Boolean(source)
@@ -523,12 +720,37 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const fitInput = React.useCallback((el = inputRef.current): void => {
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`
+    el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT)}px`
   }, [])
 
   React.useLayoutEffect(() => {
     fitInput()
   }, [draft, fitInput])
+
+  const chatShown = paneView === 'chat'
+  const [searchOpen, setSearchOpen] = React.useState(false)
+  const [search, setSearch] = React.useState('')
+  const searchRef = React.useRef<HTMLInputElement | null>(null)
+  const needle = searchOpen ? search.trim().toLocaleLowerCase() : ''
+  React.useEffect(() => { setSearchOpen(false); setSearch('') }, [conversationId])
+  const openSearch = (): void => { showPane('chat'); setSearchOpen(true); window.setTimeout(() => searchRef.current?.focus(), 0) }
+  const closeSearch = (): void => { setSearch(''); setSearchOpen(false) }
+  const [searchAt, setSearchAt] = React.useState(0)
+  React.useEffect(() => setSearchAt(0), [needle])
+  const { count: searchHits, marks: searchMarks, currentItem: searchItem } = useSearchMatches(chatShown ? messageContent : null, renderItems, needle, searchAt)
+  const searchIndex = searchHits ? ((searchAt % searchHits) + searchHits) % searchHits : -1
+  const stepSearch = (by: number): void => { if (searchHits) setSearchAt(current => current + by) }
+  React.useLayoutEffect(() => {
+    const element = messagesRef.current, Observer = element?.ownerDocument.defaultView?.ResizeObserver
+    if (!element || !Observer) return
+    const measure = (): void => { const box = element.getBoundingClientRect(); setMessagesArea(previous => previous.width === Math.round(box.width) && previous.height === Math.round(box.height) ? previous : { width: Math.round(box.width), height: Math.round(box.height) }) }
+    measure()
+    const observer = new Observer(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [chatShown, conversationId])
+  const readingIndex = useReadingIndex(chatShown ? messageContent : null, navItems.length, !awayFromBottom)
+  const navigatorShown = chatShown && navItems.length >= 2 && messagesArea.width >= NAVIGATOR_MIN_WIDTH
 
   const jumpToLatest = (): void => {
     requestScroll()
@@ -623,6 +845,30 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const unavailableModel = Boolean(snap.active?.model && (!selectedConnection?.configured || !selectedModelInfo))
   const modelName = selectedModelInfo?.label || snap.active?.model?.model || uiText('auto.c614ba7c453c')
   const selectedModelLabel = unavailableModel ? `${modelName} · ${uiText('assistant.composer.modelUnavailable')}` : modelName
+  const contextWindow = contextWindowUsage(snap.contextUsage?.inputTokens, snap.active?.model ? modelContextWindow(snap.active.model, snap.config) : snap.contextUsage?.capacity)
+  const openModelMenu = (anchor: HTMLElement): void => {
+    void store.reloadConfig().catch(error => setAttachmentError(String(error)))
+    const items = modelMenuItems({
+      value: overrideValue,
+      options: [
+        { value: 'auto', label: uiText('auto.c614ba7c453c') },
+        ...connections.filter(connection => connection.configured).flatMap(connection => connection.models.map(model => ({ connection, model })))
+          .map(({ connection, model }, _index, all) => {
+            const label = model.label || model.id
+            return { value: `${connection.id}:${model.id}`, label: all.some(other => other.connection !== connection && (other.model.label || other.model.id) === label) ? `${label} · ${connection.label || connection.providerName || connection.provider}` : label }
+          })
+      ],
+      efforts: availableEfforts,
+      effort: selectedEffort,
+      onModel: value => {
+        if (value === 'auto') store.setModelOverride(null)
+        else { const selected = parseModelValue(value, connections); if (selected) store.setModelOverride(selected) }
+      },
+      onEffort: effort => store.setReasoningEffort(effort)
+    })
+    setModelMenuOpen(true)
+    void api.ui.openMenu(items, menuAbove(items, anchor) ?? { anchor, align: 'end', gap: 6 }).catch(error => setAttachmentError(String(error))).finally(() => setModelMenuOpen(false))
+  }
 
   const dragHandlers = {
     onDragEnter: (event: React.DragEvent<HTMLDivElement>) => {
@@ -651,43 +897,48 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     },
   }
 
+  const paneTabs = conversationId && hasTurns ? <PaneTabs id={paneId} view={paneView} onChange={showPane} /> : null
   return (
     <div className="assistant-page" aria-busy={!snap.ready}>
-      <div className={`assistant-page-head${sidebar ? ' assistant-mobile-chat-head' : ''}`}>
+      <div className={`assistant-page-head${sidebar ? ' assistant-mobile-chat-head' : ''}${paneTabs && !sidebar ? ' has-pane-tabs' : ''}${readOnly && !sidebar ? ' has-source-icon' : ''}`}>
         {sidebar && <button className="assistant-iconbtn" aria-label={uiText('assistant.mobile.back')} title={uiText('assistant.mobile.back')} onClick={sidebar.onBack}><ChevronLeft /></button>}
         {readOnly && !sidebar && <RemoteIcon className={`assistant-page-source-icon ${remoteIconClass}`} />}
-        <div className="assistant-page-title-wrap">
-          <div className="assistant-page-title">
-            {snap.active?.title ?? uiText('auto.8010d1f4d069')}
-          </div>
+        {searchOpen && !sidebar ? <div className="assistant-page-search">
+          <Search className="assistant-page-search-icon" />
+          <input ref={searchRef} className="assistant-page-search-input" value={search} placeholder={uiText('assistant.search.placeholder')} aria-label={uiText('assistant.search.open')} spellCheck={false}
+            onChange={event => setSearch(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSearch() }
+              else if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); stepSearch(event.shiftKey ? -1 : 1) }
+            }}
+            onBlur={() => { if (!search.trim()) setSearchOpen(false) }} />
+          {needle && <span className="assistant-page-search-count" role="status" aria-live="polite">{searchHits ? uiText('assistant.search.count', { current: searchIndex + 1, total: searchHits }) : uiText('assistant.search.noResults')}</span>}
+          {needle && <button type="button" className="assistant-iconbtn assistant-page-search-step" disabled={!searchHits} aria-label={uiText('assistant.search.previous')} data-tooltip={uiText('assistant.search.previous')} onMouseDown={event => event.preventDefault()} onClick={() => stepSearch(-1)}><ChevronUp /></button>}
+          {needle && <button type="button" className="assistant-iconbtn assistant-page-search-step" disabled={!searchHits} aria-label={uiText('assistant.search.next')} data-tooltip={uiText('assistant.search.next')} onMouseDown={event => event.preventDefault()} onClick={() => stepSearch(1)}><ChevronDown /></button>}
+        </div> : <div className="assistant-page-title-wrap">
+          <HeaderTitle key={conversationId ?? ''} title={snap.active?.title ?? uiText('auto.8010d1f4d069')} editable={Boolean(!sidebar && conversationId && (hasTurns || snap.threads.some(thread => thread.id === conversationId)))} onRename={title => store.renameChat(conversationId!, title).catch(error => setAttachmentError(String(error)))} />
           {readOnly && <div className="assistant-page-subtitle">{remoteLabel} {uiText('auto.ffff80d25a26')}</div>}
-        </div>
+        </div>}
         {sidebar ? <div className="assistant-mobile-chat-actions">
+          {paneTabs}
           <button className="assistant-iconbtn" aria-label={uiText('assistant.mobile.settings')} title={uiText('assistant.mobile.settings')} onClick={sidebar.onProperties}><LuSettings /></button>
-        </div> : readOnly && <span className={`assistant-connection-indicator${connected ? ' is-connected' : ''}`} role="status" aria-label={connectionLabel} title={connectionLabel} />}
+        </div> : <>{readOnly && <span className={`assistant-connection-indicator${connected ? ' is-connected' : ''}`} role="status" aria-label={connectionLabel} title={connectionLabel} />}
+          {paneTabs && <div className="assistant-page-actions"><button type="button" className={`assistant-iconbtn assistant-page-search-btn${searchOpen ? ' is-open' : ''}`} aria-label={uiText(searchOpen ? 'assistant.search.close' : 'assistant.search.open')} data-tooltip={uiText(searchOpen ? 'assistant.search.close' : 'assistant.search.open')}
+            onMouseDown={event => { if (searchOpen) event.preventDefault() }} onClick={searchOpen ? closeSearch : openSearch}>{searchOpen ? <X /> : <Search />}</button>{paneTabs}</div>}</>}
       </div>
 
       <div className="assistant-chat-body" ref={bodyRef}
         {...dragHandlers}
       >
-      <div className="assistant-messages" data-plugin-widget-layout="fill">
+      {paneView === 'trajectory' && conversationId ? <div className="assistant-trajectory-pane" id={`${paneId}-panel-trajectory`} role="tabpanel" aria-labelledby={`${paneId}-tab-trajectory`}><TrajectoryView conversationId={conversationId} onReveal={sidebar ? undefined : () => api.workspace.showProperties(instanceId, { segmentId: STEP_SEGMENT_ID })} /></div> : <div className="assistant-messages" ref={messagesRef} data-plugin-widget-layout="fill" {...(hasTurns ? { id: `${paneId}-panel-chat`, role: 'tabpanel', 'aria-labelledby': `${paneId}-tab-chat` } : {})}>
       <api.ui.ScrollPanel fill followEnd scrollToEndKey={`${draftId}:${scrollRequest}`} onAtEndChange={atEnd => setAwayFromBottom(!atEnd)}>
-      <div className="assistant-message-content" {...dragHandlers}>
+      <div className={`assistant-message-content${navItems.length >= 2 ? ' has-nav-marks' : ''}${navigatorShown ? ' has-navigator' : ''}`} ref={setMessageContent} {...dragHandlers}>
         {activity.error && <ErrorNotice error={activity.error} />}
         {snap.error && !messages.some(message => message.error && (message.content === snap.error || message.failure === snap.error)) && <ErrorNotice error={snap.error} />}
+        {searchMarks.length > 0 && <div className="assistant-search-marks" aria-hidden="true">{searchMarks.map(mark => <span key={mark.key} className={`assistant-search-mark${mark.current ? ' is-current' : ''}`} style={{ left: mark.left, top: mark.top, width: mark.width, height: mark.height }} />)}</div>}
         {messages.length === 0 && !snap.streaming && !readOnly && (
           <div className="assistant-welcome">
-            <div className="assistant-welcome-mark"><Chat />{uiText('manifest.name')}</div>
-            <h2>{uiText('assistant.welcome.title')}</h2>
-            <p>{uiText(snap.active?.projectId ? 'assistant.welcome.project' : 'assistant.welcome.description')}</p>
-            <div className="assistant-starters">
-              {([{ key: 'explore', Icon: Folder }, { key: 'write', Icon: Pencil }, { key: 'plan', Icon: Check }] as const).map(({ key, Icon }) => (
-                <button key={key} className="assistant-starter" disabled={Boolean(draft.trim()) || snap.activeBusy} onClick={() => {
-                  setDraft(uiText(`assistant.welcome.${key}Prompt`))
-                  inputRef.current?.focus()
-                }}><Icon /><span>{uiText(`assistant.welcome.${key}`)}</span></button>
-              ))}
-            </div>
+            <h2>{uiText('assistant.welcome.prompt')}</h2>
           </div>
         )}
         {renderItems.map((item, i) =>
@@ -698,6 +949,11 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
               showMeta={item.message.role === 'user' || (turnCopy[i] != null && (!snap.activeBusy || i < renderItems.length - 1))}
               copyText={turnCopy[i]}
               showTime={showTimestamps}
+              turn={turnCopy[i] != null ? messageTurnFor(stats, messages, messageIndex.get(item.message) ?? -1) : undefined}
+              rating={turnCopy[i] != null && item.message.id ? { value: ratings[item.message.id], onRate: value => rate(item.message.id!, value) } : undefined}
+              navTurn={navTurns.get(i)}
+              renderIndex={i}
+              searchCurrent={searchItem === i}
             />
           ) : (
             <WorkDisclosure key={i} summary={<><WorkDuration startedAt={item.startedAt} endedAt={item.endedAt} running={snap.activeBusy && !renderItems.slice(i + 1).some(next => next.kind === 'message' && next.message.role === 'user')} /><ChevronRight className="assistant-activity-caret" />{stoppedWork === i && <span className="assistant-work-stopped" role="status">{uiText('assistant.run.stopped')}</span>}</>}>
@@ -719,6 +975,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         )}
         {snap.streaming && !snap.streamingText && !snap.pending && <ThinkingIndicator phase={snap.phase} />}
 
+        {snap.stopped && !snap.activeBusy && stoppedWork < 0 && <div className="assistant-msg theirs" role="status"><div className="assistant-bubble assistant-stopped">{uiText('assistant.run.stopped')}</div></div>}
         {snap.pending && <div className="assistant-run-status" role="status"><Hand />{uiText('assistant.run.approval')}</div>}
         {snap.pending && (
           <ApprovalCard request={snap.pending} onRespond={(a) => store.respond(snap.pending!.requestId, a)} />
@@ -740,18 +997,18 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         )}
       </div>
       </api.ui.ScrollPanel>
-      </div>
+      {navigatorShown && <MessageNavigator items={navItems} active={readingIndex} area={messagesArea} content={messageContent} onJump={index => { jumpToMessage(messageContent, index) }} />}
+      </div>}
 
       <div className="assistant-composer-dock">
-      {snap.stopped && !snap.activeBusy && stoppedWork < 0 && <div className="assistant-composer-status" role="status">{uiText('assistant.run.stopped')}</div>}
       {!readOnly && slashOpen && <SlashMenu commands={slashMatches} selected={Math.min(slashIndex, slashMatches.length - 1)} onSelect={chooseSlash} />}
       {!readOnly && snap.active?.mode === 'plan' && snap.active.plan?.status === 'review' && !snap.activeBusy && <div className="assistant-plan-review" role="group" aria-label={uiText('assistant.plan.review')}>
         <span>{uiText('assistant.plan.review')}</span>
-        {snap.active.plan.directory && <span>{['plan.md', 'tasks.md', 'acceptance.md', 'decisions.md'].map(name => <button className="assistant-btn assistant-btn-ghost" key={name} onClick={() => api.workspace.openFile(`${snap.active!.plan!.directory}/${name}`)}>{name}</button>)}</span>}
+        {snap.active.plan.directory && <span>{['plan.md', 'tasks.md', 'acceptance.md', 'decisions.md'].map(name => <button className="assistant-btn assistant-btn-ghost" key={name} {...fileOpenHandlers(`${snap.active!.plan!.directory}/${name}`)}>{name}</button>)}</span>}
         <button className="assistant-btn assistant-btn-ghost" onClick={() => { void store.changePlan(snap.active!.plan!.id).then(() => inputRef.current?.focus()).catch(error => setAttachmentError(String(error))) }}>{uiText('assistant.plan.change')}</button>
         <button className="assistant-btn" onClick={() => { void store.implementPlan(snap.active!.plan!.id).catch(error => setAttachmentError(String(error))) }}>{uiText('assistant.plan.implement')}</button>
       </div>}
-      {awayFromBottom && <button type="button" className="assistant-jump-latest" data-plugin-widget-occluder="" title={uiText('assistant.scroll.latest')} aria-label={uiText('assistant.scroll.latest')} onClick={jumpToLatest}><ArrowDown /></button>}
+      {awayFromBottom && paneView === 'chat' && <button type="button" className="assistant-jump-latest" data-plugin-widget-occluder="" title={uiText('assistant.scroll.latest')} aria-label={uiText('assistant.scroll.latest')} onClick={jumpToLatest}><ArrowDown /></button>}
       {readOnly ? (
         <div className="assistant-channel-banner" role="status">
           <RemoteIcon className={remoteIconClass} />
@@ -763,15 +1020,14 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         >
           {attachmentError && <ErrorNotice error={attachmentError} />}
           {attachments.length > 0 && (
-            <div className="assistant-attach-chips">
+            <div className="assistant-attach-cards" role="list">
               {attachments.map((a, i) => (
-                <span className="assistant-attach-chip" key={a.path}>
-                  {a.kind === 'image' ? <img src={assetUrlForRelPath(a.path)} alt={a.fileName} /> : <Folder />}
-                  <span title={a.fileName}>{a.fileName}</span>
-                  <button title={uiText('auto.e963907dac5c')} onClick={() => { if (a.id) void api.backend.call('attachments.discard', { id: a.id }).catch(error => setAttachmentError(String(error))); setAttachments((list) => list.filter((_, j) => j !== i)) }}>
+                <div className={`assistant-attach-card${a.kind === 'image' ? ' is-image' : ''}`} role="listitem" key={a.path} title={a.fileName}>
+                  {a.kind === 'image' ? <img src={assetUrlForRelPath(a.path)} alt={a.fileName} /> : <span className="assistant-attach-card-file"><Folder /><span>{a.fileName}</span></span>}
+                  <button type="button" className="assistant-attach-card-remove" title={uiText('auto.e963907dac5c')} aria-label={`${uiText('auto.e963907dac5c')}: ${a.fileName}`} onClick={() => { if (a.id) void api.backend.call('attachments.discard', { id: a.id }).catch(error => setAttachmentError(String(error))); setAttachments((list) => list.filter((_, j) => j !== i)) }}>
                     <X className="" />
                   </button>
-                </span>
+                </div>
               ))}
             </div>
           )}
@@ -781,11 +1037,32 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
             </div>
             {snap.active!.pendingMessages!.map(item => <QueuedMessage key={item.id} store={store} item={item} onEdit={text => store.editQueued(item.id, text)} onRemove={() => store.removeQueued(item.id)} onSteer={() => store.steerQueued(item.id)} />)}
           </div>}
+          <div className="assistant-composer-row">
+              <button
+                type="button"
+                className="assistant-attach-btn"
+                title={uiText('auto.2d6c04901b6c')}
+                aria-label={uiText('auto.ae85e4ee1e6c')}
+                disabled={attaching}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Plus className="" />
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files?.length) void addFiles(e.target.files)
+                  e.target.value = ''
+                }}
+              />
           <textarea
             ref={inputRef}
             className="assistant-composer-input"
             aria-label={uiText('assistant.composer.message')}
-            placeholder={uiText(snap.activeBusy ? 'assistant.composer.followUp' : snap.active?.mode === 'plan' ? snap.active.plan?.status === 'changes' ? 'assistant.plan.changesPlaceholder' : 'assistant.plan.placeholder' : 'auto.24bf2a34e6f4')}
+            placeholder={snap.active?.mode === 'plan' && !snap.activeBusy ? uiText(snap.active.plan?.status === 'changes' ? 'assistant.plan.changesPlaceholder' : 'assistant.plan.placeholder') : composerHint(snap.activeBusy, sendOnEnter)}
             aria-controls={slashOpen ? 'assistant-slash-menu' : undefined}
             aria-activedescendant={slashOpen ? `assistant-slash-${slashMatches[Math.min(slashIndex, slashMatches.length - 1)].id}` : undefined}
             rows={1}
@@ -798,79 +1075,45 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
             onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void addFiles(event.clipboardData.files) } }}
             onKeyDown={(e) => composerKeyDown(e, submit)}
           />
-          <div className="assistant-composer-toolbar">
-            <div className="assistant-composer-left">
-              <button
-                className="assistant-attach-btn"
-                title={uiText('auto.2d6c04901b6c')}
-                aria-label={uiText('auto.ae85e4ee1e6c')}
-                disabled={attaching}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Plus className="" />
-              </button>
-              <PermissionControl disabled={snap.activeBusy} onChanged={() => { void store.reloadConfig().catch(error => setAttachmentError(String(error))) }} />
-              {snap.active?.mode === 'plan' && <span className="assistant-plan-mode" title={uiText('assistant.plan.description')}><ReadBook />{uiText('assistant.plan.label')}</span>}
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  if (e.target.files?.length) void addFiles(e.target.files)
-                  e.target.value = ''
-                }}
-              />
-            </div>
             <div className="assistant-composer-right">
-              <div className="assistant-model-wrap">
-                <button className="assistant-model-select" type="button" disabled={snap.activeBusy}
-                  aria-label={uiText('assistant.composer.model')} aria-haspopup="dialog"
-                  title={snap.active?.model?.model ?? uiText('auto.c614ba7c453c')}
-                  aria-expanded={Boolean(modelAnchor)} onClick={event => { setModelListOpen(false); setModelAnchor(modelAnchor ? null : event.currentTarget); if (!modelAnchor) void store.reloadConfig().catch(error => setAttachmentError(String(error))) }}
-                ><Model /><span>{selectedModelLabel}{selectedEffort && <span className="assistant-model-effort"> {uiText(`assistant.effort.${selectedEffort}`)}</span>}</span><ChevronRight className="assistant-model-chevron" /></button>
-                {modelAnchor && <ComposerPopover anchor={modelAnchor} label={uiText('assistant.composer.model')} onClose={() => setModelAnchor(null)}>
-                  {!modelListOpen ? <EffortPicker value={selectedEffort} supported={availableEfforts} modelLabel={selectedModelLabel}
-                    onChange={effort => store.setReasoningEffort(effort)} onModels={() => setModelListOpen(true)} /> : <div><ModelPicker value={overrideValue} options={[
-                    { value: 'auto', label: uiText('auto.c614ba7c453c'), description: uiText('assistant.composer.autoModel') },
-                    ...connections.filter(connection => connection.configured).flatMap(connection => connection.models.map(model => ({
-                      value: `${connection.id}:${model.id}`, label: model.label || model.id,
-                      description: connection.label || connection.providerName || connection.provider
-                    })))
-                  ]} onSelect={value => {
-                    if (value === 'auto') store.setModelOverride(null)
-                    else { const selected = parseModelValue(value, connections); if (selected) store.setModelOverride(selected) }
-                    setModelListOpen(false)
-                  }} /></div>}
-                </ComposerPopover>}
-              </div>
+              {snap.activeBusy && (
+                <button type="button" className="assistant-send-round assistant-send-stop" title={uiText('auto.9e253470c876')} aria-label={uiText('auto.9e253470c876')} onClick={() => store.stop()}>
+                  <Stop className="" />
+                </button>
+              )}
+              {snap.activeBusy && (draft.trim() || attachments.length > 0) && <button type="button" className="assistant-send-round assistant-steer" title={uiText('assistant.queue.steer')} aria-label={uiText('assistant.queue.steer')} disabled={attaching} onClick={() => {
+                const promise = store.send(draft, attachments.length ? attachments : undefined)
+                const item = store.getSnapshot().active?.pendingMessages?.at(-1)
+                setDraft(''); setAttachments([])
+                if (item) void store.steerQueued(item.id)
+                void promise.catch(error => setAttachmentError(String(error)))
+              }}><Steer /></button>}
+              {(!snap.activeBusy || draft.trim() || attachments.length > 0) && <button
+                  type="button"
+                  className="assistant-send-round"
+                  title={uiText(snap.activeBusy ? 'assistant.queue.add' : 'auto.9bc2575c3930')}
+                  aria-label={uiText(snap.activeBusy ? 'assistant.queue.add' : 'auto.9bc2575c3930')}
+                  onClick={submit}
+                  disabled={(!draft.trim() && attachments.length === 0) || attaching}
+                >
+                  {snap.activeBusy ? <Queue /> : <ReturnKey />}
+                </button>}
             </div>
-            {snap.activeBusy && (
-              <button className="assistant-send-round assistant-send-stop" title={uiText('auto.9e253470c876')} aria-label={uiText('auto.9e253470c876')} onClick={() => store.stop()}>
-                <Stop className="" />
-              </button>
-            )}
-            {snap.activeBusy && (draft.trim() || attachments.length > 0) && <button className="assistant-iconbtn assistant-steer" title={uiText('assistant.queue.steer')} aria-label={uiText('assistant.queue.steer')} disabled={attaching} onClick={() => {
-              const promise = store.send(draft, attachments.length ? attachments : undefined)
-              const item = store.getSnapshot().active?.pendingMessages?.at(-1)
-              setDraft(''); setAttachments([])
-              if (item) void store.steerQueued(item.id)
-              void promise.catch(error => setAttachmentError(String(error)))
-            }}><Steer /></button>}
-            {(!snap.activeBusy || draft.trim() || attachments.length > 0) && <button
-                className="assistant-send-round"
-                title={uiText(snap.activeBusy ? 'assistant.queue.add' : 'auto.9bc2575c3930')}
-                aria-label={uiText(snap.activeBusy ? 'assistant.queue.add' : 'auto.9bc2575c3930')}
-                onClick={submit}
-                disabled={(!draft.trim() && attachments.length === 0) || attaching}
-              >
-                {snap.activeBusy ? <Queue /> : <Send />}
-              </button>}
           </div>
         </div>
       )}
+      {readOnly && conversationChipShown(stats, contextWindow ?? undefined) && <div className="assistant-composer-meta is-read-only"><ConversationChip stats={stats} usage={contextWindow ?? undefined} breakdown={snap.contextUsage?.breakdown} /></div>}
+      {!readOnly && <div className="assistant-composer-meta">
+        {snap.active?.mode === 'plan' && <span className="assistant-plan-mode" title={uiText('assistant.plan.description')}><ReadBook />{uiText('assistant.plan.label')}</span>}
+        <button type="button" className="assistant-model-label" disabled={snap.activeBusy}
+          aria-label={`${uiText('assistant.composer.model')}: ${selectedModelLabel}${selectedEffort ? ` ${uiText(`assistant.effort.${selectedEffort}`)}` : ''}`} aria-haspopup="menu" aria-expanded={modelMenuOpen}
+          title={snap.active?.model?.model ?? uiText('auto.c614ba7c453c')}
+          onClick={event => openModelMenu(event.currentTarget)}
+        ><span className="assistant-model-name">{selectedModelLabel}</span>{selectedEffort && <span className="assistant-model-effort">{uiText(`assistant.effort.${selectedEffort}`)}</span>}</button>
+        <PermissionControl disabled={snap.activeBusy} onChanged={() => { void store.reloadConfig().catch(error => setAttachmentError(String(error))) }} />
+        <ConversationChip stats={stats} usage={contextWindow ?? undefined} breakdown={snap.contextUsage?.breakdown} />
+      </div>}
       </div>
-      {!readOnly && snap.active && <VoiceControls hiddenLauncher requested={snap.voiceConversationId === snap.active.id} onClose={() => store.closeVoice()} conversationId={snap.active.id} executionState={snap.activeBusy ? snap.phase : snap.stopped ? 'cancelled' : snap.error ? 'failed' : snap.active.plan?.status === 'review' ? 'review' : 'idle'} response={(() => { const message = [...(snap.active?.messages ?? [])].reverse().find(message => message.role === 'assistant' && message.content && !message.error && !message.toolCalls?.length); return message?.id && !snap.activeBusy ? { id: message.id, text: message.content } : undefined })()} onTranscript={({ id, text }) => store.send(text, undefined, id, 'voice')} onError={setAttachmentError} onInterrupted={() => store.interruptVoice()} />}
       {dropping && !readOnly && <div className="assistant-drop-overlay" role="status"><span>{uiText('assistant.attachment.drop')}</span></div>}
       </div>
     </div>

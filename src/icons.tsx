@@ -27,12 +27,6 @@ const Svg: FC<IconProps & { children: ReactNode }> = ({ className, children }) =
   </svg>
 )
 
-export const Send: FC<IconProps> = (p) => (
-  <Svg {...p}>
-    <path d="M12 20V4m-7 7 7-7 7 7" />
-  </Svg>
-)
-
 export const Plus: FC<IconProps> = (p) => (
   <Svg {...p}>
     <line x1="12" y1="5" x2="12" y2="19" />
@@ -93,18 +87,37 @@ export const ChevronRight: FC<IconProps> = (p) => (
   </Svg>
 )
 
+export const ChevronUp: FC<IconProps> = (p) => <Svg {...p}><polyline points="6 15 12 9 18 15" /></Svg>
+export const ChevronDown: FC<IconProps> = (p) => <Svg {...p}><polyline points="6 9 12 15 18 9" /></Svg>
+
 export const ChevronLeft: FC<IconProps> = (p) => (
   <Svg {...p}>
     <polyline points="15 18 9 12 15 6" />
   </Svg>
 )
 
-/* react-icons IoFolderOutline path (plugins can't bundle react-icons — it would
-   drag in a second React instance), inlined with its native 512 viewBox. */
+/* react-icons FaRegFolder / FaRegFolderOpen / SlNote paths (plugins can't bundle react-icons — it would
+   drag in a second React instance), inlined; their viewBoxes carry the margin stroke icons have, so they weigh the same at one box size. */
 export const Folder: FC<IconProps> = ({ className }) => (
-  <svg className={className} width="16" height="16" viewBox="0 0 512 512" fill="none"
-    stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="32" aria-hidden="true">
-    <path d="M440 432H72a40 40 0 0 1-40-40V120a40 40 0 0 1 40-40h75.89a40 40 0 0 1 22.19 6.72l27.84 18.56a40 40 0 0 0 22.19 6.72H440a40 40 0 0 1 40 40v240a40 40 0 0 1-40 40zM32 192h448" />
+  <svg className={className} width="16" height="16" viewBox="-32 -32 576 576" fill="currentColor" aria-hidden="true">
+    <path d="M464 128H272l-54.63-54.63c-6-6-14.14-9.37-22.63-9.37H48C21.49 64 0 85.49 0 112v288c0 26.51 21.49 48 48 48h416c26.51 0 48-21.49 48-48V176c0-26.51-21.49-48-48-48zm0 272H48V112h140.12l54.63 54.63c6 6 14.14 9.37 22.63 9.37H464v224z" />
+  </svg>
+)
+
+export const FolderOpen: FC<IconProps> = ({ className }) => (
+  <svg className={className} width="16" height="16" viewBox="-36 -32 648 576" fill="currentColor" aria-hidden="true">
+    <path d="M527.9 224H480v-48c0-26.5-21.5-48-48-48H272l-64-64H48C21.5 64 0 85.5 0 112v288c0 26.5 21.5 48 48 48h400c16.5 0 31.9-8.5 40.7-22.6l79.9-128c20-31.9-3-73.4-40.7-73.4zM48 118c0-3.3 2.7-6 6-6h134.1l64 64H426c3.3 0 6 2.7 6 6v42H152c-16.8 0-32.4 8.8-41.1 23.2L48 351.4zm400 282H72l77.2-128H528z" />
+  </svg>
+)
+
+export const FolderPlus: FC<IconProps> = (p) => (
+  <Svg {...p}><path d="M12 10v6m-3-3h6" /><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></Svg>
+)
+
+/** New chat (SlNote), everywhere a chat is started. */
+export const Compose: FC<IconProps> = ({ className }) => (
+  <svg className={className} width="16" height="16" viewBox="-128 -128 1280 1280" fill="currentColor" aria-hidden="true">
+    <path d="M799.344 960.288h-736v-800h449.6l64.704-62.336-1.664-1.664H63.344c-35.344 0-64 28.656-64 64v800c0 35.344 28.656 64 64 64h736c35.344 0 64-28.656 64-64V491.632l-64 61.088v407.568zM974.224 41.44C945.344 13.76 913.473-.273 879.473-.273c-53.216 0-92.032 34.368-102.592 44.897-14.976 14.784-439.168 438.353-439.168 438.353-3.328 3.391-5.76 7.535-7.008 12.143-11.488 42.448-69.072 230.992-69.648 232.864-2.976 9.664-.32 20.193 6.8 27.217a26.641 26.641 0 0 0 18.913 7.84c2.752 0 5.52-.4 8.239-1.248 1.952-.656 196.496-63.569 228.512-73.12 4.224-1.248 8.048-3.536 11.216-6.624 20.208-19.936 410.112-403.792 441.664-436.384 32.624-33.664 48.847-68.657 48.223-104.097-.591-35.008-17.616-68.704-50.4-100.128zm-43.791 159.679c-17.808 18.368-157.249 156.16-414.449 409.536l-19.68 19.408c-29.488 9.12-100.097 31.808-153.473 49.024 17.184-56.752 37.808-125.312 47.008-157.743C444.8 466.464 808.223 103.6 822.03 89.968c2.689-2.689 27.217-26.257 57.44-26.257 17.153 0 33.681 7.824 50.465 23.92 20.065 19.248 30.4 37.744 30.689 55.024.32 17.792-9.84 37.456-30.191 58.464z" />
   </svg>
 )
 
@@ -141,19 +154,16 @@ export const Tool: FC<IconProps> = (p) => (
   </Svg>
 )
 
-export const Pin: FC<IconProps> = (p) => (
-  <Svg {...p}>
-    <line x1="12" y1="17" x2="12" y2="22" />
-    <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z" />
-  </Svg>
+/* react-icons TiPinOutline / TiPin (Typicons, 24 viewBox), inlined: a chat's pin button, outline while unpinned and filled while pinned. */
+export const PinOutline: FC<IconProps> = ({ className }) => (
+  <svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M21.436 7.586l-3.998-4.02c-.752-.756-2.063-.764-2.83-.006-.196.196-.35.436-.418.629-.653 1.362-1.354 2.215-2.254 2.727l-.217.105c-.968.485-2.285.979-4.719.979-.266 0-.521.052-.766.152-.484.202-.879.595-1.082 1.084-.199.484-.199 1.041 0 1.525.104.249.25.471.435.651l3.235 3.235-3.822 5.353 5.352-3.822 3.227 3.227c.186.189.406.339.656.441.247.103.503.154.766.154s.519-.052.765-.154c.498-.205.883-.592 1.08-1.078.103-.242.155-.507.155-.768 0-2.436.494-3.752.978-4.721.496-.992 1.369-1.748 2.754-2.414.271-.104.51-.256.711-.457.772-.782.768-2.051-.008-2.822zm-5.248 4.801c-.819 1.643-1.188 3.37-1.195 5.604l-7.993-7.991c2.139 0 3.814-.335 5.396-1.084l.235-.105c1.399-.699 2.468-1.893 3.388-3.834l3.924 4.051c-1.863.893-3.056 1.96-3.755 3.359z" />
+  </svg>
 )
-
-export const Compose: FC<IconProps> = (p) => (
-  <Svg {...p}><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="m16 3 5 5M10 14l-1 4 4-1L22 8a3.5 3.5 0 0 0-5-5Z" /></Svg>
-)
-
-export const FolderOpen: FC<IconProps> = (p) => (
-  <Svg {...p}><path d="M3 9V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 21h15a2 2 0 0 0 2-1.5l2-8A2 2 0 0 0 20 9H7a2 2 0 0 0-2 1.5L3 19a2 2 0 0 1-2-2V9" /></Svg>
+export const PinFilled: FC<IconProps> = ({ className }) => (
+  <svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M16.729 4.271c-.389-.391-1.021-.393-1.414-.004-.104.104-.176.227-.225.355-.832 1.736-1.748 2.715-2.904 3.293-1.297.64-2.786 1.085-5.186 1.085-.13 0-.26.025-.382.076-.245.102-.439.297-.541.541-.101.244-.101.52 0 .764.051.123.124.234.217.326l3.243 3.243-4.537 6.05 6.05-4.537 3.242 3.242c.092.094.203.166.326.217.122.051.252.078.382.078s.26-.027.382-.078c.245-.102.44-.295.541-.541.051-.121.077-.252.077-.381 0-2.4.444-3.889 1.083-5.166.577-1.156 1.556-2.072 3.293-2.904.129-.049.251-.121.354-.225.389-.393.387-1.025-.004-1.414l-3.997-4.02z" />
+  </svg>
 )
 
 export const Pencil: FC<IconProps> = (p) => (
@@ -184,17 +194,7 @@ export const WhatsApp: FC<IconProps> = ({ className }) => (
   </svg>
 )
 
-export const Model: FC<IconProps> = (p) => <Svg {...p}>
-  <path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" />
-  <path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" />
-  <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4" />
-  <path d="M17.599 6.5a3 3 0 0 0 .399-1.375" />
-  <path d="M6.003 5.125A3 3 0 0 0 6.401 6.5" />
-  <path d="M3.477 10.896a4 4 0 0 1 .585-.396" />
-  <path d="M19.938 10.5a4 4 0 0 1 .585.396" />
-  <path d="M6 18a4 4 0 0 1-1.967-.516" />
-  <path d="M19.967 17.484A4 4 0 0 1 18 18" />
-</Svg>
+export const Trajectory: FC<IconProps> = (p) => <Svg {...p}><path d="M3 3v16a2 2 0 0 0 2 2h16M10 6h8M8 11h7M12 16h6" /></Svg>
 export const Steer: FC<IconProps> = (p) => <Svg {...p}><path d="M5 20v-7a5 5 0 0 1 5-5h9m-5-5 5 5-5 5" /></Svg>
 export const Queue: FC<IconProps> = (p) => <Svg {...p}><path d="M4 6h16M4 12h10M4 18h10m4-3 3 3-3 3" /></Svg>
 export const Chevrons: FC<IconProps> = (p) => <Svg {...p}><path d="m5 6 6 6-6 6m8-12 6 6-6 6" /></Svg>
@@ -212,7 +212,14 @@ const speedometerPaths = ["M128 416h256v48H128zM256 288c17.7 0 32-14.3 32-32s-14
 export const speedometerIcon = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${speedometerPaths.map(d => `<path d="${d}"/>`).join('')}</svg>`)}`
 export const Speedometer: FC<IconProps> = ({ className }) => <svg className={className} width="16" height="16" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">{speedometerPaths.map(d => <path key={d} d={d} />)}</svg>
 
-export const Lightning: FC<IconProps> = p => <Svg {...p}><path d="m13 2-10 12h8l-1 8 11-13h-8l1-7Z" /></Svg>
-export const Reset: FC<IconProps> = p => <Svg {...p}><path d="M3 11a9 9 0 1 1 2.8 7M3 4v7h7" /></Svg>
+export const Microphone: FC<IconProps> = p => <Svg {...p}><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3" /></Svg>
+export const ReturnKey: FC<IconProps> = p => <Svg {...p}><path d="M20 4v7a4 4 0 0 1-4 4H4m5-5-5 5 5 5" /></Svg>
 
 export const Stopwatch: FC<IconProps> = (p) => <Svg {...p}><path d="M10 2h4M12 2v3m6 1 2-2M12 9v4" /><circle cx="12" cy="13" r="8" /></Svg>
+export const User: FC<IconProps> = (p) => <Svg {...p}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></Svg>
+export const Sparkle: FC<IconProps> = (p) => <Svg {...p}><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z" /><path d="M19 16v4m-2-2h4" /></Svg>
+export const Info: FC<IconProps> = (p) => <Svg {...p}><circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><circle cx="12" cy="7.5" r=".6" fill="currentColor" /></Svg>
+export const Database: FC<IconProps> = (p) => <Svg {...p}><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></Svg>
+export const Gauge: FC<IconProps> = (p) => <Svg {...p}><path d="m12 14 4-4M3.3 19a10 10 0 1 1 17.4 0" /></Svg>
+export const ThumbUp: FC<IconProps> = (p) => <Svg {...p}><path d="M7 10v11" /><path className="assistant-thumb-fill" d="M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 8a2 2 0 0 1-1.9 1.4H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9Z" /></Svg>
+export const ThumbDown: FC<IconProps> = (p) => <Svg {...p}><path d="M17 14V3" /><path className="assistant-thumb-fill" d="M9 18.1 10 14H4.2a2 2 0 0 1-1.9-2.6l2.3-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.8a2 2 0 0 0-1.8 1.1L12 22a3.1 3.1 0 0 1-3-3.9Z" /></Svg>

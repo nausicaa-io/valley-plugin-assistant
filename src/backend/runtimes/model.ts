@@ -1,5 +1,6 @@
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { AiChatRequest, AiMessage, AiStreamEvent, AiToolCall } from '../../types'
+import type { ModelStep, ModelTrace } from '../trajectory/recorder'
 export const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const text = (value: unknown): string => typeof value === 'string' ? value : ''
@@ -30,7 +31,15 @@ export function deepseekMessage(value: unknown): AiMessage {
   const role = ['user', 'assistant', 'tool', 'system'].includes(text(message.role)) ? message.role as AiMessage['role'] : 'system'
   return { role, content: typeof message.content === 'string' ? message.content : blocks.filter(block => block.type === 'text').map(block => text(block.text)).join('\n'), ...(toolCalls.length ? { toolCalls } : {}), ...(message.toolCallId ? { toolCallId: text(message.toolCallId) } : {}) }
 }
-export async function bridgeModel(input: { params: Record<string, unknown>; request: AiChatRequest; context: PluginBackendOperationContext; send(value: unknown): Promise<void>; onText(text: string): void; onProgress?(event: AiStreamEvent): void; active: Map<string, string>; continuations?: Map<number, AiMessage['continuation']>; prepare?(request: AiChatRequest): Promise<AiChatRequest> }): Promise<void> {
+type StreamedUsage = { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number }
+const USAGE_KEYS = ['inputTokens', 'outputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'reasoningTokens'] as const
+/** Usage events may each carry only some counts (input with the first event, output with the last): keep every count reported so far. */
+function mergeUsage(merged: StreamedUsage | undefined, event: AiStreamEvent): StreamedUsage {
+  const next = { ...merged }, counts = event as StreamedUsage
+  for (const key of USAGE_KEYS) if (typeof counts[key] === 'number') next[key] = counts[key]
+  return next
+}
+export async function bridgeModel(input: { params: Record<string, unknown>; request: AiChatRequest; context: PluginBackendOperationContext; send(value: unknown): Promise<void>; onText(text: string): void; onProgress?(event: AiStreamEvent): void; active: Map<string, string>; continuations?: Map<number, AiMessage['continuation']>; prepare?(request: AiChatRequest): Promise<AiChatRequest>; trace?: ModelTrace }): Promise<void> {
   const { params, request, context, send } = input
   const body = params
   if (body.model !== request.model) throw new Error('Runtime requested a different model')
@@ -49,6 +58,7 @@ export async function bridgeModel(input: { params: Record<string, unknown>; requ
   input.active.set(nativeId, id)
   let index = 0, textIndex = -1, content = '', chain = Promise.resolve(), failure: unknown
   const emittedCalls = new Set<string>()
+  let step: ModelStep | undefined, usage: StreamedUsage | undefined
   const chunk = (chunk: unknown) => send({ jsonrpc: '2.0', method: 'valley/ai/chunk', params: { id: params.id, chunk } })
   const dispatch = async (event: AiStreamEvent): Promise<void> => {
     context.cancellation.throwIfAborted()
@@ -71,14 +81,20 @@ export async function bridgeModel(input: { params: Record<string, unknown>; requ
       await chunk({ type: 'block-end', index: position, block: { type: 'tool-call', id: call.id, name: call.name, arguments: argumentsText } })
     } else if (event.type === 'error') throw new Error(event.error)
   }
-  const off = context.api.ai.onStream(event => { if (event.requestId === id) chain = chain.then(() => dispatch(event)).catch(error => { failure ??= error; void context.api.ai.cancel(id).catch(() => {}) }) })
+  const off = context.api.ai.onStream(event => { if (event.requestId === id && ((event.type === 'text' && event.text) || event.type === 'tool_call')) step?.firstToken(); if (event.requestId === id && event.type === 'usage') usage = mergeUsage(usage, event); if (event.requestId === id) chain = chain.then(() => dispatch(event)).catch(error => { failure ??= error; void context.api.ai.cancel(id).catch(() => {}) }) })
   let interrupt!: (error: Error) => void
   const interrupted = new Promise<never>((_resolve, reject) => { interrupt = reject })
   void interrupted.catch(() => {})
   const abort = () => { off(); interrupt(new Error('Model request cancelled')) }
   context.cancellation.addEventListener('abort', abort, { once: true })
   if (context.cancellation.aborted) abort()
-  const complete = (request: AiChatRequest) => { context.cancellation.throwIfAborted(); return Promise.race([context.api.ai.complete(request), interrupted]) }
+  const complete = (request: AiChatRequest) => { context.cancellation.throwIfAborted(); usage = undefined; step = input.trace?.model(request.model, { messages, tools: request.tools?.length ?? 0, definitions: request.tools, options: { provider: request.provider, reasoningEffort: request.reasoningEffort, temperature: request.temperature, maxTokens: request.maxTokens } }); return Promise.race([context.api.ai.complete(request), interrupted]) }
+  const finishStep = (completion: Awaited<ReturnType<typeof context.api.ai.complete>>) => {
+    const reported = usage ?? (completion.events ?? []).reduce<StreamedUsage | undefined>((merged, event) => event.type === 'usage' ? mergeUsage(merged, event) : merged, undefined)
+    const totals = completion as StreamedUsage
+    const value = (key: keyof StreamedUsage) => reported?.[key] ?? (totals[key] ? totals[key] : undefined)
+    step?.finish({ inputTokens: value('inputTokens'), outputTokens: value('outputTokens'), cachedInputTokens: value('cachedInputTokens'), cacheWriteTokens: value('cacheWriteTokens'), reasoningTokens: value('reasoningTokens'), text: completion.text || content, callIds: [...new Set([...emittedCalls, ...completion.toolCalls.map(call => call.id)])], reasoning: completion.continuation?.reasoningContent })
+  }
   try {
     const assembled: AiChatRequest = { ...request, requestId: id, messages: [...(system ? [system] : []), ...history, ...messages.filter(message => message.role !== 'system')], tools }
     const prepared = input.prepare ? await input.prepare(assembled) : assembled
@@ -86,6 +102,7 @@ export async function bridgeModel(input: { params: Record<string, unknown>; requ
     await chain
     if (failure) throw failure
     if (!content.trim() && !emittedCalls.size && !completion.text.trim() && !completion.toolCalls.length) {
+      finishStep(completion)
       context.cancellation.throwIfAborted()
       id = crypto.randomUUID()
       input.active.set(nativeId, id)
@@ -97,8 +114,9 @@ export async function bridgeModel(input: { params: Record<string, unknown>; requ
     if (completion.text.startsWith(content) && completion.text.length > content.length) await dispatch({ requestId: id, type: 'text', text: completion.text.slice(content.length) })
     for (const call of completion.toolCalls) await dispatch({ requestId: id, type: 'tool_call', call })
     if (!content.trim() && !completion.toolCalls.length) throw new Error(`The model returned an empty response after retrying (finish: ${completion.finishReason ?? 'unknown'}). Try sending the message again.`)
+    finishStep(completion)
     if (textIndex >= 0) await chunk({ type: 'block-end', index: textIndex, block: { type: 'text', text: content } })
     await chunk({ type: 'usage', usage: { inputTokens: completion.inputTokens ?? 0, outputTokens: completion.outputTokens ?? 0 } })
     await chunk({ type: 'finish', reason: { kind: completion.toolCalls.length ? 'tool-calls' : 'stop' } })
-  } finally { off(); context.cancellation.removeEventListener('abort', abort); input.active.delete(nativeId); void context.api.ai.cancel(id).catch(() => {}) }
+  } catch (error) { step?.fail(error, context.cancellation.aborted); throw error } finally { off(); context.cancellation.removeEventListener('abort', abort); input.active.delete(nativeId); void context.api.ai.cancel(id).catch(() => {}) }
 }

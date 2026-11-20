@@ -53,7 +53,12 @@ it('expands a project without creating a chat and exposes folders only through s
   expect(open).toHaveBeenCalledWith('canopy')
   fireEvent.click(screen.getByRole('button', { name: 'New conversation: Forest' }))
   expect(newChat).toHaveBeenCalledWith('forest')
-  fireEvent.click(screen.getByRole('button', { name: 'Project settings: Forest' }))
+  const openMenu = vi.spyOn(api.ui, 'openMenu').mockResolvedValue(null)
+  fireEvent.click(screen.getByRole('button', { name: 'Project actions: Forest' }))
+  const items = openMenu.mock.calls.at(-1)![0] as Array<{ label?: string; icon?: unknown; onSelect?(): void }>
+  expect(items.map(item => item.label)).toEqual(['New conversation', 'Edit project', 'Project settings'])
+  expect(items.every(item => item.icon)).toBe(true)
+  items[2].onSelect!()
   expect(api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#projects')
   expect(screen.queryByDisplayValue('Observe moss.')).toBeNull()
   render(<ProjectsPane />)
@@ -81,4 +86,42 @@ it('keeps project search results capped at five until Show more is clicked', asy
   expect(screen.getAllByRole('button', { name: /^Forest report/ })).toHaveLength(5)
   fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
   expect(screen.getAllByRole('button', { name: /^Forest report/ })).toHaveLength(7)
+})
+
+it('edits a project in a modal: the name and folder removals apply on Save, an added folder is revoked on Cancel', async () => {
+  const { api } = createMockValleyApi()
+  const project = { id: '7f1d6f0a-3a55-4c53-9a7e-2f7b6f0f2c11', name: 'Forest', instructions: '', folders: ['a'], configurationRevision: 3, createdAt: 1, updatedAt: 1 }
+  let roots = [{ id: 'a', name: 'moss', path: '/fixtures/moss' }]
+  const call = vi.fn(async (_operation, { method, payload }: { method: string; payload?: { rootId?: string } }) => {
+    if (method === 'list') return [project]
+    if (method === 'addFolder') roots = [...roots, { id: 'b', name: 'lichen', path: '/fixtures/lichen' }]
+    if (method === 'removeFolder') roots = roots.filter(root => root.id !== payload?.rootId)
+    return { project, roots }
+  })
+  api.backend.call = call as unknown as typeof api.backend.call
+  initRuntime(api); initLocalization(api)
+  const openMenu = vi.spyOn(api.ui, 'openMenu').mockResolvedValue(null)
+  render(<ProjectMode chats={[]} busy={false} onSelect={async () => {}} onNewChat={() => {}} onOpen={() => {}} />)
+  const edit = async (): Promise<void> => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Project actions: Forest' }))
+    await act(async () => { (openMenu.mock.calls.at(-1)![0] as Array<{ onSelect?(): void }>)[1].onSelect!() })
+    await screen.findByText('moss')
+  }
+  await edit()
+  expect(screen.getByText('Source folders')).toBeInTheDocument()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add folder' })) })
+  expect(await screen.findByText('lichen')).toBeInTheDocument()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })) })
+  expect(call).toHaveBeenCalledWith('projects.request', { method: 'removeFolder', payload: { id: project.id, rootId: 'b' } })
+  await waitFor(() => expect(screen.queryByText('Source folders')).toBeNull())
+
+  await edit()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove access: moss' }))
+  expect(screen.queryByText('moss')).toBeNull()
+  expect(call).not.toHaveBeenCalledWith('projects.request', { method: 'removeFolder', payload: { id: project.id, rootId: 'a' } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: 'Forest floor' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+  expect(call).toHaveBeenCalledWith('projects.request', { method: 'removeFolder', payload: { id: project.id, rootId: 'a' } })
+  expect(call).toHaveBeenCalledWith('projects.request', { method: 'update', payload: { id: project.id, name: 'Forest floor', expectedRevision: 3 } })
+  await waitFor(() => expect(screen.queryByText('Source folders')).toBeNull())
 })

@@ -100,13 +100,14 @@ describe('assistant sidebar — channel visibility', () => {
 })
 
 
-it('highlights a project chat only once and limits its folder to five until expanded', async () => {
+it('lists a project chat only in its folder and limits the folder to five until expanded', async () => {
   const mock = createMockValleyApi()
   const project = { id: 'forest', name: 'Forest', instructions: '', folders: [], createdAt: 1, updatedAt: 1 }
   for (let index = 1; index <= 7; index++) {
     const chat = { ...thread(`p${index}`, `Forest report ${index}`), projectId: project.id, updatedAt: 10 - index }
     mock.chatThreads.set(chat.id, chat)
   }
+  mock.chatThreads.set('loose', { ...thread('loose', 'Meadow note'), updatedAt: 1 })
   mock.api.backend.call = vi.fn(async () => [project]) as unknown as typeof mock.api.backend.call
   initRuntime(mock.api)
   const store = getStore(mock.api)
@@ -115,30 +116,68 @@ it('highlights a project chat only once and limits its folder to five until expa
   await act(async () => { await store.openChat('p1') })
   const selected = () => container.querySelectorAll('.assistant-thread-row.active')
   const projectRows = () => container.querySelectorAll('.assistant-project-tree-chats .assistant-thread-row')
+  const recentRows = () => container.querySelectorAll('.assistant-chat-section .assistant-thread-row')
   await waitFor(() => expect(projectRows()).toHaveLength(5))
   expect(container.querySelector('.assistant-project-tree-row.active')).toBeNull()
   expect(selected()).toHaveLength(1)
   expect(selected()[0].closest('.assistant-project-tree-chats')).not.toBeNull()
+  // Recents holds only the chat without a project.
+  expect(recentRows()).toHaveLength(1)
+  expect(recentRows()[0].textContent).toContain('Meadow note')
 
   fireEvent.click(screen.getByRole('button', { name: 'Forest' }))
   expect(projectRows()).toHaveLength(0)
-  expect(selected()).toHaveLength(1)
-  expect(selected()[0].closest('.assistant-chat-section')).not.toBeNull()
+  expect(selected()).toHaveLength(0)
+  expect(recentRows()).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: 'Forest' }))
   expect(selected()).toHaveLength(1)
-  expect(selected()[0].closest('.assistant-project-tree-chats')).not.toBeNull()
 
   await act(async () => { await store.openChat('p7') })
   expect(projectRows()).toHaveLength(5)
-  expect(selected()).toHaveLength(1)
-  expect(selected()[0].closest('.assistant-chat-section')).not.toBeNull()
+  expect(selected()).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
   expect(projectRows()).toHaveLength(7)
   expect(selected()).toHaveLength(1)
   expect(selected()[0].closest('.assistant-project-tree-chats')).not.toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+  await act(async () => { await store.openChat('loose') })
   expect(selected()).toHaveLength(1)
   expect(selected()[0].closest('.assistant-chat-section')).not.toBeNull()
+})
+
+
+it('shows Pinned at the top only while a chat is pinned and toggles it from the row pin button', async () => {
+  const mock = createMockValleyApi()
+  mock.chatThreads.set('moss', { ...thread('moss', 'Moss survey'), updatedAt: 2 })
+  mock.chatThreads.set('fern', { ...thread('fern', 'Fern survey'), updatedAt: 1 })
+  mock.api.backend.call = vi.fn(async () => []) as unknown as typeof mock.api.backend.call
+  initRuntime(mock.api)
+  getStore(mock.api)
+  const { container } = render(<Panel />)
+  await screen.findByRole('button', { name: 'Fern survey' })
+  const pinnedRows = () => [...container.querySelectorAll('.assistant-pinned-section .assistant-thread-row')].map(row => row.textContent)
+  expect(screen.queryByRole('heading', { name: 'Pinned' })).toBeNull()
+  const pin = screen.getByRole('button', { name: 'Pin: Fern survey' })
+  expect(pin).toHaveAttribute('aria-pressed', 'false')
+  await act(async () => { fireEvent.click(pin) })
+  await waitFor(() => expect(pinnedRows()).toEqual(['Fern survey']))
+  // The Pinned section is the first thing in the list, and the chat is listed nowhere else.
+  expect(container.querySelector('.assistant-sidebar-scroll')!.firstElementChild).toBe(container.querySelector('.assistant-pinned-section'))
+  expect(screen.getAllByRole('button', { name: 'Fern survey' })).toHaveLength(1)
+  expect(container.querySelector('.assistant-pinned-section .assistant-thread-line > svg')).toBeNull()
+  // The heading folds the section like Projects and Recents, without unpinning anything.
+  const fold = screen.getByRole('button', { name: 'Pinned' })
+  expect(fold).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.click(fold)
+  expect(fold).toHaveAttribute('aria-expanded', 'false')
+  expect(pinnedRows()).toEqual([])
+  expect(screen.queryByRole('button', { name: 'Fern survey' })).toBeNull()
+  fireEvent.click(fold)
+  expect(pinnedRows()).toEqual(['Fern survey'])
+  const unpin = screen.getByRole('button', { name: 'Unpin: Fern survey' })
+  expect(unpin).toHaveAttribute('aria-pressed', 'true')
+  await act(async () => { fireEvent.click(unpin) })
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Pinned' })).toBeNull())
+  expect(screen.getByRole('button', { name: 'Fern survey' }).closest('.assistant-pinned-section')).toBeNull()
 })
 
 
@@ -314,7 +353,8 @@ it.each([false, true])('keeps stopped feedback with its current turn (has work: 
   const { container } = render(<Page navigation={{ setController: vi.fn() }} />)
   await act(async () => { await Promise.resolve() })
   const status = screen.getByText('Stopped')
-  expect(status.closest(hasWork ? '.assistant-work-stopped' : '.assistant-composer-status')).toBeTruthy()
+  expect(status.closest(hasWork ? '.assistant-work-stopped' : '.assistant-message-content .assistant-msg.theirs')).toBeTruthy()
+  expect(container.querySelector('.assistant-composer-dock')!.textContent).not.toContain('Stopped')
   expect(container.querySelector('details')?.querySelector('.assistant-work-stopped')).toBeNull()
 })
 
@@ -358,6 +398,23 @@ it.each(['Telegram', 'WhatsApp'])('renames only the %s chat title while preservi
 })
 
 
+it('renames a chat in place on double-click, inside the row and without a separate box', async () => {
+  const mock = await mountPanel({})
+  fireEvent.click(screen.getByRole('button', { name: 'Telegram' }))
+  const original = mock.chatThreads.get('t1')!
+  const open = screen.getByText(original.title).closest('button')!
+  fireEvent.doubleClick(open)
+  const input = await screen.findByRole('textbox', { name: 'Rename' })
+  expect(input).toHaveClass('assistant-thread-rename')
+  expect(input.closest('.assistant-thread-line')).toBeTruthy()
+  expect(input.closest('.assistant-thread-open')).toHaveClass('is-renaming')
+  expect(document.querySelector('.assistant-channel-identity')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'Moss notes' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(screen.getByText('Moss notes')).toBeVisible())
+  expect(mock.chatThreads.get('t1')).toMatchObject({ title: 'Moss notes' })
+})
+
 it.each(['Telegram', 'WhatsApp'])('shows today’s full date and time instead of the %s row icon', async source => {
   const mock = await mountPanel({})
   const id = source === 'Telegram' ? 't1' : 'w1'
@@ -379,7 +436,7 @@ it('keeps Chat and ordered icons on one header row above persistent search and a
   expect(header.querySelectorAll('button')).toHaveLength(5)
   expect(document.querySelectorAll('.assistant-sidebar-toolbar')).toHaveLength(1)
   const controls = Array.from(document.querySelectorAll('.assistant-source-filters button'))
-  expect(controls.map(button => button.getAttribute('aria-label'))).toEqual(['Telegram', 'WhatsApp', 'Chat', 'Start voice', 'Sort by time'])
+  expect(controls.map(button => button.getAttribute('aria-label'))).toEqual(['Telegram', 'WhatsApp', 'Chat', 'Voice is not available yet', 'Sort by time'])
   expect(controls.every(button => !button.textContent)).toBe(true)
   const input = screen.getByRole('textbox', { name: 'Search chats' })
   fireEvent.change(input, { target: { value: 'Absent fern' } })

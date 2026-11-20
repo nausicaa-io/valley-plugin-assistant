@@ -63,7 +63,7 @@ describe('declared Assistant view slots', () => {
     expect(openMain).not.toHaveBeenCalled()
   }, 15000)
 
-  it('keeps sidebar voice local and removes disabled channel navigation', async () => {
+  it('parks voice behind an inert button and removes disabled channel navigation', async () => {
     const mock = createMockValleyApi({ manifest: { id: 'assistant' }, settings: { showTelegram: false, showWhatsApp: false } })
     dispose = register(mock.api)
     const store = getStore(mock.api)
@@ -73,8 +73,14 @@ describe('declared Assistant view slots', () => {
     const view = render(<Sidebar />)
     expect(view.queryByRole('button', { name: 'Telegram' })).toBeNull()
     expect(view.queryByRole('button', { name: 'WhatsApp' })).toBeNull()
-    await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Start voice' })) })
-    expect(store.getSnapshot().voiceConversationId).toBe(store.getSnapshot().active?.id)
+    const voice = view.getAllByRole('button', { name: 'Voice is not available yet' })
+    expect(voice).toHaveLength(1)
+    expect(voice[0].closest('.assistant-composer')).toBeNull()
+    for (const button of voice) expect(button).toBeDisabled()
+    await act(async () => { voice.forEach(button => fireEvent.click(button)) })
+    expect(store.getSnapshot().voiceConversationId).toBeUndefined()
+    expect(view.queryByRole('button', { name: 'Start voice' })).toBeNull()
+    expect(view.container.querySelector('.assistant-voice-page, .assistant-voice-panel, .assistant-voice-entry')).toBeNull()
     expect(openMain).not.toHaveBeenCalled()
   })
 
@@ -197,13 +203,16 @@ describe('declared Assistant view slots', () => {
     const card = mock.api.interop.extensions.providers(SEARCH_RESULT_ACTION_V1)[0].extension
     expect(card).not.toHaveProperty('render')
     expect(await card.open({ id: 'canopy' }, { newTab: true })).toBe(true)
+    expect(open).toHaveBeenCalledWith({ instanceId: 'canopy', title: 'Canopy report', newTab: true })
+    expect(store.getSnapshot().active?.id).not.toBe('canopy')
+    expect(await card.open({ id: 'canopy' }, {})).toBe(true)
     expect(store.getSnapshot().active).toMatchObject({ id: 'canopy' })
     const surface = mock.api.interop.extensions.providers(PLUGIN_SURFACE_V1).find(({ extension }) => extension.surface === 'main_workspace')!.extension
     await surface.restore({ chatId: 'meadow' }, undefined, { background: true })
     expect(store.getSnapshot().active).toMatchObject({ id: 'canopy' })
     await surface.restore({ chatId: 'meadow' })
     expect(store.getSnapshot().active).toMatchObject({ id: 'meadow' })
-    expect(open).toHaveBeenCalledWith({ newTab: true })
+    expect(open).toHaveBeenLastCalledWith()
     expect(send).not.toHaveBeenCalled()
     open.mockClear()
     expect(await card.open({ id: 'missing' }, {})).toBe(false)
@@ -257,24 +266,17 @@ describe('declared Assistant view slots', () => {
     expect(mock.chatThreads.get('canopy')).toMatchObject({ model: { connectionId: 'canopy-connection' } })
   })
 
-  it('puts a starter in the composer without sending or replacing an existing draft', async () => {
+  it('greets an empty chat with one centred line and no starters', async () => {
     const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
     dispose = register(mock.api)
     const store = getStore(mock.api)
     await store.whenReady
-    const views = new Map(vi.mocked(mock.api.registerView).mock.calls)
-    const Sidebar = views.get(config.uiSlots.right_sidebar) as React.ComponentType
+    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
-    const send = vi.spyOn(store, 'send')
-    fireEvent.click(view.getByRole('button', { name: 'Explore notes' }))
-    const input = view.getByRole('textbox', { name: 'Message Assistant' })
-    expect(input).toHaveValue('Help me explore my notes about…')
-    expect(input).toHaveFocus()
-    expect(send).not.toHaveBeenCalled()
-    expect(view.getByRole('button', { name: 'Draft something' })).toBeDisabled()
-    fireEvent.change(input, { target: { value: '' } })
-    expect(view.getByRole('button', { name: 'Draft something' })).toBeEnabled()
+    expect(view.getByRole('heading', { name: "What's on your mind today?" })).toBeInTheDocument()
+    expect(view.queryByRole('button', { name: 'Explore notes' })).toBeNull()
+    expect(view.container.querySelector('.assistant-welcome-mark')).toBeNull()
   })
 
   it('attaches uploads to the selected chat after switching conversations', async () => {
@@ -319,20 +321,55 @@ describe('declared Assistant view slots', () => {
     const Sidebar = views.get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
-    await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Select model' })) })
-    fireEvent.click(document.querySelector<HTMLButtonElement>('.assistant-effort-model')!)
-    const picker = view
-    expect(picker.queryByRole('textbox', { name: 'Search models…' })).toBeNull()
-    fireEvent.keyDown(picker.getByRole('option', { name: 'forest model' }), { key: 'ArrowDown' })
-    const option = picker.getByRole('option', { name: 'meadow model' })
-    expect(option).toHaveFocus()
-    fireEvent.click(option)
+    const openMenu = vi.spyOn(mock.api.ui, 'openMenu').mockResolvedValue(null)
+    const modelButton = () => view.getByRole('button', { name: /^Select model: / })
+    await act(async () => { fireEvent.click(modelButton()) })
+    const items = openMenu.mock.calls.at(-1)![0]
+    expect((openMenu.mock.calls.at(-1)![1] as { anchor: HTMLElement }).anchor).toBe(modelButton())
+    expect(items.filter(item => item.type === 'radio').map(item => item.label)).toEqual(['Auto', 'forest model', 'meadow model'])
+    expect(items.some(item => item.description)).toBe(false)
+    await act(async () => { items.find(item => item.label === 'meadow model')!.onSelect!() })
     expect(store.getSnapshot().active?.model).toEqual({ provider: 'openai', model: 'shared-model', connectionId: 'meadow' })
-    fireEvent.keyDown(document.querySelector('.assistant-effort-model')!, { key: 'Escape' })
-    expect(view.getByRole('button', { name: 'Select model' })).toHaveTextContent('meadow model')
-    await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Select model' })) })
-    fireEvent.click(document.querySelector<HTMLButtonElement>('.assistant-effort-model')!)
-    expect(picker.getByRole('option', { name: 'meadow model' })).toHaveFocus()
+    expect(modelButton()).toHaveTextContent('meadow model')
+    await act(async () => { fireEvent.click(modelButton()) })
+    expect(openMenu.mock.calls.at(-1)![0].filter(item => item.checked).map(item => item.label)).toEqual(['meadow model'])
+  })
+
+  it('shows the context ring only for metered tokens against a known model window and has no composer microphone', async () => {
+    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const configValue = (await mock.api.assistant.getConfig()).data!
+    configValue.connections = [{
+      id: 'forest', provider: 'openai', label: 'forest', providerName: 'OpenAI', providerDescription: '', providerIcon: '',
+      requiresKey: true, providerCapabilities: [], baseUrl: '', configured: true, authMode: 'key' as const, createdAt: 1,
+      models: [{ provider: 'openai', id: 'fern', label: 'Fern', contextWindow: 200_000 }, { provider: 'openai', id: 'moss', label: 'Moss' }]
+    }]
+    mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [], model: { provider: 'openai', model: 'fern', connectionId: 'forest' } })
+    const call = mock.api.backend.call
+    mock.api.backend.call = (async (method: string, payload?: unknown) => method === 'session.snapshot'
+      ? { conversationId: 'canopy', revision: 1, state: 'IDLE', runId: null, streamingText: '', queue: [], paused: false, error: null, context: { inputTokens: 50_000, capacity: 200_000, reservedTokens: 40_000, availableTokens: 110_000, usedFraction: 0.25, estimated: true, model: 'fern', compacting: false, breakdown: { systemTokens: 2000, toolsTokens: 8000, messageTokens: 40_000 } } }
+      : call(method, payload)) as typeof call
+    dispose = register(mock.api)
+    const store = getStore(mock.api)
+    await store.whenReady
+    await store.openChat('canopy')
+    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
+    const view = render(<Sidebar />)
+    await act(async () => {})
+    const ring = view.getByRole('button', { name: 'Context window 25% used · 50,000 of 200,000 tokens' })
+    expect(ring).toHaveAttribute('title', 'Context window 25% used · 50,000 of 200,000 tokens')
+    expect(ring).toHaveTextContent('25%')
+    await act(async () => { fireEvent.click(ring) })
+    const card = render(<>{mock.popovers.at(-1)!.node}</>).container
+    expect([...card.querySelectorAll('[data-section="context"] dd')].map(node => node.textContent)).toEqual(['~2K', '~8K', '~40K'])
+    expect(card.querySelector('.assistant-context-figures')).toHaveTextContent('~50K / 200K')
+    await act(async () => { mock.popovers.at(-1)!.close() })
+    expect(ring.closest('.assistant-composer-meta')).toBeTruthy()
+    expect(ring.closest('.assistant-composer')).toBeNull()
+    const composer = view.container.querySelector<HTMLElement>('.assistant-composer')!
+    expect(within(composer).queryByRole('button', { name: 'Voice is not available yet' })).toBeNull()
+    expect(composer.querySelector('.assistant-composer-right')!.lastElementChild).toBe(within(composer).getByRole('button', { name: 'Send' }))
+    await act(async () => { store.setModelOverride({ provider: 'openai', model: 'moss', connectionId: 'forest' }) })
+    expect(view.queryByRole('button', { name: /Context window/ })).toBeNull()
   })
 
   it('updates existing message dates when core preferences change', async () => {

@@ -407,3 +407,7 @@ export interface InboundAttachment {
     fileName: string
     mime?: string
 }
+
+/** The longest chat title a rename keeps, in characters. */
+export const CHAT_TITLE_MAX = 60
+export function clampChatTitle(title: string): string { return [...title.trim()].slice(0, CHAT_TITLE_MAX).join('').trim() }

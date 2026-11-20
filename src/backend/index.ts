@@ -5,7 +5,7 @@ import { AssistantRuntime } from './engine/service'
 import { configurationHandlers } from './configuration'
 import { configurationDomainHandlers, configurationDomainSchemas } from './configuration/domainCommands'
 import { readConfig } from './store'
-import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, saveChat, captureChat, chatRevision, restoreChat } from './threads'
+import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, saveChat, captureChat, chatRevision, restoreChat, readRatings, rateMessage } from './threads'
 import { readMemory } from './memory'
 import { steerRuntime, runNativeRuntime, respondToRuntime } from './runtimes'
 import { z } from 'zod'
@@ -30,6 +30,7 @@ import type { TurnSubmission } from '../contracts/execution'
 import type { OutboundDelivery } from './channels/deliveryQueue'
 import type { DurableRecord } from './persistence/repositories'
 import { createSealedTestOperations } from './sealedTest'
+import { trajectoryHandlers } from './trajectory/store'
 export function register(api: PluginBackendApi): () => Promise<void> {
   const workflow = createWorkflowAdapter(api)
   initBackend(api)
@@ -258,6 +259,17 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     if (!parsed.success) throw new Error(t('assistant.backend.invalidRequest'))
     return { output: await runSkill(REALM_ROOT, parsed.data.runnable, parsed.data.args) }
   }))
+  const offTrajectory = Object.entries(trajectoryHandlers(api.data, async id => (await readChat(REALM_ROOT, id))?.messages ?? [])).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
+  const ratingTarget = z.object({ conversationId: z.string().min(1).max(256) })
+  const offRatings = [
+    api.rpc.handle('ratings.read', input => accepted(() => readRatings(REALM_ROOT, ratingTarget.strict().parse(input).conversationId))),
+    api.rpc.handle('ratings.set', input => accepted(async () => {
+      const value = ratingTarget.extend({ messageId: z.string().min(1).max(256), rating: z.enum(['up', 'down']).nullable() }).strict().parse(input)
+      const ratings = await rateMessage(REALM_ROOT, value.conversationId, value.messageId, value.rating)
+      api.rpc.emit('ratings.changed', { conversationId: value.conversationId, ratings })
+      return ratings
+    }))
+  ]
   const offEmbeddings = api.rpc.handle('embeddings.compute', input => accepted(() => computeEmbeddings(input)))
   const offEmbeddingsV2 = api.rpc.handle('embeddings.computeV2', input => accepted(() => computeEmbeddingsV2(input)))
   const disposers = Object.entries({ ai: aiDriver, channels: channelsDriver }).flatMap(([namespace, methods]) => Object.entries(methods).map(([name, method]) => {
@@ -278,6 +290,8 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     closeBackend(api)
     offRuntime.forEach(dispose => dispose())
     offProjectOperations.forEach(dispose => dispose())
+    offTrajectory.forEach(dispose => dispose())
+    offRatings.forEach(dispose => dispose())
     const processes = stopProjectProcesses()
     offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offToolbox(); offSkills(); offEmbeddings(); offEmbeddingsV2(); disposers.forEach(dispose => dispose())
     const runs = cancelAllRuns()

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ContextEngine } from '../../src/backend/context/compactor'
-import { contextUsage } from '../../src/backend/context/tokenMeter'
+import { contextBreakdown, contextUsage, estimateTokens } from '../../src/backend/context/tokenMeter'
 import { AssistantRepository } from '../../src/backend/persistence/repositories'
 import { datasetFixture } from '../backendDatasetFixture'
 import type { AiChatRequest } from '../../src/types'
@@ -10,6 +10,19 @@ describe('context compaction', () => {
   it('keeps model capacity unknown and labels estimates', () => {
     expect(contextUsage(request(), null)).toMatchObject({ capacity: null, estimated: true, availableTokens: null })
     expect(contextUsage(request(), 10000, 400)).toMatchObject({ inputTokens: 400, reservedTokens: 2000, estimated: false, availableTokens: 7600 })
+  })
+  it('estimates the system prompt, tool definitions and messages of the prepared request separately', () => {
+    const plain = request()
+    const parts = contextBreakdown(plain)
+    expect(parts.systemTokens).toBeGreaterThan(0)
+    expect(parts.toolsTokens).toBe(0)
+    expect(parts.messageTokens).toBeGreaterThan(parts.systemTokens)
+    const tooled = { ...plain, tools: [{ name: 'fern_lookup', description: 'Look up a fern by name.', parameters: { type: 'object', properties: { name: { type: 'string' } } } }], messages: [...plain.messages, { role: 'user' as const, content: 'Leaf scan', attachments: [{ mime: 'image/png', data: 'AAAA' }] }] } as AiChatRequest
+    const withTools = contextBreakdown(tooled)
+    expect(withTools.toolsTokens).toBeGreaterThan(0)
+    expect(withTools.messageTokens - parts.messageTokens).toBeGreaterThan(4096)
+    expect(Math.abs(withTools.systemTokens + withTools.toolsTokens + withTools.messageTokens - estimateTokens(tooled))).toBeLessThan(10)
+    expect(contextUsage(tooled, 10000).breakdown).toEqual(withTools)
   })
   it('compacts only older complete turns without changing visible messages', async () => {
     const repository = new AssistantRepository(datasetFixture()), original = request(), before = structuredClone(original)

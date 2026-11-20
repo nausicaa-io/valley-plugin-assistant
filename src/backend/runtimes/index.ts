@@ -6,6 +6,7 @@ import { appendActivity, activityRequest, outputChunks } from '../activity'
 import { assertChatWritable } from '../attachments'
 import { redactSecrets } from '@valley/plugin-sdk'
 import { object, deepseekMessage, bridgeModel } from './model'
+import type { TrajectoryRecorder } from '../trajectory/recorder'
 const replies = new Map<string, { runId: string; nativeId: string; resolve(value: string): void }>()
 const steering = new Set<string>()
 export function steerRuntime(value: unknown): void {
@@ -24,6 +25,7 @@ export interface RuntimeHooks {
   /** Provider output that counts as progress: text deltas and new tool calls. */
   progress?(event: AiStreamEvent): void
   prepare?(request: AiChatRequest): Promise<AiChatRequest>
+  trajectory?: TrajectoryRecorder
 }
 export async function runNativeRuntime(value: unknown, context: PluginBackendOperationContext, hooks?: RuntimeHooks): Promise<void> {
   const input = z.object({ runId: z.string().uuid(), harness: z.literal('deepseek'), chatId: z.string().min(1).max(256), request: z.record(z.unknown()) }).strict().parse(value)
@@ -73,16 +75,17 @@ export async function runNativeRuntime(value: unknown, context: PluginBackendOpe
     if (message.role === 'assistant') message.continuation = continuations.get(assistantMessages++)
     emit({ type: 'message', message: { ...message, ts: message.ts ?? Date.now(), activityRunId: input.runId } })
   }
-  const model = async (params: Record<string, unknown>) => bridgeModel({ params, request, context, active: models, continuations, send, prepare: hooks?.prepare, onProgress: hooks?.progress, onText: text => emit({ type: 'text', text }) })
+  const model = async (params: Record<string, unknown>) => bridgeModel({ params, request, context, active: models, continuations, send, prepare: hooks?.prepare, onProgress: hooks?.progress, onText: text => emit({ type: 'text', text }), trace: hooks?.trajectory })
   const toolWork = new Set<Promise<string>>()
   const tool = async (params: Record<string, unknown>): Promise<string> => {
     if (steering.has(input.runId)) return 'Skipped because the conversation was redirected.'
     const requestId = crypto.randomUUID()
     const call: AiToolCall = { id: String(params.callId ?? params.id ?? requestId), name: String(params.name ?? params.tool), arguments: object(params.arguments) }
+    const step = hooks?.trajectory?.tool(call)
     const result = hooks ? hooks.tool(call) : new Promise<string>(resolve => { replies.set(requestId, { runId: input.runId, nativeId: String(params.id ?? params.callId), resolve }) })
     toolWork.add(result)
     emit({ type: 'tool', id: requestId, call })
-    try { return await result } finally { toolWork.delete(result) }
+    try { const text = await result; step?.finish(text); return text } catch (error) { step?.fail(error, cancelled || context.cancellation.aborted); throw error } finally { toolWork.delete(result) }
   }
   const receive = async (frame: Record<string, unknown>): Promise<void> => {
     if (typeof frame.id === 'number' && pending.has(frame.id) && !frame.method) {

@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createMockValleyApi } from './mock'
 import { initRuntime } from '../src/runtime'
 
@@ -10,7 +10,7 @@ const mock = createMockValleyApi()
 beforeAll(() => initRuntime(mock.api))
 
 // Imported after initRuntime so the module's `runtime.React` is already assigned.
-import { PermissionControl, ModelPicker, EffortPicker } from '../src/Page'
+import { PermissionControl, menuAboveTarget, modelMenuItems } from '../src/Page'
 
 afterEach(cleanup)
 
@@ -26,63 +26,90 @@ describe('PermissionControl', () => {
     expect(mock.driverCalls.some(call => call.method === 'saveGuard')).toBe(false)
     host.mockClear()
   })
+  it('collapses to the icon on a narrow page, observed through the document that renders it', () => {
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const view = frame.contentWindow! as Window & typeof globalThis
+    let width = 400, notify = (): void => {}
+    const callbacks: (() => void)[] = []
+    notify = () => callbacks.forEach(callback => callback())
+    view.ResizeObserver = class { constructor(callback: () => void) { callbacks.push(callback) } observe(): void {} unobserve(): void {} disconnect(): void {} } as unknown as typeof ResizeObserver
+    const page = view.document.createElement('div')
+    page.className = 'assistant-page'
+    page.getBoundingClientRect = () => ({ width }) as DOMRect
+    view.document.body.append(page)
+    const container = view.document.createElement('div')
+    page.append(container)
+    const host = mock.accessControl
+    host.mockClear()
+    const { unmount } = render(<PermissionControl onChanged={vi.fn()} />, { container })
+    const wrapper = container.querySelector('.assistant-perm')!
+    expect(host.mock.calls.at(-1)![0].iconOnly).toBe(true)
+    expect(wrapper.classList.contains('is-icon-only')).toBe(true)
+    width = 700
+    act(() => notify())
+    expect(host.mock.calls.at(-1)![0].iconOnly).toBe(false)
+    expect(container.querySelector('.assistant-perm')).toBe(wrapper)
+    expect(wrapper.classList.contains('is-icon-only')).toBe(false)
+    ;(wrapper as HTMLElement).getBoundingClientRect = () => ({ left: 120, width: 140 }) as DOMRect
+    act(() => notify())
+    expect((wrapper as HTMLElement).style.getPropertyValue('--assistant-perm-left')).toBe('120')
+    unmount()
+    frame.remove()
+  })
   it('passes disabled state through to the host control', () => {
     render(<PermissionControl disabled onChanged={vi.fn()} />)
     expect(screen.getByRole('button', { name: 'Host access control' })).toBeDisabled()
   })
 })
 
-it('focuses the selected model and supports keyboard selection in the compact menu', () => {
-  const onSelect = vi.fn()
-  render(<ModelPicker value="fern" onSelect={onSelect} options={[
-    { value: 'auto', label: 'Automatic', description: 'Route automatically' },
-    { value: 'fern', label: 'Fern', description: 'Forest connection' },
-    { value: 'moss', label: 'Moss', description: 'Forest connection' }
-  ]} />)
-  expect(screen.queryByRole('textbox')).toBeNull()
-  const current = screen.getByRole('option', { name: 'Fern' })
-  expect(current).toHaveFocus()
-  fireEvent.keyDown(current, { key: 'ArrowDown' })
-  const next = screen.getByRole('option', { name: 'Moss' })
-  expect(next).toHaveFocus()
-  fireEvent.click(next)
-  expect(onSelect).toHaveBeenCalledWith('moss')
+const options = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'forest:fern', label: 'Fern' },
+  { value: 'forest:moss', label: 'Moss' }
+]
+
+it('lists the models with the current one checked, then an effort submenu of the supported levels', () => {
+  const onModel = vi.fn(), onEffort = vi.fn()
+  const items = modelMenuItems({ options, value: 'forest:fern', efforts: ['low', 'high', 'max'], effort: 'high', onModel, onEffort })
+  expect(items.map(item => item.type === 'separator' ? '—' : item.label)).toEqual(['Auto', 'Fern', 'Moss', '—', 'Reasoning effort'])
+  expect(items.filter(item => item.checked).map(item => item.label)).toEqual(['Fern'])
+  expect(items.slice(0, 3).every(item => item.type === 'radio' && item.id)).toBe(true)
+  items[2].onSelect!()
+  expect(onModel).toHaveBeenCalledWith('forest:moss')
+  const effort = items[4]
+  expect(items.some(item => item.description)).toBe(false)
+  expect(effort.submenu!.map(item => [item.label, Boolean(item.checked)])).toEqual([['Default', false], ['Low', false], ['High', true], ['Max', false]])
+  effort.submenu![3].onSelect!()
+  expect(onEffort).toHaveBeenLastCalledWith('max')
+  effort.submenu![0].onSelect!()
+  expect(onEffort).toHaveBeenLastCalledWith(undefined)
 })
 
-it('keeps large model lists searchable and duplicate model connections distinguishable', () => {
-  render(<ModelPicker value="fern-0" onSelect={vi.fn()} options={Array.from({ length: 9 }, (_, index) => ({
-    value: `fern-${index}`, label: 'Fern', description: `Forest connection ${index}`
-  }))} />)
-  const search = screen.getByRole('textbox')
-  fireEvent.change(search, { target: { value: 'connection 8' } })
-  expect(screen.getAllByRole('option')).toHaveLength(1)
-  expect(screen.getByRole('option')).toHaveTextContent('Forest connection 8')
-  fireEvent.change(search, { target: { value: 'no such model' } })
-  expect(screen.getByRole('status')).toHaveTextContent('No matching models')
+it('omits the effort entry when the model supports no levels and checks Default when none is chosen', () => {
+  const none = modelMenuItems({ options, value: 'auto', efforts: [], onModel: vi.fn(), onEffort: vi.fn() })
+  expect(none.some(item => item.id === 'effort' || item.type === 'separator')).toBe(false)
+  const unset = modelMenuItems({ options, value: 'auto', efforts: ['low', 'high'], onModel: vi.fn(), onEffort: vi.fn() })
+  expect(unset.find(item => item.id === 'effort')!.submenu!.filter(item => item.checked).map(item => item.label)).toEqual(['Default'])
 })
 
-it('selects and resets model effort while hiding unsupported levels', () => {
-  const onChange = vi.fn(), onModels = vi.fn()
-  const { rerender } = render(<EffortPicker value="medium" supported={['low', 'medium', 'high', 'xhigh', 'max']} modelLabel="Canopy" onChange={onChange} onModels={onModels} />)
-  fireEvent.change(screen.getByRole('slider'), { target: { value: '4' } })
-  expect(onChange).toHaveBeenLastCalledWith('max')
-  fireEvent.click(screen.getByRole('button', { name: 'Reset effort' }))
-  expect(onChange).toHaveBeenLastCalledWith(undefined)
-  fireEvent.click(screen.getByRole('button', { name: 'Select model' }))
-  expect(onModels).toHaveBeenCalledOnce()
-  rerender(<EffortPicker value="medium" supported={['low', 'medium', 'high']} modelLabel="Fern" onChange={onChange} onModels={onModels} />)
-  expect(screen.queryByRole('button', { name: 'Max' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Extra High' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Low' }))
-  expect(onChange).toHaveBeenLastCalledWith('low')
+it('moves the less common models of a long list into a More models submenu while keeping the current one inline', () => {
+  const many = [options[0], ...Array.from({ length: 10 }, (_, index) => ({ value: `forest:m${index}`, label: `Model ${index}` }))]
+  const items = modelMenuItems({ options: many, value: 'forest:m9', efforts: [], onModel: vi.fn(), onEffort: vi.fn() })
+  const inline = items.filter(item => item.type === 'radio').map(item => item.label)
+  expect(inline).toEqual(['Auto', 'Model 0', 'Model 1', 'Model 2', 'Model 3', 'Model 4', 'Model 9'])
+  const more = items.at(-1)!
+  expect(more.label).toBe('More models')
+  expect(more.submenu!.map(item => item.label)).toEqual(['Model 5', 'Model 6', 'Model 7', 'Model 8'])
+  const short = modelMenuItems({ options: many.slice(0, 7), value: 'auto', efforts: [], onModel: vi.fn(), onEffort: vi.fn() })
+  expect(short.some(item => item.id === 'more-models')).toBe(false)
 })
 
-
-it('offers Low, High and Max without choosing an effort on mount', () => {
-  const onChange = vi.fn()
-  render(<EffortPicker supported={['low', 'high', 'max']} modelLabel="Fern" onChange={onChange} onModels={() => {}} />)
-  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'Default')
-  for (const name of ['Low', 'High', 'Max']) expect(screen.getByRole('button', { name })).toBeEnabled()
-  expect(screen.queryByRole('button', { name: 'Medium' })).toBeNull()
-  expect(onChange).not.toHaveBeenCalled()
+it('places the model menu above the label, right edge on the label, from its rows and widest label', () => {
+  const items = modelMenuItems({ options, value: 'auto', efforts: ['low', 'high'], onModel: vi.fn(), onEffort: vi.fn() })
+  const width = (text: string) => text.length * 7
+  expect(menuAboveTarget(items, { top: 600, right: 700 }, width)).toEqual({ x: 700 - (10 + 40 + 16 * 7 + 22), y: 600 - 6 - (10 + 4 * 28 + 9) })
+  const long = modelMenuItems({ options: [...options, { value: 'forest:long', label: 'Forest canopy large reasoning model' }], value: 'auto', efforts: [], onModel: vi.fn(), onEffort: vi.fn() })
+  expect(menuAboveTarget(long, { top: 600, right: 700 }, width)!.x).toBe(700 - (10 + 40 + 35 * 7))
+  expect(menuAboveTarget(items, { top: 100, right: 700 }, width)).toBeUndefined()
 })

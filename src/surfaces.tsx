@@ -8,6 +8,12 @@ import { readConversation } from './commands'
 import { ChatDetail } from './Settings'
 import { uiText } from './localization'
 import type { InteropValueSchema } from '@valley/plugin-sdk'
+import { focusedPinnedChat, rememberUnpinnedChat } from './tabs'
+import { STEP_SEGMENT_ID, StepInspector } from './trajectory/StepInspector'
+import { selectionStore } from './trajectory/selection'
+import { ConversationOverview, ConversationUsage, InsightRows, type InsightRow } from './trajectory/ConversationInsights'
+import { contextWindowUsage, modelContextWindow } from './contextUsage'
+import type { ConversationStatistics } from './trajectory/types'
 
 const bookmarkStateSchema = {
   "type": "object",
@@ -22,7 +28,7 @@ const bookmarkStateSchema = {
 
 
 
-export function ConversationProperties({ subject }: { subject?: PluginInspectionSubject }): React.ReactElement {
+export function ConversationProperties({ subject, titleField }: { subject?: PluginInspectionSubject; titleField?: boolean }): React.ReactElement {
   const { snap, store } = useAssistant()
   const [personalities, setPersonalities] = React.useState<AiPersonality[]>([])
   React.useEffect(() => { let live = true; void api.assistant.listPersonalities().then((result) => { if (live) setPersonalities(result.data?.personalities ?? []) }); return () => { live = false } }, [])
@@ -30,7 +36,74 @@ export function ConversationProperties({ subject }: { subject?: PluginInspection
   const summary = snap.threads.find((thread) => thread.id === id) ?? (snap.active?.id === id ? snap.active : undefined)
   if (!id) return <div className="right-panel-body props-info"><dl className="props-info-table"><div className="props-info-row"><dt className="props-info-key">{uiText('assistant.surface.conversations')}</dt><dd className="props-info-value">{snap.threads.length}</dd></div></dl></div>
   if (!summary) return <div className="right-panel-body" role="alert">{uiText('assistant.surface.missing')}</div>
-  return <div className="right-panel-body assistant-properties"><ChatDetail key={id} summary={summary} personalities={personalities} connections={snap.config?.connections ?? []} embedded backTo="" onBack={() => {}} onChanged={() => store.reloadThreads()} /></div>
+  return <div className="assistant-properties-frame" data-plugin-widget-layout="fill">
+    <api.ui.ScrollPanel fill bodyClassName="assistant-properties-scroll">
+      <div className="right-panel-body assistant-properties">
+        <ChatDetail key={id} summary={summary} personalities={personalities} connections={snap.config?.connections ?? []} embedded titleField={titleField} backTo="" onBack={() => {}} onChanged={() => store.reloadThreads()} />
+      </div>
+    </api.ui.ScrollPanel>
+  </div>
+}
+
+function modelSelection(snap: AssistantSnapshot): string {
+  const model = snap.active?.model
+  const connection = snap.config?.connections.find(value => value.id === model?.connectionId)
+  return model ? connection?.models.find(value => value.id === model.model)?.label || model.model : uiText('assistant.footer.auto')
+}
+
+function sourceLabel(source: string | undefined): string {
+  return source === 'telegram' ? 'Telegram' : source === 'whatsapp' ? 'WhatsApp' : uiText('plugin.assistant.section.chat')
+}
+
+/** Identity and state of the conversation: title once, status, source, access and model selection. */
+export function identityRows(snap: AssistantSnapshot, id: string): InsightRow[] {
+  const summary = snap.threads.find(thread => thread.id === id) ?? (snap.active?.id === id ? snap.active : undefined)
+  const active = snap.active?.id === id ? snap.active : undefined
+  const unknown = uiText('assistant.trajectory.unknown')
+  return [
+    { key: 'title', label: uiText('assistant.footer.title'), value: summary?.title || unknown },
+    { key: 'status', label: uiText('assistant.footer.status'), value: active ? uiText(`assistant.footer.state.${footerStatus(snap)}`) : unknown },
+    { key: 'source', label: uiText('assistant.footer.source'), value: summary ? sourceLabel(summary.source) : unknown },
+    { key: 'access', label: uiText('assistant.footer.access'), value: uiText(snap.dangerous?.enabled ? 'assistant.permissions.full' : 'assistant.permissions.realm') },
+    { key: 'model', label: uiText('assistant.footer.model'), value: active ? modelSelection(snap) : unknown }
+  ]
+}
+
+/** The Info tab: identity first, then Overview, Timing and Tools from the conversation's statistics. */
+export function ConversationInfo({ subject }: { subject?: PluginInspectionSubject }): React.ReactElement {
+  const { snap } = useAssistant()
+  const id = subject?.item?.id ?? snap.active?.id
+  const summary = id ? snap.threads.find(thread => thread.id === id) ?? (snap.active?.id === id ? snap.active : undefined) : undefined
+  if (!id) return <div className="right-panel-body props-info"><dl className="props-info-table"><div className="props-info-row"><dt className="props-info-key">{uiText('assistant.surface.conversations')}</dt><dd className="props-info-value">{snap.threads.length}</dd></div></dl></div>
+  if (!summary) return <div className="right-panel-body" role="alert">{uiText('assistant.surface.missing')}</div>
+  const active = snap.active?.id === id ? snap.active : undefined
+  return <div className="assistant-properties-frame" data-plugin-widget-layout="fill">
+    <api.ui.ScrollPanel fill bodyClassName="assistant-properties-scroll">
+      <div className="assistant-insights" data-tab="info">
+        <div className="assistant-insight-identity"><InsightRows rows={identityRows(snap, id)} /></div>
+        <ConversationOverview key={`overview:${id}`} conversationId={id} createdAt={active?.createdAt} updatedAt={summary.updatedAt} />
+      </div>
+    </api.ui.ScrollPanel>
+  </div>
+}
+
+/** The Usage tab: Context, Tokens and Models of the open conversation. */
+export function UsageProperties({ subject }: { subject?: PluginInspectionSubject }): React.ReactElement {
+  const { snap } = useAssistant()
+  const id = subject?.item?.id ?? snap.active?.id
+  const active = id && snap.active?.id === id ? snap.active : undefined
+  const usage = active ? contextWindowUsage(snap.contextUsage?.inputTokens, active.model ? modelContextWindow(active.model, snap.config) : snap.contextUsage?.capacity) : null
+  const saved = Boolean(id && (snap.threads.some(thread => thread.id === id) || active?.messages.length))
+  return <div className="assistant-properties-frame" data-plugin-widget-layout="fill">
+    <api.ui.ScrollPanel fill bodyClassName="assistant-properties-scroll">
+      <ConversationUsage key={`usage:${id ?? ''}`} conversationId={saved ? id : undefined} usage={usage ?? undefined} breakdown={active ? snap.contextUsage?.breakdown : undefined} />
+    </api.ui.ScrollPanel>
+  </div>
+}
+
+function StepSegment(): React.ReactElement {
+  const { snap } = useAssistant()
+  return <StepInspector activeConversationId={snap.active?.id ?? null} />
 }
 
 function footerStatus(snap: AssistantSnapshot): string {
@@ -55,18 +128,25 @@ export function registerAssistantSurfaces(pluginApi: ValleyPluginApi): () => voi
   const surfaces = ['main_workspace', 'left_sidebar', 'right_sidebar'] as const
   const offs = surfaces.map((surface) => provideBookmarkSurface(pluginApi, {
     id: `assistant.${surface}`, surface, subscribe: store.subscribe,
-    getSnapshot: () => {
+    getSnapshot: (instanceId) => {
       const snap = store.getSnapshot()
-      const selected = snap.active
+      // A main tab with an instance is pinned to that conversation, whichever chat is active.
+      const pinned = surface === 'main_workspace' && instanceId ? instanceId : undefined
+      const selected = pinned ? snap.threads.find(thread => thread.id === pinned) ?? (snap.active?.id === pinned ? snap.active : undefined) : snap.active
       return { title: selected?.title || uiText('manifest.name'), view: {},
         ...(selected ? { item: { id: selected.id, title: selected.title, state: { chatId: selected.id } } } : {}),
-        navigation: { canGoBack: snap.canGoBack, canGoForward: snap.canGoForward, goBack: () => store.goBack(), goForward: () => store.goForward() }
+        ...(pinned ? {} : { navigation: { canGoBack: snap.canGoBack, canGoForward: snap.canGoForward, goBack: () => store.goBack(), goForward: () => store.goForward() } })
       }
     },
-    restore: async (state, _instanceId, context) => {
+    restore: async (state, instanceId, context) => {
       await store.whenReady
+      if (surface === 'main_workspace' && instanceId) {
+        if (!context?.background) await store.openChat(instanceId, false)
+        return
+      }
       if (state.chatId === undefined || (context?.background && surface !== 'main_workspace')) return
       if (context?.background && store.hasUserSelection) return
+      if (surface === 'main_workspace' && context?.background && typeof state.chatId === 'string' && state.chatId && focusedPinnedChat(pluginApi)) { rememberUnpinnedChat(state.chatId); return }
       if (typeof state.chatId !== 'string' || !state.chatId) throw new Error('Invalid conversation bookmark. Choose another conversation.')
       await readConversation(pluginApi, state.chatId)
       await store.openChat(state.chatId)
@@ -78,21 +158,29 @@ export function registerAssistantSurfaces(pluginApi: ValleyPluginApi): () => voi
     defaultItems: ['title', 'status'], subscribe: store.subscribe,
     getSnapshot: () => {
       const snap = store.getSnapshot(), chat = snap.active
-      const model = chat?.model
-      const connection = snap.config?.connections.find(value => value.id === model?.connectionId)
-      const modelLabel = model ? connection?.models.find(value => value.id === model.model)?.label || model.model : uiText('assistant.footer.auto')
       const messages = chat?.messages.filter(message => ['user', 'assistant'].includes(message.role) && !message.toolCalls?.length && !message.error && message.content.trim()).length ?? 0
       return { items: {
         title: { text: chat?.title || uiText('manifest.name') },
         status: { text: uiText(`assistant.footer.state.${footerStatus(snap)}`) },
-        model: { text: modelLabel },
+        model: { text: modelSelection(snap) },
         messages: { text: `${uiText('assistant.footer.messages')}: ${messages}` },
         queued: { text: `${uiText('assistant.footer.queued')}: ${chat?.pendingMessages?.length ?? 0}` },
         running: { text: `${uiText('assistant.footer.running')}: ${snap.runningChatCount ?? 0}` },
         access: { text: uiText(snap.dangerous?.enabled ? 'assistant.permissions.full' : 'assistant.permissions.realm') },
-        source: { text: chat?.source === 'telegram' ? 'Telegram' : chat?.source === 'whatsapp' ? 'WhatsApp' : uiText('plugin.assistant.section.chat') }
+        source: { text: sourceLabel(chat?.source) }
       } }
     }
+  }))
+  offs.push(pluginApi.interop.extensions.provide(METADATA_PANEL_SEGMENT_V1, {
+    id: 'assistant.info', label: 'Info', labelKey: 'assistant.surface.info', icon: 'info', pluginSurfaces: ['main_workspace'],
+    inspect: async ({ subject }) => {
+      const snap = store.getSnapshot()
+      if (!subject?.item) return [{ id: 'count', label: uiText('assistant.surface.conversations'), value: snap.threads.length, readOnly: true }]
+      const stats = await pluginApi.backend.call<ConversationStatistics>('trajectory.stats', { conversationId: subject.item.id }).catch(() => undefined)
+      const counts = (['messages', 'turns', 'steps', 'toolCalls', 'failedSteps', 'cancelledSteps', 'attachments'] as const).map(key => ({ id: key, label: uiText(`assistant.insights.${key}`), value: stats?.[key] ?? null, readOnly: true, type: 'number' as const }))
+      return [...identityRows(snap, subject.item.id).map(row => ({ id: row.key, label: row.label, value: row.value, readOnly: true, type: 'text' as const })), ...counts]
+    },
+    render: ({ subject }) => <ConversationInfo subject={subject} />
   }))
   offs.push(pluginApi.interop.extensions.provide(METADATA_PANEL_SEGMENT_V1, {
     id: 'assistant.properties', label: 'Conversation', labelKey: 'assistant.surface.conversation', icon: 'chat', pluginSurfaces: ['main_workspace'], editCommand: 'update-properties',
@@ -109,6 +197,31 @@ export function registerAssistantSurfaces(pluginApi: ValleyPluginApi): () => voi
       ]
     },
     render: ({ subject }) => <ConversationProperties subject={subject} />
+  }))
+  offs.push(pluginApi.interop.extensions.provide(METADATA_PANEL_SEGMENT_V1, {
+    id: 'assistant.usage', label: 'Usage', labelKey: 'assistant.surface.usage', icon: 'layers', pluginSurfaces: ['main_workspace'],
+    inspect: () => {
+      const snap = store.getSnapshot()
+      return [
+        { id: 'contextTokens', label: uiText('assistant.insights.context'), value: snap.contextUsage?.inputTokens ?? null, readOnly: true, type: 'number' },
+        { id: 'contextWindow', label: uiText('assistant.insights.contextWindow'), value: snap.active?.model ? modelContextWindow(snap.active.model, snap.config) : snap.contextUsage?.capacity ?? null, readOnly: true, type: 'number' }
+      ]
+    },
+    render: ({ subject }) => <UsageProperties subject={subject} />
+  }))
+  offs.push(pluginApi.interop.extensions.provide(METADATA_PANEL_SEGMENT_V1, {
+    id: STEP_SEGMENT_ID, label: 'Step', labelKey: 'assistant.trajectory.inspector.segment', icon: 'workflow', pluginSurfaces: ['main_workspace'],
+    inspect: () => {
+      const selection = selectionStore().get()
+      const active = store.getSnapshot().active?.id
+      const shown = selection.conversationId && selection.conversationId === active ? selection : undefined
+      return [
+        { id: 'conversationId', label: uiText('assistant.surface.conversation'), value: shown?.conversationId ?? null, readOnly: true, type: 'text' },
+        { id: 'stepId', label: uiText('assistant.trajectory.inspector.segment'), value: shown?.recordId ?? null, readOnly: true, type: 'text' },
+        { id: 'tab', label: uiText('assistant.trajectory.inspector.tabs'), value: shown ? shown.tab : null, readOnly: true, type: 'text' }
+      ]
+    },
+    render: () => <StepSegment />
   }))
   return () => { offs.forEach((off) => off()) }
 }
