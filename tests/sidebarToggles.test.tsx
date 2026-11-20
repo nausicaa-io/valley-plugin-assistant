@@ -2,18 +2,12 @@ import * as React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AiChatThread } from '../src/types'
-import type { RunAgentOptions } from '../src/agent/loop'
 
 /**
  * Settings → Assistant decides whether a remote channel appears in the Chats
  * sidebar at all. Switching one off has to take BOTH its filter button and its
  * thread group away — a filter with no visible button is a dead end.
  */
-vi.mock('../src/agent/loop', () => ({ friendlyStreamError: (error: string) => error,
-  runAgent: async (opts: RunAgentOptions) => opts.onMessage({ role: 'assistant', content: 'ok' }),
-  streamOnce: async () => ({ text: '', toolCalls: [] })
-}))
-
 import { createMockValleyApi } from './mock'
 import { initRuntime } from '../src/runtime'
 import { getStore, disposeStore } from '../src/store'

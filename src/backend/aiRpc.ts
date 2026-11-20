@@ -3,7 +3,7 @@ import { t } from './runtime'
 import { z } from 'zod'
 import { startRun, cancelRun } from './exports'
 import { readCommandsSnapshot } from './store'
-import { appendMemory, clearChat, deleteChat, deletePersonality, listChatPage, listPersonalities, readChat, readCommands, readConfig, readGuardOverrides, readMemory, readPersonality, renameChat, saveChat, saveCommands, saveGuardOverrides, savePersonality, setChatPinned, writeRule } from './exports'
+import { clearChat, deleteChat, deletePersonality, listChatPage, listPersonalities, readChat, readConfig, readGuardOverrides, readPersonality, renameChat, saveChat, saveCommands, saveGuardOverrides, savePersonality, setChatPinned, writeRule } from './exports'
 import { ingestAttachment } from './exports'
 import { addPending, listPending, removePending } from './exports'
 import { backendApi } from './runtime'
@@ -176,14 +176,6 @@ const personality = z.object({
   routing: routingConfig
 })
 
-const memoryEntry = z.object({
-  id: z.string().min(1),
-  summary: z.string(),
-  confidence: z.number().optional(),
-  sourceChatId: z.string().optional(),
-  createdAt: z.number()
-})
-
 export const aiDriver = defineDriver({
   listHarnesses: defineDriverMethod(z.object({}).optional(), async (root) => {
     await ensureHarnessPackages(root)
@@ -345,15 +337,6 @@ export const aiDriver = defineDriver({
       await saveCommands(root, payload.commands, payload.expectedRevisions)
       return { ok: true }
     }),
-  // ── Memory (per-chat memory.jsonl; explicit summarize flow) ──────────────────
-  // Writes are re-checked against the file guard in main (memory lives under
-  // Meadow/Chorus), so a `deny`/hard-block is honored regardless of the renderer.
-  appendMemory: defineDriverMethod(z.object({ chatId: z.string(), entry: memoryEntry }), async (root, payload) => {
-      const { chatId, entry } = payload
-      await appendMemory(root, { id: chatId }, entry)
-      return { ok: true }
-    }),
-  readMemory: defineDriverMethod(z.object({ chatId: z.string() }), async (root, payload) => ({ memory: await readMemory(root, payload.chatId) })),
   // Usage/cost is metered in the engine and stored encrypted in userData (not
   // the realm). The renderer can only read aggregates and set the budget —
   // there is intentionally no `recordUsage` channel, so spend can't be forged.

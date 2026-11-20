@@ -25,13 +25,7 @@
 
 - Assistant left navigation uses two 38px rows: Chat title and enabled Telegram/WhatsApp then Chat and time icons together on the same header line; persistent shared search field plus New chat or channel settings beneath it. Never place the source icons in a separate row. Time preferences are independent per source and never combine sources. All lists use 5px outer padding. Time mode groups previews by date; project mode uses collapsible folder rows and Recents in one scroll area. Selection stays neutral gray, and expanding a folder never creates a conversation.
 
-- The optional subscription monitor is disabled by default and uses the exact IoMdSpeedometer glyph. Show only Codex/Claude subscription allowance remaining and Working/Needs input/Idle status; never substitute API billing, context usage, message contents, prompts, or responses. Missing or stale readings stay unavailable, never zero or idle.
-
 - Left-sidebar text is 14.5px (`--small-font-size` + 0.5px; previews and times `--smaller-font-size`): the reference of 14 Nov measured 14px and slightly bigger was then requested (13px and 13.5px were too small). Keep project folders unselected when a child is active. A chat in a project is listed only under its folder, indented to the folder name; Recents holds only chats without a project, without indent, below Projects. A chat hidden in a collapsed folder or behind Show more is highlighted nowhere; a search opens the folders that hold matches. Limit each project to five chats until Show more is clicked, including search results. Keep 2px gaps between rounded rows and a 6px right inset for action buttons.
-
-- Subscription reset dates use the provider timestamp and Valley’s live date-format and 12/24-hour preferences in local time. Show a compact date/time line, without countdowns; omit unknown reset timestamps.
-
-- Subscription usage belongs in its own speedometer Properties tab beside Info and Conversation, never inside the Conversation form. Register it only while the optional monitor is enabled and remove it immediately on disable.
 
 - Left-sidebar conversation previews render Markdown through the injected host renderer, preserving compact inline emphasis and code inside the two-line clamp. Keep the entire row as the chat-opening action; omit embedded media and interactive Markdown controls from previews.
 - Chat-row keyboard outlines enclose the complete row, including its action button. Parse complete message Markdown before visually clamping previews; preserve KaTeX layout and fonts, bold, italics and highlights without adding independently scrolling or delayed preview overlays.
@@ -43,10 +37,6 @@
 - The Recents section heading includes the same accessible expand/collapse chevron as Projects; toggling it hides only recent chat rows and never changes the open conversation.
 
 - Show icon-only Telegram/WhatsApp source filters only when enabled in Settings, plus Chat, at every sidebar width. Chat, Telegram, and WhatsApp remain strictly separate; selecting the current source never mixes them. The composer's Add and send buttons are quiet icon buttons with the shared strong hover background; the model label is unboxed text that brightens to the title foreground on hover.
-
-- Never report a subscription provider as working from mocked transport tests alone. Verify a real allowance reading separately; credential lookup failures do not prove the provider app is signed out. Prefer the provider’s documented usage export when available, and keep quota and lifecycle integrations separate.
-
-- Deploying an Assistant package does not repair a core subscription adapter. Unconnected Claude usage must explain the required status-line export rather than repeatedly asking the user to sign in.
 
 - The composer box is edgy (13 Nov): 6px corners on the box and its slash menu, `--radius-sm` on its icon buttons, 4px on attachment cards and menu rows; never pill-shaped or round again.
 

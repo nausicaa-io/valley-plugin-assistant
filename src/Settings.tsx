@@ -155,7 +155,7 @@ const DetailSection: FC<{ id: string; title: string; embedded?: boolean; open?: 
 const PropertyRow: typeof api.ui.settings.Row =({ title, description, children }) => <div className="assistant-property-row"><div className="assistant-property-label" title={typeof description === 'string' ? description : undefined}>{title}</div><div className="assistant-property-control">{children}</div></div>
 
 export const ChatDetail: FC<{ summary: AiChatSummary; personalities: AiPersonality[]; connections: AiConnectionStatus[]; backTo: string; onBack: () => void; onChanged: () => Promise<void>; embedded?: boolean; titleField?: boolean }> = ({ summary, backTo, onBack, onChanged, embedded, titleField = !embedded }) => {
-  const { snap, store } = useAssistant(), Row = embedded ? PropertyRow : SettingsRow
+  const { store } = useAssistant(), Row = embedded ? PropertyRow : SettingsRow
   const choices = useChoices(), { channels } = useChannels()
   const channel = channels.find(channel => channel.id === summary.channelId)
   const [thread, setThread] = React.useState<AiChatThread | null>(null), [error, setError] = React.useState('')

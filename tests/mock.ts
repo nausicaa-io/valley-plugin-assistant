@@ -1,5 +1,5 @@
 import { createMockValleyApi as createHostMock } from '@valley/plugin-testkit'
-import type { AiStreamEvent, ChannelMessage, ChannelInfo, AiChatThread, AiMemoryEntry, AiPersonality, CustomCommand, AssistantConfig, AiUsageStats, AiModelInfo, AiProviderStatus, AiConnectionStatus } from '../src/types'
+import type { AiStreamEvent, ChannelMessage, ChannelInfo, AiChatThread, AiPersonality, CustomCommand, AssistantConfig, AiUsageStats, AiModelInfo, AiProviderStatus, AiConnectionStatus } from '../src/types'
 import type { GuardOverrides, PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 import type { ValleyPluginApi } from '../src/api'
 import type { ComponentProps } from 'react'
@@ -12,7 +12,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
   const channelMessageListeners = new Set<(message: ChannelMessage) => void>()
   const channelsState: ChannelInfo[] = [...(options.channels ?? [])]
   const chatThreads = new Map<string, AiChatThread>()
-  const chatMemory = new Map<string, AiMemoryEntry[]>()
   const pendingApprovals = new Map<string, PendingApprovalRecord>()
   const guardOverrides = new Map<string, GuardOverrides>()
   const personalities = new Map<string, AiPersonality>()
@@ -42,20 +41,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
     connections: []
   }
   const guardPolicy = (options.aiConfig ?? defaultAiConfig).guard
-  const emptyBucket = { inputTokens: 0, outputTokens: 0, costUsd: 0, calls: 0 }
-  const defaultAiUsage: AiUsageStats = {
-    month: { ...emptyBucket },
-    allTime: { ...emptyBucket },
-    byProvider: [],
-    byConnection: [],
-    byModel: [],
-    byDay: [],
-    trend: { daily: [], weekly: [], monthly: [] },
-    budget: {},
-    recentEntries: [],
-    since: null
-  }
-
 
   const recordDriver = async (driver: string, method: string, payload: unknown): Promise<{ ok: true }> => { driverCalls.push({ driver, method, payload }); return { ok: true } }
   const accessControl = vi.fn(({ variant, disabled, onChange }: ComponentProps<ValleyPluginApi['ui']['AccessControl']>) => mock.api.React.createElement('button', { type: 'button', disabled, 'data-host-access-control': variant, onClick: () => onChange?.('full') }, 'Host access control'))
@@ -152,7 +137,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
         deleteChat: async (id) => {
           const result = await recordDriver('ai', 'deleteChat', { id })
           chatThreads.delete(id)
-          chatMemory.delete(id)
           return result
         },
         clearChat: async (id) => {
@@ -202,15 +186,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
           const result = await recordDriver('ai', 'saveCommands', { commands })
           overallCommands = [...commands]
           return result
-        },
-        appendMemory: async (chatId, entry) => {
-          const result = await recordDriver('ai', 'appendMemory', { chatId, entry })
-          chatMemory.set(chatId, [...(chatMemory.get(chatId) ?? []), entry])
-          return result
-        },
-        readMemory: async (chatId) => {
-          await recordDriver('ai', 'readMemory', { chatId })
-          return { ok: true, data: { memory: chatMemory.get(chatId) ?? [] } }
         },
         onStream: (cb) => {
           aiStreamListeners.add(cb)
@@ -325,7 +300,7 @@ export function createMockValleyApi(options: MockOptions = {}) {
         }
       }
   }
-  return { ...mock, api, accessControl, chatThreads, chatMemory, pendingApprovals, guardOverrides,
+  return { ...mock, api, accessControl, chatThreads, pendingApprovals, guardOverrides,
     emitAiStream: (event: AiStreamEvent) => aiStreamListeners.forEach((listener) => listener(event)),
     emitChannelMessage: (event: ChannelMessage) => channelMessageListeners.forEach((listener) => listener(event))
   }

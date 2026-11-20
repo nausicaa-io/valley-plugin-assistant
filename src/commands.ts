@@ -136,7 +136,6 @@ export function registerAssistantCommands(api: ValleyPluginApi): () => void {
       const session = await api.backend.callOperation<SessionSnapshot | null>('command.session.snapshot', { conversationId: id }, { cancellation: context.cancellation })
       return { id, stopped: !session || session.paused || ['IDLE', 'INTERRUPTED', 'FAILED'].includes(session.state) }
     } }),
-    commandRegistrar(api)({ id: 'read-memory', outputSchema: assistantResults['read-memory'], label: 'Assistant: Read conversation memory', labelKey: 'assistant.command.readMemory', paletteSafe: false, sideEffect: 'read', input: idInput, run: async ({ id }) => { await readConversation(api, id); const result = await api.assistant.readMemory(id); if (!result.ok) throw new Error(result.error || uiText('assistant.error.readMemory')); return result.data } })
   ]
   return () => offs.forEach((off) => off())
 }

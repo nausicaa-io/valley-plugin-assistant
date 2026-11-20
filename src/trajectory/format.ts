@@ -1,5 +1,5 @@
 import { formatIsoDateByPattern } from '@valley/plugin-sdk/datePattern'
-import type { ConversationStatistics, TrajectoryRecord } from './types'
+import type { TrajectoryRecord } from './types'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 

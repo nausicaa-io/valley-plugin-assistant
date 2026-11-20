@@ -5,16 +5,14 @@ import { AssistantRuntime } from './engine/service'
 import { configurationHandlers } from './configuration'
 import { configurationDomainHandlers, configurationDomainSchemas } from './configuration/domainCommands'
 import { readConfig } from './store'
-import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, saveChat, captureChat, chatRevision, restoreChat, readRatings, rateMessage } from './threads'
-import { readMemory } from './memory'
+import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, captureChat, chatRevision, restoreChat, readRatings, rateMessage } from './threads'
 import { steerRuntime, runNativeRuntime, respondToRuntime } from './runtimes'
 import { z } from 'zod'
 import { executeProjectCommand, stopProjectProcesses } from './projectExecution'
 import { projectRequest, resumeProjectCleanup } from './projects'
 import { activityRequest } from './activity'
-import { importAttachmentFile, resumeAttachmentCleanup, discardAttachment, importTransferredAttachments } from './attachments'
+import { importAttachmentFile, resumeAttachmentCleanup, discardAttachment } from './attachments'
 import type { PluginBackendApi, PluginBackendOperationContext } from '@valley/plugin-sdk'
-import { computeEmbeddings, computeEmbeddingsV2 } from './embeddings'
 import { runSkill, skillRequestSchema, toolboxRequest } from './skills'
 import { aiDriver, chatThread } from './aiRpc'
 import { channelsDriver } from './channelsRpc'
@@ -59,8 +57,8 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   }
   const PENDING_LIMIT = 64, TURN_RESERVE = 8
   // A failed start names its step and reaches the user as one plain message (the host drops backend logs); every request then gets the same message.
-  let step = 'importing attachments'
-  const ready = importTransferredAttachments().then(() => { step = 'resuming cleanup'; return Promise.all([resumeAttachmentCleanup(), resumeProjectCleanup()]) }).then(() => { step = 'indexing chats'; return rebuildChatSearch(REALM_ROOT) }).then(() => { step = 'reading settings'; return readConfig(REALM_ROOT) }).then(() => { step = 'restoring conversations'; return runtime.restore() })
+  let step = 'resuming cleanup'
+  const ready = Promise.all([resumeAttachmentCleanup(), resumeProjectCleanup()]).then(() => { step = 'indexing chats'; return rebuildChatSearch(REALM_ROOT) }).then(() => { step = 'reading settings'; return readConfig(REALM_ROOT) }).then(() => { step = 'restoring conversations'; return runtime.restore() })
     .catch(error => { throw Object.assign(new Error(t('assistant.backend.startupFailed', { step, value: error instanceof Error ? error.message : String(error) })), { code: 'ASSISTANT_NOT_STARTED', outcome: 'not-applied', retryable: false }) })
   void ready.catch(error => api.rpc.emit('backendError', error.message))
   const accepted = <T>(operation: () => Promise<T>, turn = false): Promise<T> => {
@@ -136,14 +134,13 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     'command.session.steer': async (input, owner, context) => { const value = sessionInput.extend({ turnId: z.string().min(1).max(256) }).strict().parse(input); await runtime.coordinator.steer(value.conversationId, value.turnId, owner); await runtime.coordinator.waitForTurn(value.conversationId, value.turnId, context?.cancellation); return null },
     'command.session.plan': async (input, owner) => { const value = sessionInput.strict().parse(input); await runtime.coordinator.change(value.conversationId, async thread => { thread.mode = 'plan'; if (thread.plan) thread.plan.status = 'changes'; return {} }, owner); return null }
   }
-  for (const name of ['listChats', 'readChat', 'renameChat', 'setChatPinned', 'readMemory'] as const) commandHandlers[`command.${name}`] = async (input, owner) => {
+  for (const name of ['listChats', 'readChat', 'renameChat', 'setChatPinned'] as const) commandHandlers[`command.${name}`] = async (input, owner) => {
     const method = aiDriver[name], payload = method.schema.parse(input)
     const value = payload as { id: string; title: string; pinned: boolean }
     if (name === 'listChats') return { chats: await listChats(REALM_ROOT, false, owner) }
     if (name === 'readChat') return { thread: await readChat(REALM_ROOT, value.id, owner) }
     if (name === 'renameChat') await renameChat(REALM_ROOT, value.id, value.title, owner)
     if (name === 'setChatPinned') await setChatPinned(REALM_ROOT, value.id, value.pinned, owner)
-    if (name === 'readMemory') return { memory: await readMemory(REALM_ROOT, (payload as { chatId: string }).chatId, owner) }
     return null
   }
   // deleteChat/clearChat answer with a command receipt whose undo rewrites the captured chat bytes (threads.ts restoreChat).
@@ -283,8 +280,6 @@ export function register(api: PluginBackendApi): () => Promise<void> {
       return ratings
     }))
   ]
-  const offEmbeddings = api.rpc.handle('embeddings.compute', input => accepted(() => computeEmbeddings(input)))
-  const offEmbeddingsV2 = api.rpc.handle('embeddings.computeV2', input => accepted(() => computeEmbeddingsV2(input)))
   const disposers = Object.entries({ ai: aiDriver, channels: channelsDriver }).flatMap(([namespace, methods]) => Object.entries(methods).map(([name, method]) => {
     return api.rpc.handle(`${namespace}.${name}`, (input) => accepted(async () => {
     const parsed = method.schema.safeParse(input)
@@ -306,7 +301,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     offTrajectory.forEach(dispose => dispose())
     offRatings.forEach(dispose => dispose())
     const processes = stopProjectProcesses()
-    offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offToolbox(); offSkills(); offEmbeddings(); offEmbeddingsV2(); disposers.forEach(dispose => dispose())
+    offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offToolbox(); offSkills(); disposers.forEach(dispose => dispose())
     const runs = cancelAllRuns()
     cancelAllHarnessRuns()
     offChannelKeepAlive()

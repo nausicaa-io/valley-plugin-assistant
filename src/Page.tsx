@@ -9,7 +9,7 @@ import { formatIsoDateByPattern } from '@valley/plugin-sdk/datePattern'
 import { React, api } from './runtime'
 import type { FC } from 'react'
 import type { MainWorkspaceViewProps, UiMenuItem } from '@valley/plugin-sdk'
-import type { AiMessage, AiProviderId, AiToolCall, ReasoningEffort } from './types'
+import type { AiMessage, AiToolCall, ReasoningEffort } from './types'
 import type { PermissionRequest } from '@valley/plugin-sdk/guard/types'
 import { assetUrlForRelPath } from '@valley/plugin-sdk/fileTypes'
 import { usePluginSetting, useAssistant, useChannels } from './hooks'
@@ -27,9 +27,7 @@ import {
   Telegram,
   ThumbDown,
   ThumbUp,
-  Tool,
   Trajectory,
-  Warning,
   WhatsApp,
   X,
   Search,

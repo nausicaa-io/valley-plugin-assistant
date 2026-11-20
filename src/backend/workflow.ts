@@ -50,11 +50,6 @@ const bindings: Record<string, Binding> = {
     "wrap": false,
     "effect": "read"
   },
-  "readMemory": {
-    "method": "command.readMemory",
-    "wrap": false,
-    "effect": "read"
-  },
   "telegram.send": {
     "method": "workflow.telegram.send",
     "effect": "execute",

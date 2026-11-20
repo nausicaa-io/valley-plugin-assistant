@@ -12,11 +12,11 @@ import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
  * (main_workspace full chat) and `assistant.settings` (Settings → Assistant).
  */
 import { SEARCH_RESULT_ACTION_V1, type ValleyPluginModule } from '@valley/plugin-sdk'
-import { initRuntime, api as runtimeApi, React } from './runtime'
+import { initRuntime, api as runtimeApi } from './runtime'
 import { injectStyles } from './styles'
 import { getStore, disposeStore } from './store'
 import { route } from './router'
-import { streamOnce } from './agent/loop'
+import { streamOnce } from './oneShot'
 import { Panel, SidebarPage } from './Panel'
 import { Page } from './Page'
 import { Settings } from './Settings'

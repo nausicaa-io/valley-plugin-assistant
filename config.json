@@ -225,187 +225,6 @@
     "backend": "runtime/backend.js",
     "services": [
       {
-        "id": "valley.text-embeddings",
-        "version": "1.0.0",
-        "method": "embeddings.compute",
-        "request": {
-          "type": "object",
-          "properties": {
-            "provider": {
-              "type": "string"
-            },
-            "model": {
-              "type": "string"
-            },
-            "texts": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "maxItems": 64
-            }
-          },
-          "required": [
-            "provider",
-            "texts"
-          ],
-          "additionalProperties": false
-        },
-        "response": {
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string"
-            },
-            "vectors": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "number"
-                },
-                "maxItems": 16384
-              },
-              "maxItems": 64
-            }
-          },
-          "required": [
-            "model",
-            "vectors"
-          ],
-          "additionalProperties": false
-        },
-        "metadata": {
-          "providers": [
-            {
-              "id": "openai",
-              "label": "OpenAI",
-              "defaultModel": "text-embedding-3-small",
-              "labelKey": "connectionProviders.openai.name"
-            },
-            {
-              "id": "ollama",
-              "label": "Ollama",
-              "defaultModel": "nomic-embed-text",
-              "labelKey": "connectionProviders.ollama.name"
-            }
-          ]
-        }
-      },
-      {
-        "id": "valley.text-embeddings",
-        "version": "2.0.0",
-        "method": "embeddings.computeV2",
-        "request": {
-          "type": "object",
-          "properties": {
-            "provider": {
-              "type": "string"
-            },
-            "model": {
-              "type": "string"
-            },
-            "texts": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "maxItems": 64
-            },
-            "expectedIdentity": {
-              "type": "object",
-              "properties": {
-                "source": {
-                  "type": "string"
-                },
-                "revision": {
-                  "type": "union",
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "source",
-                "revision"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "provider",
-            "texts"
-          ],
-          "additionalProperties": false
-        },
-        "response": {
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string"
-            },
-            "vectors": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "number"
-                },
-                "maxItems": 16384
-              },
-              "maxItems": 64
-            },
-            "source": {
-              "type": "string"
-            },
-            "revision": {
-              "type": "union",
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "model",
-            "vectors",
-            "source",
-            "revision"
-          ],
-          "additionalProperties": false
-        },
-        "metadata": {
-          "providers": [
-            {
-              "id": "openai",
-              "label": "OpenAI",
-              "defaultModel": "text-embedding-3-small",
-              "labelKey": "connectionProviders.openai.name"
-            },
-            {
-              "id": "ollama",
-              "label": "Ollama",
-              "defaultModel": "nomic-embed-text",
-              "labelKey": "connectionProviders.ollama.name"
-            }
-          ],
-          "identity": {
-            "source": "connection-and-endpoint-sha256",
-            "revision": "provider-reported-digest-or-null",
-            "resolution": "explicit-semantic-operation"
-          }
-        }
-      },
-      {
         "id": "command.session.snapshot",
         "version": "1.0.0",
         "method": "command.session.snapshot",
@@ -2437,77 +2256,6 @@
             },
             "outputSchema": {
               "type": "null"
-            }
-          }
-        }
-      },
-      {
-        "id": "command.readMemory",
-        "version": "1.0.0",
-        "method": "command.readMemory",
-        "operation": true,
-        "request": {
-          "type": "unknown"
-        },
-        "response": {
-          "type": "unknown"
-        },
-        "metadata": {
-          "command": {
-            "id": "readMemory",
-            "description": "Read one conversation memory",
-            "effect": "read",
-            "inputSchema": {
-              "type": "object",
-              "properties": {
-                "chatId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                }
-              },
-              "required": [
-                "chatId"
-              ],
-              "additionalProperties": false
-            },
-            "outputSchema": {
-              "type": "object",
-              "properties": {
-                "memory": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "summary": {
-                        "type": "string"
-                      },
-                      "confidence": {
-                        "type": "number"
-                      },
-                      "sourceChatId": {
-                        "type": "string"
-                      },
-                      "createdAt": {
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "summary",
-                      "createdAt"
-                    ],
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "required": [
-                "memory"
-              ],
-              "additionalProperties": false
             }
           }
         }
@@ -9855,139 +9603,6 @@
                 }
               },
               {
-                "id": "readMemory",
-                "type": "action",
-                "version": "1.0.0",
-                "displayName": "Read one conversation memory",
-                "description": "Read one conversation memory. Uses the owning plugin backend and its existing grants and revision checks.",
-                "effect": "read",
-                "idempotent": true,
-                "executionMode": "item",
-                "inputs": [
-                  {
-                    "id": "input",
-                    "label": "Input",
-                    "dataType": "json",
-                    "schema": {
-                      "type": "object"
-                    }
-                  }
-                ],
-                "outputs": [
-                  {
-                    "id": "output",
-                    "label": "Result",
-                    "dataType": "json",
-                    "schema": {
-                      "type": "object",
-                      "properties": {
-                        "memory": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "summary": {
-                                "type": "string"
-                              },
-                              "confidence": {
-                                "type": "number"
-                              },
-                              "sourceChatId": {
-                                "type": "string"
-                              },
-                              "createdAt": {
-                                "type": "number"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "summary",
-                              "createdAt"
-                            ],
-                            "additionalProperties": false
-                          }
-                        }
-                      },
-                      "required": [
-                        "memory"
-                      ],
-                      "additionalProperties": false,
-                      "$schema": "http://json-schema.org/draft-07/schema#"
-                    },
-                    "collection": {
-                      "selector": "$.memory"
-                    }
-                  }
-                ],
-                "parameterSchema": {
-                  "type": "object",
-                  "properties": {
-                    "chatId": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256,
-                      "title": "chat ID",
-                      "ui": {
-                        "control": "text"
-                      }
-                    }
-                  },
-                  "required": [
-                    "chatId"
-                  ],
-                  "additionalProperties": false,
-                  "$schema": "http://json-schema.org/draft-07/schema#"
-                },
-                "inputSchema": {
-                  "type": "object"
-                },
-                "outputSchema": {
-                  "type": "object",
-                  "properties": {
-                    "memory": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "summary": {
-                            "type": "string"
-                          },
-                          "confidence": {
-                            "type": "number"
-                          },
-                          "sourceChatId": {
-                            "type": "string"
-                          },
-                          "createdAt": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "summary",
-                          "createdAt"
-                        ],
-                        "additionalProperties": false
-                      }
-                    }
-                  },
-                  "required": [
-                    "memory"
-                  ],
-                  "additionalProperties": false,
-                  "$schema": "http://json-schema.org/draft-07/schema#"
-                },
-                "readiness": {
-                  "state": "Available"
-                }
-              },
-              {
                 "id": "telegram.send",
                 "type": "action",
                 "version": "1.0.0",
@@ -10151,8 +9766,14 @@
     "cache": {
       "maxBytes": 402653184,
       "namespaces": [
-        { "id": "evaluations.jarvis", "maxBytes": 268435456 },
-        { "id": "evaluations.windmill", "maxBytes": 134217728 }
+        {
+          "id": "evaluations.jarvis",
+          "maxBytes": 268435456
+        },
+        {
+          "id": "evaluations.windmill",
+          "maxBytes": 134217728
+        }
       ]
     },
     "network": {
@@ -10172,8 +9793,7 @@
       "allowPrivate": true
     },
     "accounts": [
-      "ai.chat",
-      "ai.embeddings"
+      "ai.chat"
     ],
     "credentials": true,
     "storage": {
@@ -10195,7 +9815,6 @@
     "ai": [
       "discovery",
       "chat",
-      "embeddings",
       "transcription",
       "speech",
       "voice"

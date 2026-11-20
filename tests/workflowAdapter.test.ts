@@ -30,7 +30,7 @@ it('publishes an explicit Draft-07 catalogue without executing registered owner 
   await adapter.ready
   const first = await rpc.get('workflow.catalog')!({}, { id: 'catalogue-read', api, cancellation: new AbortController().signal } as PluginBackendOperationContext) as WorkflowContributionContract
   expect(first.nodes.every(node => node.readiness?.state === 'Available')).toBe(true)
-  expect(Object.fromEntries(first.nodes.flatMap(node => node.outputs.flatMap(port => port.collection ? [[node.id + ':' + port.id, port.collection.selector]] : [])))).toEqual({"listChats:output":"$.chats","readChat:output":"$.thread.messages","readMemory:output":"$.memory"})
+  expect(Object.fromEntries(first.nodes.flatMap(node => node.outputs.flatMap(port => port.collection ? [[node.id + ':' + port.id, port.collection.selector]] : [])))).toEqual({"listChats:output":"$.chats","readChat:output":"$.thread.messages"})
   configured = false
   const next = await rpc.get('workflow.catalog')!({}, { id: 'catalogue-read', api, cancellation: new AbortController().signal } as PluginBackendOperationContext) as WorkflowContributionContract
   expect(next.nodes.every(node => node.readiness?.state === 'Unconfigured')).toBe(true)

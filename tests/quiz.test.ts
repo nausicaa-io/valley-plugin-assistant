@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { createMockValleyApi } from './mock'
-import { buildTools, type InAppSurface, type ToolRunResult } from '../src/agent/tools'
 import {
   answerChoices,
   isMultiAnswer,
@@ -14,12 +13,9 @@ import {
   sessionFor,
   toProblem
 } from '../src/quiz'
-import type { IndexEntry } from '@valley/plugin-sdk/types'
 
-const tool = (api: ReturnType<typeof createMockValleyApi>['api'], name: string) => buildTools(api).find((t) => t.name === name)!
 
 /** A tool answers `string | ToolRunResult`; these assertions read the text half. */
-const text = (res: string | ToolRunResult): string => (typeof res === 'string' ? res : res.text)
 
 const mcRecord = {
   id: 'p_mc',
@@ -142,101 +138,5 @@ describe('quiz pure helpers', () => {
     expect(sessionFor(api, 'k', 'src2').has('x')).toBe(false) // new source → fresh
     sessionFor(api, 'k', 'src2').add('y')
     expect(sessionFor(api, 'k', 'src2', true).has('y')).toBe(false) // explicit reset
-  })
-})
-
-describe('quiz tools', () => {
-  const source = 'Fungi/FungiSurvey/listli.jsonl'
-  const mockInApp = (): InAppSurface & { posted: string[]; quizzed: { source: string; choices: { value: string }[]; imagePath?: string }[] } => {
-    const posted: string[] = []
-    const quizzed: { source: string; choices: { value: string }[]; imagePath?: string }[] = []
-    return {
-      posted,
-      quizzed,
-      postImage: (p) => posted.push(p),
-      setQuiz: (s, choices, imagePath) => quizzed.push({ source: s, choices, imagePath })
-    }
-  }
-  const channelOpts = { channel: { channelId: 'c1', chatRef: '123' } }
-  const indexEntries: IndexEntry[] = [{ relPath: 'Pilzdiagramm_x.jpg', title: 'Pilzdiagramm_x', kind: 'asset', mtimeMs: 0 }]
-
-  it('serves a question: sends the image FIRST, then answer buttons, and returns the private answer', async () => {
-    const { api, driverCalls } = createMockValleyApi({ files: { [source]: jsonl } })
-    const res = text(await tool(api, 'quiz_next').run({ source, multipleChoiceOnly: true }, channelOpts))
-
-    const photoIdx = driverCalls.findIndex((c) => c.method === 'sendAttachment')
-    const buttonsIdx = driverCalls.findIndex((c) => c.method === 'sendButtons')
-    expect(driverCalls[photoIdx]?.payload).toMatchObject({ channelId: 'c1', chatRef: '123', path: 'Meadow/img/q_mc.jpg' })
-    // Image must be sent before the options (the user requirement).
-    expect(photoIdx).toBeGreaterThanOrEqual(0)
-    expect(buttonsIdx).toBeGreaterThan(photoIdx)
-    expect((driverCalls[buttonsIdx]?.payload as { buttons: { value: string }[] }).buttons.map((b) => b.value)).toEqual(['qz:A', 'qz:B', 'qz:C', 'qz:D'])
-
-    expect(res).toContain('CORRECT ANSWER')
-    expect(res).toContain('B')
-    expect(res).toContain('multiple-choice')
-  })
-
-  it('dedups across calls and reports completion, then resets', async () => {
-    const { api } = createMockValleyApi({ files: { [source]: jsonl } })
-    const t = tool(api, 'quiz_next')
-    const first = text(await t.run({ source }, channelOpts))
-    const second = text(await t.run({ source }, channelOpts))
-    // Two distinct problems were served (briefs name different ids).
-    expect(first.includes('p_mc')).not.toBe(second.includes('p_mc'))
-    const third = text(await t.run({ source }, channelOpts))
-    expect(third.toLowerCase()).toContain('complete')
-    const restart = text(await t.run({ source, reset: true }, channelOpts))
-    expect(restart.toLowerCase()).not.toContain('complete')
-  })
-
-  it('shows the image but NO buttons for a free-input question (the user types)', async () => {
-    const freeOnly = JSON.stringify(freeRecord)
-    const { api, driverCalls } = createMockValleyApi({ files: { [source]: freeOnly } })
-    const inApp = mockInApp()
-    const res = text(await tool(api, 'quiz_next').run({ source }, { ...channelOpts, inApp }))
-
-    // No answer buttons over the channel, and the in-app answer prompt is NOT armed.
-    expect(driverCalls.some((c) => c.method === 'sendButtons')).toBe(false)
-    expect(inApp.quizzed).toHaveLength(0)
-    // The question image still shows inline.
-    expect(inApp.posted).toEqual(['Meadow/img/q_free.jpg'])
-    expect(res.toUpperCase()).toContain('FREE-INPUT')
-  })
-
-  it('serves a true/false claim with Wahr/Falsch buttons', async () => {
-    const { api, driverCalls } = createMockValleyApi({ files: { [source]: JSON.stringify(trueFalseRecord) } })
-    const inApp = mockInApp()
-    await tool(api, 'quiz_next').run({ source }, { ...channelOpts, inApp })
-    const buttons = (driverCalls.find((c) => c.method === 'sendButtons')?.payload as { buttons: { value: string }[] }).buttons
-    expect(buttons.map((b) => b.value)).toEqual(['qz:Wahr', 'qz:Falsch'])
-    expect(inApp.quizzed[0].choices.map((c) => c.value)).toEqual(['Wahr', 'Falsch'])
-  })
-
-  it('arms the in-app surface even with no channel (native chat / mirror)', async () => {
-    // Use the MC record so the choice prompt is deterministically armed.
-    const { api, driverCalls } = createMockValleyApi({ files: { [source]: JSON.stringify(mcRecord) } })
-    const inApp = mockInApp()
-    await tool(api, 'quiz_next').run({ source }, { inApp })
-    // No channel → no remote sends, but the inline image + prompt are armed.
-    expect(driverCalls.some((c) => c.method === 'sendButtons')).toBe(false)
-    expect(inApp.posted.length).toBeGreaterThan(0)
-    expect(inApp.quizzed).toHaveLength(1)
-  })
-
-  it('send_attachment shows an image inline in the chat surface', async () => {
-    const { api } = createMockValleyApi({ files: { [source]: jsonl }, indexEntries })
-    const inApp = mockInApp()
-    const res = text(await tool(api, 'send_attachment').run({ path: 'Pilzdiagramm_x.jpg' }, { inApp }))
-    expect(inApp.posted).toEqual(['Pilzdiagramm_x.jpg'])
-    expect(res.toLowerCase()).toContain('inline')
-  })
-
-  it('send_attachment sends a solution image resolved from a basename', async () => {
-    const { api, driverCalls } = createMockValleyApi({ files: { [source]: jsonl }, indexEntries })
-    const res = text(await tool(api, 'send_attachment').run({ path: 'Pilzdiagramm_x.jpg' }, channelOpts))
-    const photo = driverCalls.find((c) => c.method === 'sendAttachment')
-    expect(photo?.payload).toMatchObject({ path: 'Pilzdiagramm_x.jpg', chatRef: '123' })
-    expect(res).toContain('Sent')
   })
 })

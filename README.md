@@ -8,7 +8,7 @@ AI Providers and Usage & Tokens live in main Settings beside Accounts. Core owns
 
 Every conversation uses the bundled DeepSeek-based coding harness with its selected model. Saved older harness selections do not change execution. New chats remain in memory until their first submitted message or queued turn; empty stored conversations are hidden without deleting their data. Native runtimes are available on supported Macs; every turn starts an isolated session reconstructed from retained history. Runtime-specific adapters live in this package and use core transport and guarded execution.
 
-Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Its data lives under `.valley/plugins/data/assistant/`: `attachment/`, `chats/`, `channels/`, `personalities/`, `evaluations/`, and `harnesses/`. Messages, memory, and tool activity use JSONL. Every Markdown file in `instructions/` other than the built-in notes (and the pre-rename `vault.md`) is a drop-in instruction applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
+Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Its data lives under `.valley/plugins/data/assistant/`: `attachment/`, `chats/`, `channels/`, `personalities/`, `evaluations/`, and `harnesses/`. Messages and tool activity use JSONL. Every Markdown file in `instructions/` other than the built-in notes (and the pre-rename `vault.md`) is a drop-in instruction applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
 
 Uploads, pasted files, and messaging attachments share ownership and reference records. Each chat keeps its attachments in its own folder, `attachment/<chat id>/` (inside a configured attachment folder when one is set), created when the chat is saved; media imported before its chat is known, such as channel downloads, moves there when the chat first references it. Deleting a chat stops processes and removes its records, unshared owned attachments and its attachment folder, including unsent drafts; a folder stays while another chat still references a file in it. Source files, uncertain legacy attachments, project files, and modified attachments are preserved. Failed cleanup resumes at startup and reports its errors.
 
@@ -17,25 +17,6 @@ Each turn groups intermediate commentary and tool work in one collapsed stopwatc
 Native builds cover macOS Apple Silicon and Intel. `vendor/native/manifest.json` records the pinned sources and SHA-256 for every runtime artifact. DeepSeek uses commit `477b4f420553e8a52c2fbccc464d7561b239c443` with bundled Node 24.19.0. Only this runtime and its dependencies ship. Its small stdio adapter delegates model requests and tool effects to Valley: the command bus, guarded file operations, selected project folders, and terminal commands remain the integration points. Evaluation harnesses stay separate.
 
 Licenses, dependency notices, and source provenance ship in `runtime/assets/native/`. Rebuild DeepSeek with `npm ci --ignore-scripts --prefix vendor/native/build` and `node vendor/native/build/deepseek.mjs /path/to/pinned/source`. After replacing binaries, run `node vendor/native/build/package.mjs`; the plugin build verifies these hashes before copying artifacts.
-
-The compatibility `valley.text-embeddings` v1/v2 services forward to core AI. V2 includes a connection/endpoint source hash and optional model revision. Ollama revisions use its model digest; OpenAI revisions are unknown. Callers may require an expected identity to detect connection or digest changes around a request.
-
-## Subscription monitor
-
-Codex and Claude Code allowance and activity now live at the bottom of the local Home plugin’s right sidebar. Home uses Valley’s shared subscription service independently of Assistant and retains the existing export and lifecycle integration.
-
-## One-time ownership transfer
-
-Keep Valley closed. Complete the core realm-layout transfer first. `tooling/transfer-assistant.mjs` prepares a separate recovery backup containing every changed source and staged destination; it verifies encrypted values without printing them. Run preparation through the same Electron/Valley identity that can decrypt existing credentials:
-
-```sh
-/path/to/Electron tooling/transfer-assistant.mjs --realm=/explicit/realm --user-data=/explicit/device/profile --backup=/external/recovery/assistant-transfer
-node tooling/transfer-assistant.mjs --apply --backup=/external/recovery/assistant-transfer
-```
-
-The first command stages only. The second verifies source baselines, writes and verifies destinations, removes transferred sources, and records completion last. Rerun the apply command to resume an interrupted transfer. Unchanged shipped provider packages are verified against their original hashes and retired into the recovery backup because core now supplies them. Changed sources, conflicting policies or credentials, and enabled custom provider packages require resolution before ownership switches; no legacy reader remains in the runtime. The recovery plan records original paths and hashes.
-
-Existing IDs, model selections, explicit attachment destinations, and resolvable file links are retained. Attachment references with uncertain ownership are imported without deletion rights. Missing associations are listed in `transfer-report.json`. Startup imports the verified transfer records through Assistant's dataset service before admitting conversations.
 
 ## Package
 
@@ -84,7 +65,7 @@ Chat Settings shows the active DeepSeek harness, current new-chat defaults, comp
 
 The backend explicitly registers its supported blocks through `registerWorkflowContribution`. Workflow calls the owning operations with their original authentication, cancellation, grants, revisions, and receipts. The catalogue publishes Draft-07 parameter and port contracts; credential administration and approval bypasses are excluded. Workflow availability is configured separately in Workflow → Plugins. Existing account, connection, and profile settings remain owned by this plugin.
 
-Workflow output collections are explicit: `listChats` → `$.chats`, `readChat` → `$.thread.messages`, `readMemory` → `$.memory`. Selectors are relative to each execution item’s `json`. Session state contains queues, thread messages and attachments, so those snapshots have no collection selector. Telegram delivery IDs remain receipt metadata.
+Workflow output collections are explicit: `listChats` → `$.chats`, `readChat` → `$.thread.messages`. Selectors are relative to each execution item’s `json`. Session state contains queues, thread messages and attachments, so those snapshots have no collection selector. Telegram delivery IDs remain receipt metadata.
 
 ## When the backend runs
 

@@ -9,7 +9,7 @@ import { readJson } from './repositoryFiles'
 import { normalizeCommands } from './commandConfig'
 import * as fs from './filesystem'
 import path from 'path-browserify'
-import type { AiConnectionStatus, AiModelInfo, AiPersonality, AiProviderId, AiProviderStatus, AssistantConfig, CustomCommand, RoutingConfig } from '../types'
+import type { AiConnectionStatus, AiPersonality, AiProviderStatus, AssistantConfig, CustomCommand, RoutingConfig } from '../types'
 import {
   chorusCommandsPath,
   isSafeName,
@@ -24,7 +24,6 @@ import { backendApi } from './runtime'
 
 export { normalizeCommands } from './commandConfig'
 export { listChats, readChat, saveChat, renameChat, setChatPinned, deleteChat, clearChat, readGuardOverrides, saveGuardOverrides } from './threads'
-export { appendMemory, readMemory } from './memory'
 
 // ── Defaults ───────────────────────────────────────────────────────────────
 

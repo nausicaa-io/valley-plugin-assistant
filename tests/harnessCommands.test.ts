@@ -30,7 +30,6 @@ describe('package-owned harness commands', () => {
     try {
       await invoke('list-chats')
       await invoke('read-chat', { id: thread.id })
-      await invoke('read-memory', { id: thread.id })
       const changed = await invoke('update-properties', { subject: { pluginId: 'assistant', item: { id: thread.id } }, values: { pinned: false, model: null, profileId: '', commands: [] } }) as { value: unknown; revert: { run(): Promise<void> } }
       expect(mock.chatThreads.get(thread.id)).toMatchObject({ pinned: false, model: null, commands: [] })
       await changed.revert.run()

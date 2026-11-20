@@ -5,7 +5,7 @@ import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import type { PluginBackendOperationContext, PluginBackendApi } from '@valley/plugin-sdk'
 import { initBackend } from '../src/backend/runtime'
 import { releaseFileAccess, readFile, writeFile, storageLocation } from '../src/backend/filesystem'
-import { readChat, saveChat, appendMemory, readMemory } from '../src/backend/store'
+import { readChat, saveChat } from '../src/backend/store'
 import { getCredential, channelKey, setSecret, hasSecret } from '../src/backend/secrets'
 import { register } from '../src/backend/index'
 import { AssistantRuntime } from '../src/backend/engine/service'
@@ -13,7 +13,7 @@ import type { CoordinatorPorts } from '../src/backend/engine/coordinator'
 import { dispatchTelegram } from '../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../src/backend/channels/adapters/whatsapp'
 import { activityRequest, appendActivity } from '../src/backend/activity'
-import { importAttachment, discardAttachment, resumeAttachmentCleanup, importTransferredAttachments } from '../src/backend/attachments'
+import { importAttachment, discardAttachment, resumeAttachmentCleanup } from '../src/backend/attachments'
 import { deleteChat, renameChat, saveGuardOverrides, listChats, clearChat, rebuildChatSearch, chatFileCurrent } from '../src/backend/threads'
 import { projectRequest, resumeProjectCleanup, executionContext, executionFile } from '../src/backend/projects'
 import { datasetFixture } from './backendDatasetFixture'
@@ -630,8 +630,6 @@ describe('Assistant package persistence', () => {
     thread!.messages.push({ role: 'assistant', content: 'Antwort' })
     await saveChat('/realm', thread!)
     expect(decoder.decode(files.get(`${directory}/thread.jsonl`))).toBe(initial + JSON.stringify(thread!.messages[1]) + '\n')
-    await appendMemory('/realm', thread!, { id: 'one', summary: 'Blüten erinnern', createdAt: 3 })
-    expect((await readMemory('/realm', 'old'))[0].summary).toBe('Blüten erinnern')
     expect([...files.keys()].some((path) => path.includes('plugins/assistant'))).toBe(false)
   })
   it('preserves Unicode across text chunks and arbitrary binary attachment bytes', async () => {
@@ -680,7 +678,6 @@ describe('Assistant package persistence', () => {
     expect(files.has('My inbox/uncertain.txt')).toBe(true)
     await expect(saveChat('/realm', thread('first', []))).rejects.toThrow('deleted')
     await expect(renameChat('/realm', 'first', 'revived')).rejects.toThrow('deleted')
-    await expect(appendMemory('/realm', { id: 'first' }, { id: 'late', summary: 'late memory', createdAt: 1 })).rejects.toThrow('deleted')
     await expect(saveGuardOverrides('/realm', { id: 'first' }, {})).rejects.toThrow('deleted')
   })
   it('retries interrupted deletion and preserves changed attachments instead of guessing ownership', async () => {
@@ -781,18 +778,6 @@ describe('Assistant package persistence', () => {
       expect(JSON.parse(Buffer.concat(chunks).toString()).content).toBe('Blüten 🌱 '.repeat(20000) + '[redacted]')
     }
   })
-  it('imports transferred references through datasets and retries without granting deletion ownership', async () => {
-    const id = crypto.randomUUID(), path = '.valley/plugins/data/assistant/transfer-records.json'
-    const record = { id, path: 'custom/flower.txt', fileName: 'flower.txt', mime: '', kind: 'file', owned: false, sha256: 'a'.repeat(64), state: 'ready', createdAt: 1 }
-    files.set(path, encoder.encode(JSON.stringify({ version: 1, attachments: [record], references: [{ attachmentId: id, chatId: 'one' }, { attachmentId: id, chatId: 'two' }] })))
-    const source = files.get(path)!
-    await importTransferredAttachments()
-    expect(files.has(path)).toBe(false)
-    expect(await api.data.dataset('attachments').get({ id })).toMatchObject({ owned: false, path: 'custom/flower.txt' })
-    files.set(path, source)
-    await importTransferredAttachments()
-    expect(await api.data.dataset('attachment_refs').count()).toBe(2)
-  })
   it('deletes project organization with restart recovery while retaining conversations and attachments', async () => {
     const roots = [{ id: crypto.randomUUID(), projectId: '', path: '/external/project', name: 'project' }]
     const revoke = vi.fn(async () => {})
@@ -827,7 +812,6 @@ describe('Assistant package persistence', () => {
       for (const name of ['deleteChat', 'clearChat'] as const) {
         const id = `undo-${name}`
         await saveChat('/realm', { id, title: 'Fern äöü', createdAt: 1, updatedAt: 2, messages: [{ role: 'user', content: 'Moss\r\nfern' }, { role: 'assistant', content: 'Canopy äöü' }] })
-        await appendMemory('/realm', { id }, { id: 'memory', summary: 'Waters moss', createdAt: 3 })
         await rebuildChatSearch('/realm')
         const before = chatFiles(id), baseline = await rows(id)
         expect(before.size).toBeGreaterThanOrEqual(3)

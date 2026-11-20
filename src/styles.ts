@@ -1,5 +1,3 @@
-import chartsCss from './charts/Charts.css'
-import loadingCss from './charts/core/shells/LoadingCircle.css'
 import projectsCss from './ProjectMode.css'
 import trajectoryCss from './trajectory/trajectory.css'
 import inspectorCss from './trajectory/inspector.css'
@@ -697,7 +695,7 @@ export function injectStyles(): () => void {
     el.id = STYLE_ID
     document.head.appendChild(el)
   }
-  el.textContent = mathCss + CSS + chartsCss + loadingCss + projectsCss + trajectoryCss + inspectorCss
+  el.textContent = mathCss + CSS + projectsCss + trajectoryCss + inspectorCss
   return () => {
     if (document.getElementById(STYLE_ID) === el) el.remove()
   }

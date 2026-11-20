@@ -3,7 +3,7 @@ import type { HarnessEvent } from './harnessTypes'
 import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
 import type { DriverResult } from '@valley/plugin-sdk/types'
 import type { ChannelsInfo, AiStreamEvent, ChannelMessage } from './types'
-import type { AiDriver, ChannelDriver, AiBalanceResult, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardOverridesResult, AiGuardResult, AiHarnessPackageResult, AiHarnessRunResult, AiHarnessRunsResult, AiHarnessesResult, AiMemoryResult, AiModelsResult, AiOllamaStatusResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, AiUsageResult, ChannelsResult } from './apiTypes'
+import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardOverridesResult, AiGuardResult, AiHarnessPackageResult, AiHarnessRunResult, AiHarnessRunsResult, AiHarnessesResult, AiModelsResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelsResult } from './apiTypes'
 export type ValleyPluginApi = HostApi & { assistant: AiDriver; channels: ChannelDriver }
 const configurations = new WeakMap<object, { ready(): Promise<void>; dispose(): void }>()
 export function assistantConfigurationReady(api: ValleyPluginApi): Promise<void> { return configurations.get(api)?.ready() ?? Promise.resolve() }
@@ -72,8 +72,6 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         deletePersonality: (id, expectedRevision) => driverCall('ai', 'deletePersonality', { id, expectedRevision }),
         listCommands: () => driverCall('ai', 'listCommands', {}) as Promise<AiCommandsResult>,
         saveCommands: (commands, expectedRevisions) => driverCall('ai', 'saveCommands', { commands, expectedRevisions }),
-        appendMemory: (chatId, entry) => driverCall('ai', 'appendMemory', { chatId, entry }),
-        readMemory: (chatId) => driverCall('ai', 'readMemory', { chatId }) as Promise<AiMemoryResult>,
         onStream: (cb) => api.backend.on('stream', (payload) => cb(payload as AiStreamEvent)),
         ingestAttachment: (request) =>
           driverCall('ai', 'ingestAttachment', request) as Promise<DriverResult & { data?: { text: string } }>,

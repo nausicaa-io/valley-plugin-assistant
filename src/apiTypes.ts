@@ -1,5 +1,5 @@
 import type { DriverResult, FileBaseline, GuardedWriteResult } from '@valley/plugin-sdk/types'
-import type { HarnessId, AiChatRequest, AiChatSummary, AiChatThread, AiMemoryEntry, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
+import type { HarnessId, AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
 import type { GuardPolicy, GuardOverrides, GuardAuditEntry, PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 import type { HarnessPackageStatus, HarnessPackageSnapshot, HarnessRun, HarnessCreatePackage, HarnessManifest, HarnessConfig, HarnessSettingValue, HarnessTarget, HarnessRunOptions, HarnessEvent } from './harnessTypes'
 export interface AiProvidersResult extends DriverResult {
@@ -68,11 +68,6 @@ export interface AiPersonalityResult extends DriverResult {
 /** `DriverResult` whose `data` carries the overall (all-chat) custom commands. */
 export interface AiCommandsResult extends DriverResult {
   data?: { commands: CustomCommand[]; configurationRevisions: Record<string, number> }
-}
-
-/** `DriverResult` whose `data` carries a chat's extracted long-term memory. */
-export interface AiMemoryResult extends DriverResult {
-  data?: { memory: AiMemoryEntry[] }
 }
 
 /** `DriverResult` whose `data` carries the token/cost usage aggregates. */
@@ -156,7 +151,7 @@ export interface AiDriver {
   renameChat(id: string, title: string): Promise<DriverResult>
   /** Delete a conversation thread folder. */
   deleteChat(id: string): Promise<DriverResult>
-  /** Wipe a chat's active context (`/clear`) but keep its `memory.jsonl`. */
+  /** Wipe a chat's active context (`/clear`) and keep the chat. */
   clearChat(id: string): Promise<DriverResult>
   /** Set the pinned flag on a conversation thread. */
   setChatPinned(id: string, pinned: boolean): Promise<DriverResult>
@@ -176,10 +171,6 @@ export interface AiDriver {
   listCommands(): Promise<AiCommandsResult>
   /** Replace the overall custom slash-commands (main re-normalizes the list). */
   saveCommands(commands: CustomCommand[], expectedRevisions?: Record<string, number>): Promise<DriverResult>
-  /** Append one extracted fact to a chat's `memory.jsonl` (guard-checked in main). */
-  appendMemory(chatId: string, entry: AiMemoryEntry): Promise<DriverResult>
-  /** Read a chat's extracted long-term memory. */
-  readMemory(chatId: string): Promise<AiMemoryResult>
   /** Subscribe to streamed run chunks; returns an unsubscribe fn. */
   onStream(cb: (event: AiStreamEvent) => void): () => void
   /** Token/cost usage aggregates (metered in main, stored encrypted outside the realm). */

@@ -1,6 +1,5 @@
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 type OwnerApi = PluginBackendOperationContext['api']
-import { z } from 'zod'
 import path from 'path-browserify'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
@@ -307,24 +306,3 @@ export async function resumeAttachmentCleanup(api: OwnerApi = backendApi()): Pro
   }, api)
 }
 
-export async function importTransferredAttachments(api: OwnerApi = backendApi()): Promise<void> {
-  const file = path.join(REALM_ROOT, '.valley/plugins/data/assistant/transfer-records.json')
-  let text: string
-  try { text = await fs.readFile(file, 'utf8', api) } catch (error) { if ((error as { code?: string }).code === 'ENOENT') return; throw error }
-  const record = z.object({ id: z.string().uuid(), path: z.string().min(1).max(4096), fileName: z.string().max(4096), mime: z.string().max(256), kind: z.enum(['image', 'pdf', 'audio', 'file']), owned: z.literal(false), sha256: z.string().regex(/^[a-f0-9]{64}$/), state: z.literal('ready'), createdAt: z.number().finite() }).strict()
-  const input = z.object({ version: z.literal(1), attachments: z.array(record).max(100000), references: z.array(z.object({ attachmentId: z.string().uuid(), chatId: z.string().min(1).max(256) }).strict()).max(500000) }).strict().parse(JSON.parse(text))
-  const ids = new Set(input.attachments.map(item => item.id))
-  if (ids.size !== input.attachments.length || input.references.some(ref => !ids.has(ref.attachmentId))) throw new Error('Invalid transferred attachment references')
-  for (const item of input.attachments) {
-    const existing = await attachments(api).get({ id: item.id })
-    if (existing && (existing.path !== item.path || existing.sha256 !== item.sha256 || existing.owned)) throw new Error('Transferred attachment conflicts with an existing record')
-    await attachments(api).upsert(item)
-    const verified = await attachments(api).get({ id: item.id })
-    if (!verified || verified.sha256 !== item.sha256 || verified.path !== item.path || verified.owned) throw new Error('Transferred attachment verification failed')
-  }
-  for (const ref of input.references) {
-    await references(api).upsert(ref)
-    if (!await references(api).get(ref)) throw new Error('Transferred attachment reference verification failed')
-  }
-  await fs.rm(file, undefined, api)
-}

@@ -7,14 +7,10 @@ import { tmpdir } from 'os'
 
 
 import {
-  appendMemory,
-  clearChat,
   deletePersonality,
   listPersonalities,
   readConfig,
-  readMemory,
   readPersonality,
-  saveChat,
   saveInstructions,
   savePersonality
 } from '../src/backend/store'
@@ -84,21 +80,3 @@ describe('personalities', () => {
   })
 })
 
-describe('memory', () => {
-  it('appends to a chat memory.jsonl and reads it back', async () => {
-    await saveChat(root, { id: 'chat-mem', title: 'Mem', createdAt: 1, updatedAt: 2, model: null, messages: [{ role: 'user', content: 'hi' }] })
-    await appendMemory(root, { id: 'chat-mem' }, { id: 'm1', summary: 'User prefers German', createdAt: 10, sourceChatId: 'chat-mem' })
-    expect(await exists(chorus('chats', 'chat-mem', 'memory.jsonl'))).toBe(true)
-    const mem = await readMemory(root, 'chat-mem')
-    expect(mem).toHaveLength(1)
-    expect(mem[0]).toMatchObject({ summary: 'User prefers German', sourceChatId: 'chat-mem' })
-  })
-
-  it('/clear (clearChat) wipes the thread but keeps memory.jsonl', async () => {
-    await saveChat(root, { id: 'chat-mem2', title: 'Mem2', createdAt: 1, updatedAt: 2, model: null, messages: [{ role: 'user', content: 'hi' }] })
-    await appendMemory(root, { id: 'chat-mem2' }, { id: 'm1', summary: 'keep me', createdAt: 10 })
-    await clearChat(root, 'chat-mem2')
-    expect(await exists(chorus('chats', 'chat-mem2', 'thread.jsonl'))).toBe(false)
-    expect(await readMemory(root, 'chat-mem2')).toHaveLength(1)
-  })
-})

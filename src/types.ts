@@ -340,14 +340,6 @@ export interface AiPersonality {
     routingPath?: string
 }
 
-export interface AiMemoryEntry {
-  id: string
-  summary: string
-    confidence?: number
-    sourceChatId?: string
-  createdAt: number
-}
-
 export type ChannelId = string
 
 export interface ChannelInfo {

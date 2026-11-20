@@ -2,12 +2,6 @@ import * as React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AiChatThread, ChannelInfo } from '../src/types'
-import type { RunAgentOptions } from '../src/agent/loop'
-
-vi.mock('../src/agent/loop', () => ({ friendlyStreamError: (error: string) => error,
-  runAgent: async (opts: RunAgentOptions) => opts.onMessage({ role: 'assistant', content: 'ok' }),
-  streamOnce: async () => ({ text: '', toolCalls: [] })
-}))
 
 import { createMockValleyApi as createBaseMock } from './mock'
 import { initRuntime } from '../src/runtime'
