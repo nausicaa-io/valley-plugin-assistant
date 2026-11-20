@@ -1,3 +1,4 @@
+import { isChatId } from '../persistence/chatStore'
 import { z } from 'zod'
 import path from 'path-browserify'
 import { backendApi } from '../runtime'
@@ -74,7 +75,8 @@ export async function compileInstructions(root: string, input: InstructionScope,
   if (scope.context !== 'REALM') roots.push(settings.instructions.external)
   if (scope.mode === 'plan') roots.push(settings.instructions.plan)
   const key = contentHash(JSON.stringify({ root, ...scope, roots }))
-  const file = configurationPath(root, `runtime/configuration/bundles/${key}.json`)
+  // The last valid bundle of a conversation is kept beside it and removed with it; one per conversation, for its current scope.
+  const file = configurationPath(root, scope.conversationId && isChatId(scope.conversationId) ? `chats/${scope.conversationId}/instructions.last-valid.json` : `state/instructions-last-valid/bundle-${key}.json`)
   try {
     const invalidSource = configurationDiagnostics().find(diagnostic => roots.some(reference => diagnostic.path === path.join(root, noteReference(reference))))
     if (invalidSource) throw new Error(invalidSource.message)

@@ -5,13 +5,11 @@ import { trySeed, formatMarkdown, parseMarkdown, readOptional, readInstructionNo
 import { instructionSeeds, homeBody } from './configuration/seeds'
 import { validatedNote } from './configuration/snapshots'
 import { routingSchema, includesSchema } from './configuration/schemas'
-import { readJson } from './repositoryFiles'
 import { normalizeCommands } from './commandConfig'
 import * as fs from './filesystem'
 import path from 'path-browserify'
 import type { AiConnectionStatus, AiPersonality, AiProviderStatus, AssistantConfig, CustomCommand, RoutingConfig } from '../types'
 import {
-  chorusCommandsPath,
   isSafeName,
   personalitiesDir,
   personalityDir,
@@ -115,14 +113,8 @@ export async function writeRule(realmRoot: string, name: string, content: string
 
 export const DEFAULT_PROFILE_ID = 'default'
 
-function profilePath(realmRoot: string, id: string): string {
-  return path.join(personalityDir(realmRoot, id), 'profile.json')
-}
 function profileInstructionsPath(realmRoot: string, id: string): string {
   return path.join(personalityDir(realmRoot, id), 'instructions.md')
-}
-function profileRoutingPath(realmRoot: string, id: string): string {
-  return path.join(personalityDir(realmRoot, id), 'routing.json')
 }
 
 export const personalitySchema = z.object({
@@ -135,11 +127,9 @@ export async function readPersonality(realmRoot: string, id: string, api?: Confi
   let document = await readDocument(file, api)
   let source = document.content || null
   if (!source && (api || document.revision > 0)) return null
-  const legacy = api ? null : await readJson<{ id?: string; name?: string; isDefault?: boolean } | null>(profilePath(realmRoot, id), null)
-  if (!source && !legacy && id !== DEFAULT_PROFILE_ID) return null
+  if (!source && id !== DEFAULT_PROFILE_ID) return null
   if (!source?.replace(/^\uFEFF/, '').startsWith('---')) {
-    source = formatMarkdown({ schemaVersion: 1, id, name: legacy?.name || (id === DEFAULT_PROFILE_ID ? 'Default' : id), isDefault: legacy?.isDefault ?? id === DEFAULT_PROFILE_ID,
-      routing: await readJson<RoutingConfig>(profileRoutingPath(realmRoot, id), DEFAULT_ROUTING), includes: [] }, source ?? DEFAULT_INSTRUCTIONS)
+    source = formatMarkdown({ schemaVersion: 1, id, name: id === DEFAULT_PROFILE_ID ? 'Default' : id, isDefault: id === DEFAULT_PROFILE_ID, routing: DEFAULT_ROUTING, includes: [] }, source ?? DEFAULT_INSTRUCTIONS)
     if (!document.content) { await writeDocument(file, source, document.revision, api); document = await readDocument(file, api) }
   }
   const note = api ? parseMarkdown(source!, personalitySchema, file) : await validatedNote(realmRoot, file, source!, personalitySchema, metadata => { if (metadata.id !== id) throw new Error(`${file}: personality ID cannot change`) })
@@ -197,7 +187,7 @@ export async function deletePersonality(realmRoot: string, id: string, expectedR
   await writeDocument(profileInstructionsPath(realmRoot, id), null, expectedRevision, api)
 }
 
-// ── Overall custom commands (plugins/data/assistant/commands.json) ────────────────────
+// ── Overall custom commands (plugins/data/assistant/commands.md and commands/<name>.md) ───
 // User-defined slash-commands shared by every chat (narrowed by per-connection
 // and per-chat command lists at dispatch time). Legible, hand-editable JSON.
 
@@ -218,13 +208,7 @@ export async function readCommandsSnapshot(realmRoot: string, api?: Configuratio
   const index = configurationPath(realmRoot, 'commands.md')
   let document = await readDocument(index, api)
   if (api && !document.content) return { commands: [], configurationRevisions: { 'commands.md': document.revision } }
-  if (!document.content) {
-    const legacy = normalizeCommands(await readJson<unknown>(chorusCommandsPath(realmRoot), []))
-    const revisions = { 'commands.md': document.revision } as Record<string, number>
-    for (const command of legacy) { const relative = `commands/${command.name}.md`; revisions[relative] = (await readDocument(configurationPath(realmRoot, relative), api)).revision }
-    await saveCommands(realmRoot, legacy, revisions, api)
-    document = await readDocument(index, api)
-  }
+  if (!document.content) return { commands: [], configurationRevisions: { 'commands.md': document.revision } }
   const names = (api ? parseMarkdown(document.content, commandsIndexSchema, index) : await validatedNote(realmRoot, index, document.content, commandsIndexSchema)).metadata.commands
   const configurationRevisions: Record<string, number> = { 'commands.md': document.revision }
   const commands: CustomCommand[] = []

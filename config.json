@@ -9458,15 +9458,6 @@
       }
     },
     {
-      "id": "runtime",
-      "kind": "directory",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/runtime"
-      }
-    },
-    {
       "id": "harnesses",
       "kind": "directory",
       "store": "durable",

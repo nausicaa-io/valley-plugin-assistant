@@ -9,10 +9,6 @@ export function rulesDir(realmRoot: string): string {
   return path.join(assistantDir(realmRoot), 'rules')
 }
 
-export function runtimeDir(realmRoot: string): string {
-  return path.join(assistantDir(realmRoot), 'runtime')
-}
-
 export function chorusDir(realmRoot: string): string {
   return assistantDir(realmRoot)
 }
@@ -31,10 +27,6 @@ export function personalitiesDir(realmRoot: string): string {
 
 export function personalityDir(realmRoot: string, id: string): string {
   return path.join(personalitiesDir(realmRoot), id)
-}
-
-export function chorusCommandsPath(realmRoot: string): string {
-  return path.join(chorusDir(realmRoot), 'commands.json')
 }
 
 export function chatDir(realmRoot: string, meta: { id: string; source?: string; channelId?: string; chatRef?: string }): string {

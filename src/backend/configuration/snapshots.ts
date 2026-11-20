@@ -4,8 +4,17 @@ import { backendApi } from '../runtime'
 import { configurationPath, contentHash, parseMarkdown, readOptional, writeSnapshot } from './markdown'
 import { clearConfigurationError, reportConfigurationError } from './settings'
 
+/**
+ * Where the last valid copy of a note is kept: beside its chat for a conversation's own note (removed with the chat),
+ * otherwise one copy per note path in `state/instructions-last-valid/`.
+ */
+export function lastValidCopy(root: string, file: string): string {
+  const chat = file.match(/\/plugins\/data\/assistant\/chats\/([^/]+)\/settings\.md$/)?.[1]
+  return configurationPath(root, chat ? `chats/${chat}/settings.last-valid.json` : `state/instructions-last-valid/${contentHash(file)}.json`)
+}
+
 export async function validatedNote<S extends z.ZodTypeAny>(root: string, file: string, source: string, schema: S, validate?: (metadata: z.output<S>, body: string) => void, api: ConfigurationApi = backendApi()) {
-  const cache = configurationPath(root, `runtime/configuration/notes/${contentHash(file)}.json`)
+  const cache = lastValidCopy(root, file)
   try {
     const note = parseMarkdown(source, schema, file)
     validate?.(note.metadata, note.body)

@@ -153,7 +153,7 @@ describe('canonical Markdown configuration', () => {
 
   it('does not rewrite derived snapshots on unchanged reads', async () => {
     await effectiveSettings(root)
-    const file = configurationPath(root, 'runtime/configuration/settings.last-valid.json')
+    const file = configurationPath(root, 'state/settings.last-valid.json')
     const before = await fs.stat(file)
     await effectiveSettings(root)
     expect((await fs.stat(file)).mtimeMs).toBe(before.mtimeMs)
@@ -218,7 +218,7 @@ describe('canonical Markdown configuration', () => {
     const config = { telegram: { type: 'telegram', name: 'Bot', allowFrom: [], enabled: false, guard: { defaultWrite: 'allow' } } }
     await writeChannelConfigurations(root, config, channelConfigurationRevisions(await readChannelConfigurations(root, {})))
     expect(await readChannelConfigurations(root, {})).toMatchObject(config)
-    await saveNote('runtime/configuration/channel-policies.json', '{}')
+    await saveNote('config/channel-policies.json', '{}')
     await saveNote('config/channels/telegram.md', '---\nenabled: wrong\n---\n')
     const result = await readChannelConfigurations(root, {})
     expect(result).toMatchObject({ telegram: { name: 'Bot' } })

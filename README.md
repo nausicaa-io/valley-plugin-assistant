@@ -16,14 +16,16 @@ Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK
 
 ```text
 assistant/
-├── settings.md, instructions/, personalities/, config/   settings and instruction notes (Markdown)
+├── settings.md, instructions/, personalities/, commands.md, commands/   settings and instruction notes (Markdown)
+├── config/channels.md, config/channels/<id>.md, config/channel-policies.json   connection notes and policies
 ├── projects/<project id>.md       name, source-folder grant ids and times in frontmatter, shared instructions in the body
 ├── channels/<channel id>/
 │   ├── inbound.jsonl              provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
 │   └── outbound.jsonl             deliveries with provider receipts, reply and button projections, button handles
 ├── chats/<chat id>/               everything of one conversation, app chat or Telegram/WhatsApp mirror
 │   ├── chat.json                  title, source, project, model, effort, personality, pinned, guard overrides, ratings
-│   ├── settings.md                the conversation's instruction note
+│   ├── settings.md                the conversation's instruction note (and its last valid copy)
+│   ├── instructions.last-valid.json   the last valid compiled instructions, used while a note is invalid
 │   ├── events.jsonl               append-only history: messages by position, context usage, turns, tool executions,
 │   │                              questions, plans and approvals, compaction checkpoints, extractions, attachments, activity
 │   ├── run.json                   the live run: queue, state, current turn (written on state changes, never per token)
@@ -33,6 +35,8 @@ assistant/
 │   └── attachments/<file name>    the chat's own files under their original names
 ├── plans/<chat id>/               plan artifacts the host writes for a plan scope
 ├── state/running/<chat id>        a marker per run that was not settled, so a start reads only those
+├── state/instructions-last-valid/ one last valid copy per instruction note; settings and channel copies beside it
+├── state/pending-approvals.json   channel approvals still open
 ├── state/unclaimed/<id>/          an import whose chat is not known yet (channel downloads); it moves into the chat
 └── cache/                         may be deleted at any time: document extractions, the upload spool
 ```

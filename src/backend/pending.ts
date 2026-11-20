@@ -2,7 +2,7 @@ import * as fs from './filesystem'
 import path from 'path-browserify'
 import type { PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 import { atomicWriteFile } from './filesystem'
-import { runtimeDir } from './paths'
+import { assistantDir } from './paths'
 import { runExclusive } from './fileQueue'
 
 /**
@@ -14,7 +14,7 @@ import { runExclusive } from './fileQueue'
  * per-file queue so concurrent add/remove can't corrupt the JSON (C16).
  */
 function pendingFile(realmRoot: string): string {
-  return path.join(runtimeDir(realmRoot), 'pending-approvals.json')
+  return path.join(assistantDir(realmRoot), 'state', 'pending-approvals.json')
 }
 
 type PendingFile = Record<string, PendingApprovalRecord>
@@ -42,7 +42,7 @@ export async function addPending(realmRoot: string, record: PendingApprovalRecor
   await runExclusive(pendingFile(realmRoot), async () => {
     const file = await read(realmRoot)
     file[record.requestId] = record
-    await fs.mkdir(runtimeDir(realmRoot), { recursive: true })
+    await fs.mkdir(path.join(assistantDir(realmRoot), 'state'), { recursive: true })
     await atomicWriteFile(pendingFile(realmRoot), JSON.stringify(file, null, 2))
   })
 }

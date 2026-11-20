@@ -68,7 +68,7 @@ export async function ensureMarkdownConfiguration(root: string, api: Configurati
 
 export async function effectiveSettings(root: string, api: ConfigurationApi = backendApi()): Promise<MarkdownSettings> {
   await ensureMarkdownConfiguration(root, api)
-  const file = configurationPath(root, 'settings.md'), cache = configurationPath(root, 'runtime/configuration/settings.last-valid.json')
+  const file = configurationPath(root, 'settings.md'), cache = configurationPath(root, 'state/settings.last-valid.json')
   try {
     const stored = await readOptional(file, api)
     const legacy = api.settings.get()

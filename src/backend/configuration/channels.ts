@@ -24,7 +24,7 @@ export function channelConfigurationNote(id: string): string {
 
 const observed = new WeakMap<object, Record<string, number>>()
 const indexPath = 'config/channels.md'
-const policiesPath = 'runtime/configuration/channel-policies.json'
+const policiesPath = 'config/channel-policies.json'
 export function channelConfigurationRevisions(record: object): Record<string, number> {
   const revisions = observed.get(record)
   if (!revisions) throw new Error('Read the channel configuration before changing it')
@@ -75,7 +75,7 @@ export async function readChannelConfigurations<T extends Record<string, object>
     indexDocument = await readDocument(indexFile, api); policyDocument = await readDocument(configurationPath(root, policiesPath), api)
   }
   const revisions: Record<string, number> = { [indexPath]: indexDocument.revision, [policiesPath]: policyDocument.revision }
-  const cacheFile = configurationPath(root, 'runtime/configuration/channels.last-valid.json')
+  const cacheFile = configurationPath(root, 'state/channels.last-valid.json')
   const policySource = policyDocument.content
   const policies = policySource ? z.record(z.unknown()).parse(JSON.parse(policySource)) : {}
   try {

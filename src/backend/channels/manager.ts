@@ -3,7 +3,6 @@ type OwnerApi = PluginBackendOperationContext['api']
 import type { ConfigurationApi } from '../configuration/documents'
 import { importAttachment, findAttachment } from '../attachments'
 import { t, backendApi } from '../runtime'
-import * as fs from '../filesystem'
 import path from 'path-browserify'
 import type { ChannelsInfo, ChannelInfo, ChannelMessage, CustomCommand, RoutingConfig } from '../../types'
 import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
@@ -11,7 +10,6 @@ import { capitalize } from '@valley/plugin-sdk/normalize'
 import { emitDriverEvent } from '../runtime'
 import { withBackgroundOperation } from '../runtime'
 import { normalizeCommands } from '../commandConfig'
-import { assistantDir } from '../paths'
 import { channelKey, channelSecretKey, deleteSecret, getCredential, hasSecret, secretState } from '../secrets'
 import { createTelegramChannel, openTelegramFile } from './telegram'
 import { createWhatsAppChannel, openWhatsAppMedia, DEFAULT_WHATSAPP_GRAPH_VERSION, DEFAULT_WHATSAPP_WEBHOOK_PORT, whatsappLocalCallbackUrl } from './whatsapp'
@@ -86,10 +84,6 @@ export interface ChannelConfigPatch {
 }
 
 type ChannelFactory = (id: string, name: string) => MessagingChannel
-
-function configPath(realmRoot: string): string {
-  return path.join(assistantDir(realmRoot), 'channels.json')
-}
 
 function newInstanceId(type: string): string {
   return `${type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
@@ -192,40 +186,8 @@ class ChannelManager {
     this.endpointHosts.set(type, [...hosts])
   }
 
-  private async readLegacyConfig(realmRoot: string, api: ConfigurationApi = backendApi()): Promise<ChannelsFile> {
-    try {
-      const parsed = JSON.parse(await fs.readFile(configPath(realmRoot), 'utf8', api)) as unknown
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-      const file: ChannelsFile = {}
-      for (const [id, raw] of Object.entries(parsed as Record<string, unknown>)) {
-        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
-        const entry = raw as Partial<ChannelConfig>
-        if (typeof entry.type !== 'string' || typeof entry.name !== 'string') continue
-        file[id] = {
-          type: entry.type,
-          name: entry.name,
-          allowFrom: Array.isArray(entry.allowFrom) ? entry.allowFrom : [],
-          enabled: Boolean(entry.enabled),
-          ...(entry.defaultProfile != null ? { defaultProfile: entry.defaultProfile } : {}),
-          ...(entry.instructionsPath != null ? { instructionsPath: entry.instructionsPath } : {}),
-          ...(entry.defaultRouting != null ? { defaultRouting: entry.defaultRouting } : {}),
-          ...(entry.guard != null ? { guard: entry.guard } : {}),
-          ...(entry.commands != null ? { commands: entry.commands } : {}),
-          ...(entry.attachmentParser != null ? { attachmentParser: entry.attachmentParser } : {}),
-          ...(entry.phoneNumberId != null ? { phoneNumberId: entry.phoneNumberId } : {}),
-          ...(entry.graphVersion != null ? { graphVersion: entry.graphVersion } : {}),
-          ...(typeof entry.webhookPort === 'number' ? { webhookPort: entry.webhookPort } : {}),
-          ...(entry.publicCallbackUrl != null ? { publicCallbackUrl: entry.publicCallbackUrl } : {})
-        }
-      }
-      return file
-    } catch {
-      return {}
-    }
-  }
-
   private async readConfig(realmRoot: string, api: ConfigurationApi = backendApi()): Promise<ChannelsFile> {
-    return readChannelConfigurations(realmRoot, await this.readLegacyConfig(realmRoot, api), api)
+    return readChannelConfigurations(realmRoot, {} as ChannelsFile, api)
   }
 
   private runtimeConfig(cfg: ChannelConfig): ChannelRuntimeConfig {

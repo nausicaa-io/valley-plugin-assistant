@@ -50,8 +50,8 @@ describe('pending approval store', () => {
 
   it('tolerates a missing/garbage file as empty', async () => {
     expect(await listPending(root)).toEqual([])
-    await fs.mkdir(join(root, '.valley', 'assistant', 'runtime'), { recursive: true })
-    await fs.writeFile(join(root, '.valley', 'assistant', 'runtime', 'pending-approvals.json'), 'not json', 'utf8')
+    await fs.mkdir(join(root, '.valley', 'plugins', 'data', 'assistant', 'state'), { recursive: true })
+    await fs.writeFile(join(root, '.valley', 'plugins', 'data', 'assistant', 'state', 'pending-approvals.json'), 'not json', 'utf8')
     expect(await listPending(root)).toEqual([])
     // …and a write recovers cleanly over the garbage.
     await addPending(root, rec('ok'))
