@@ -328,7 +328,7 @@ describe('declared Assistant view slots', () => {
     expect((openMenu.mock.calls.at(-1)![1] as { anchor: HTMLElement }).anchor).toBe(modelButton())
     expect(items.filter(item => item.type === 'radio').map(item => item.label)).toEqual(['Auto', 'forest model', 'meadow model'])
     expect(items.some(item => item.description)).toBe(false)
-    await act(async () => { items.find(item => item.label === 'meadow model')!.onSelect!() })
+    await act(async () => { items.find(item => item.label === 'meadow model')!.onSelect!({ newTab: false }) })
     expect(store.getSnapshot().active?.model).toEqual({ provider: 'openai', model: 'shared-model', connectionId: 'meadow' })
     expect(modelButton()).toHaveTextContent('meadow model')
     await act(async () => { fireEvent.click(modelButton()) })

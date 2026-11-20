@@ -75,14 +75,14 @@ it('lists the models with the current one checked, then an effort submenu of the
   expect(items.map(item => item.type === 'separator' ? '—' : item.label)).toEqual(['Auto', 'Fern', 'Moss', '—', 'Reasoning effort'])
   expect(items.filter(item => item.checked).map(item => item.label)).toEqual(['Fern'])
   expect(items.slice(0, 3).every(item => item.type === 'radio' && item.id)).toBe(true)
-  items[2].onSelect!()
+  items[2].onSelect!({ newTab: false })
   expect(onModel).toHaveBeenCalledWith('forest:moss')
   const effort = items[4]
   expect(items.some(item => item.description)).toBe(false)
   expect(effort.submenu!.map(item => [item.label, Boolean(item.checked)])).toEqual([['Default', false], ['Low', false], ['High', true], ['Max', false]])
-  effort.submenu![3].onSelect!()
+  effort.submenu![3].onSelect!({ newTab: false })
   expect(onEffort).toHaveBeenLastCalledWith('max')
-  effort.submenu![0].onSelect!()
+  effort.submenu![0].onSelect!({ newTab: false })
   expect(onEffort).toHaveBeenLastCalledWith(undefined)
 })
 
