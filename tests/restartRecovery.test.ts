@@ -101,3 +101,18 @@ it('does not read a chat whose turn failed at the next start: the failure is rec
   expect(after.snapshot('moss')).toMatchObject({ state: 'IDLE', queue: [] })
   await after.close()
 })
+
+it('keeps a large tool result once, in its tool message: the execution record holds the outcome and its size', async () => {
+  const store = memoryStore(), big = 'row '.repeat(10_000)
+  const registry = new ToolRegistry().register({ name: 'read_rows', description: 'Read rows', group: 'general', parameters: z.object({}), output: z.string(), requiredCapabilities: [], effect: 'read', timeoutMs: 60000, guardTargets: () => [], execute: async () => big })
+  const operation = { id: 'operation', api: { policy: { read: async () => policy } }, cancellation: valleyCancellationOf(new AbortController()) } as unknown as PluginBackendOperationContext
+  await store.commit('moss', { meta: { id: 'moss', title: 'Moss', createdAt: 1, updatedAt: 1 } })
+  const executor = new ToolExecutor(registry, store), context = { conversationId: 'moss', runId: 'run', planning: false, state: async () => {}, approve: async () => true, operation }
+  expect(await executor.execute({ id: 'k1', name: 'read_rows', arguments: {} }, context)).toEqual({ success: true, value: big })
+  const record = (await memoryStore(store.memory).log('moss')).tools.get('run:k1')!
+  expect(record).toMatchObject({ state: 'COMPLETED', resultBytes: JSON.stringify({ success: true, value: big }).length })
+  expect(record.result).toBeUndefined()
+  expect(store.memory.text(store.file('moss', 'events.jsonl'))!.length).toBeLessThan(2000)
+  // The same call of the same run is not run again.
+  expect(await executor.execute({ id: 'k1', name: 'read_rows', arguments: {} }, context)).toMatchObject({ success: false, error: { code: 'ALREADY_COMPLETED' } })
+})

@@ -163,6 +163,12 @@ export class TrajectoryRecorder implements ModelTrace {
     }
   }
 
+  /** A call the loop renamed (see `uniqueCallIds`) still belongs to the model step that made it. */
+  aliasCall(from: string, to: string): void {
+    const model = this.modelByCall.get(from)
+    if (model) this.modelByCall.set(to, model)
+  }
+
   tool(call: AiToolCall): ToolStep {
     let record: StoredTrajectoryRecord | undefined
     this.guard(() => {

@@ -4,7 +4,7 @@ import type { PluginBackendApi, PluginBackendOperationContext } from '@valley/pl
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import type { AiChatRequest, AiMessage, AiStreamEvent, AiToolCall } from '../src/types'
 import { initBackend } from '../src/backend/runtime'
-import { MAX_TURN_STEPS, TURN_ACTIVITY, runTurn, steerRuntime, type RuntimeHooks } from '../src/backend/runtimes'
+import { MAX_TURN_STEPS, TURN_ACTIVITY, runTurn, steerRuntime, uniqueCallIds, type RuntimeHooks } from '../src/backend/runtimes'
 import { stopChatProcesses } from '../src/backend/processScopes'
 
 const activity = vi.hoisted(() => ({ rows: [] as Array<{ runId: string; name: string; state: string }> }))
@@ -180,5 +180,17 @@ describe('long tool output and metered context in the loop', () => {
     // Each step's prepared request (history plus the runtime context) with the input tokens the provider returned for it.
     expect(sent).toEqual([[5, 10], [7, 10]])
     expect(requests.every(value => value.messages.at(-1)?.runtimeContext)).toBe(true)
+  })
+})
+
+describe('call identity', () => {
+  it('gives a call id a provider repeats in a later step its own suffix, consistently for the call and its result', async () => {
+    expect(uniqueCallIds([{ id: 'ollama_0', name: 'read_file', arguments: {} }, { id: 'ollama_1', name: 'read_file', arguments: {} }], [{ role: 'assistant', content: '', toolCalls: [{ id: 'ollama_0', name: 'read_file', arguments: {} }] }, { role: 'tool', toolCallId: 'ollama_0', content: 'x' }]).map(call => call.id)).toEqual(['ollama_0~2', 'ollama_1'])
+    // A local model numbering from 0 in every step of one turn.
+    script = (_request, index) => index < 2 ? { text: '', toolCalls: [{ id: 'ollama_0', name: 'read_file', arguments: { path: `plot-${index}.md` } }] } : { text: 'Done', toolCalls: [] }
+    const turn = hooks()
+    await runTurn({ runId: crypto.randomUUID(), chatId: 'fern', request: request() }, context(), turn.value)
+    expect(turn.messages().map(message => message.toolCalls?.[0]?.id ?? message.toolCallId ?? null)).toEqual(['ollama_0', 'ollama_0', 'ollama_0~2', 'ollama_0~2', null])
+    expect(requests[2].messages.slice(-4).map(message => message.toolCalls?.[0]?.id ?? message.toolCallId)).toEqual(['ollama_0', 'ollama_0', 'ollama_0~2', 'ollama_0~2'])
   })
 })

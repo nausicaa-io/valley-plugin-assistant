@@ -86,7 +86,8 @@ export async function runTurn(input: TurnInput, context: PluginBackendOperationC
         onUsage: hooks.usage,
         trace: hooks.trajectory
       }).catch(error => { throw stopReason ?? error })
-      const settled: AiMessage = { ...message, activityRunId: input.runId }
+      const settled: AiMessage = { ...message, activityRunId: input.runId, ...(message.toolCalls?.length ? { toolCalls: uniqueCallIds(message.toolCalls, [...history, ...turn]) } : {}) }
+      settled.toolCalls?.forEach((call, index) => { if (call.id !== message.toolCalls![index].id) hooks.trajectory?.aliasCall(message.toolCalls![index].id, call.id) })
       turn.push(settled)
       hooks.event({ type: 'message', message: settled })
       if (!settled.toolCalls?.length) break
@@ -111,6 +112,21 @@ export async function runTurn(input: TurnInput, context: PluginBackendOperationC
     const state = !failure ? 'completed' : stopReason?.message === 'Turn cancelled' || context.cancellation.aborted ? 'cancelled' : 'failed'
     await appendActivity(input.chatId, { ...root, timestamp: Date.now(), state, result: failure ? { error: String(failure) } : { completed: true } }).catch(() => undefined)
   }
+}
+
+/**
+ * Call ids a step repeats from earlier in the conversation get a suffix: some providers number calls per request
+ * (local models start at 0 in every step), and a call id names one call, its result, its execution record and its
+ * stored output. Providers that return ids (Anthropic, OpenAI) never repeat one.
+ */
+export function uniqueCallIds(calls: AiToolCall[], earlier: readonly AiMessage[]): AiToolCall[] {
+  const used = new Set(earlier.flatMap(message => [...(message.toolCalls ?? []).map(call => call.id), ...(message.toolCallId ? [message.toolCallId] : [])]))
+  return calls.map(call => {
+    let id = call.id
+    for (let index = 2; used.has(id); index++) id = `${call.id}~${index}`
+    used.add(id)
+    return id === call.id ? call : { ...call, id }
+  })
 }
 
 async function runTool(call: AiToolCall, hooks: RuntimeHooks, stopped: Error | undefined, cancellation: ValleyCancellation): Promise<string> {

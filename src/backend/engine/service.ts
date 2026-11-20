@@ -536,11 +536,11 @@ export class AssistantRuntime {
   async compact(conversationId: string, api: PluginBackendOperationContext['api'] = this.api) {
     const before = await this.coordinator.load(conversationId, api)
     if (!before?.thread) throw Object.assign(new Error('Conversation is unavailable'), { code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
-    const id = `compact:${crypto.randomUUID()}`, started = Date.now()
+    const id = `compact:${crypto.randomUUID()}`, known = new Set((await this.store.as(api).log(conversationId)).compaction.records.map(record => record.id))
     const session = await this.coordinator.enqueue({ id, conversationId, text: '', compact: true }, [], api)
     if (session.paused && ['INTERRUPTED', 'FAILED'].includes(session.state)) await this.coordinator.steer(conversationId, id, api)
     await this.coordinator.waitForTurn(conversationId, id)
-    const record = [...(await this.store.as(api).log(conversationId)).compaction.records].reverse().find(value => value.startedAt >= started)
+    const record = [...(await this.store.as(api).log(conversationId)).compaction.records].reverse().find(value => !known.has(value.id))
     return record ? { outcome: record.outcome ?? 'failed', compaction: record } : { outcome: 'nothing' as const }
   }
   close() { return this.coordinator.close() }

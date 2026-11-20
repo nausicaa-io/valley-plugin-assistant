@@ -73,7 +73,8 @@ export interface ChatRun {
 export type TurnState = 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'REMOVED'
 /** A submitted turn's identity and state: a repeated submission is answered from it, never run twice. */
 export interface TurnRecord { turn: Omit<TurnSubmission, 'thread'> & Partial<Pick<QueuedTurn, 'createdAt' | 'priority' | 'editing'>>; state: TurnState }
-export interface ToolExecution { id: string; signature: string; state: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'UNKNOWN'; result?: ToolResult; effect: string }
+/** A tool call's execution state. `result` is kept only up to the spill limit; a larger one lives in the call's tool message (and its spilled file), `resultBytes` says how large it was. */
+export interface ToolExecution { id: string; signature: string; state: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'UNKNOWN'; result?: ToolResult; resultBytes?: number; effect: string }
 export interface PlanReservation { id: string; revision: number; conversationId: string; status: 'draft'; createdAt: number }
 export type PlanRecord = SavedPlan | PlanReservation
 export interface PlanApproval { planId: string; revision: number; artifactHash: string; instructionSnapshotId: string; actor: string; approvedAt: number }

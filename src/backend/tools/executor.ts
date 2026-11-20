@@ -4,6 +4,7 @@ import type { AiToolCall } from '../../types'
 import type { ToolExecutionContext, ToolResult } from '../../contracts/tools'
 import type { ChatStore, ToolExecution as Execution } from '../persistence/chatStore'
 import type { ToolRegistry } from './registry'
+import { SPILL_INLINE_BYTES } from '../context/limits'
 
 const stable = (value: unknown): string => value === null || typeof value !== 'object' ? JSON.stringify(value) : Array.isArray(value) ? `[${value.map(stable).join(',')}]` : `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(',')}}`
 const failure = (code: string, message: string, outcomeUnknown = false): ToolResult => ({ success: false, error: { code, message: redactSecrets(message), recoverable: !outcomeUnknown, ...(outcomeUnknown ? { outcomeUnknown: true } : {}) } })
@@ -26,13 +27,18 @@ export class ToolExecutor {
     const log = await this.store.log(context.conversationId)
     const previous = log.tools.get(id)
     if (previous?.signature !== undefined && previous.signature !== signature) return failure('CALL_ID_CONFLICT', 'Tool call identity was reused with different input.')
-    if (previous?.state === 'COMPLETED') return previous.result!
+    if (previous?.state === 'COMPLETED') return previous.result ?? failure('ALREADY_COMPLETED', 'This call already ran; its full result is in the earlier tool result of this conversation.')
     if (tool.effect === 'non-idempotent') {
       // An accepted effect whose outcome stayed unknown is never run again with the same input.
       if ([...log.tools.values()].some(record => record.signature === signature && ['RUNNING', 'UNKNOWN'].includes(record.state))) return failure('UNKNOWN_PREVIOUS_OUTCOME', 'An earlier execution has an unknown outcome. Inspect the destination before attempting another operation.', true)
     }
     const entry: Execution = { id, signature, state: 'PENDING', effect: tool.effect }
-    const persist = () => this.store.append(context.conversationId, [{ type: 'tool', execution: structuredClone(entry) }])
+    // The record keeps the outcome; a large result is not written twice (the tool message holds it, spilled when long).
+    const persist = () => {
+      const bytes = entry.result === undefined ? 0 : new TextEncoder().encode(JSON.stringify(entry.result)).length
+      const record: Execution = bytes > SPILL_INLINE_BYTES && entry.result ? { ...entry, result: entry.result.success ? undefined : entry.result, resultBytes: bytes } : entry
+      return this.store.append(context.conversationId, [{ type: 'tool', execution: structuredClone(record) }])
+    }
     await persist()
     const targets = tool.guardTargets(parsed.data)
     const policy = await context.operation.api.policy.read()
