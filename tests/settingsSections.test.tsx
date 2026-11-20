@@ -84,18 +84,55 @@ async function mountSection(
   const { container } = render(<Settings section={section} />)
   await waitFor(() => expect(container.querySelector('.assistant-settings')?.textContent).toBeTruthy())
   if (section === 'chat') await screen.findByLabelText('Attachment folder')
-  if (section === 'settings') await screen.findByRole('switch', { name: 'Show Telegram in sidebar' })
+  if (section === 'settings') await screen.findByText(/^Model: Automatic · Personality: /)
   return { container, mock }
 }
 
 describe('assistant settings — parent pane', () => {
-  it('offers dedicated instruction and voice subsettings in General', async () => {
-    const { container } = await mountSection('settings')
-    expect(container.textContent).toContain('Personalities')
-    expect(screen.getByRole('button', { name: /Voice Provider/ })).toBeTruthy()
+  it('lists every area once in the overview, each with its current state and no controls of its own', async () => {
+    const { container, mock } = await mountSection('settings', { channels: [channel('telegram', 'Field bot'), channel('telegram-2', 'Reading bot', { configured: false })] })
+    const rows = [...container.querySelectorAll('.settings-list-row')]
+    expect(rows.map(row => row.querySelector('.settings-list-name')?.textContent)).toEqual(['Chat', 'Personalities', 'Instructions', 'Projects', 'Voice', 'Telegram', 'WhatsApp'])
+    await waitFor(() => expect(rows[5].querySelector('.settings-list-sub')?.textContent).toBe('1 of 2 connected'))
+    expect(rows[6].querySelector('.settings-list-sub')?.textContent).toBe('No connections')
+    expect(rows[2].querySelector('.settings-list-sub')?.textContent).toBe('1 built-in · 0 always applied')
+    expect(rows[4].querySelector('.settings-list-sub')?.textContent).toBe('ElevenLabs · Push to talk')
+    expect([...container.querySelectorAll('.settings-label')].map(label => label.textContent)).toEqual(['Conversations', 'Voice and channels', 'Data'])
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByLabelText('Voice provider')).toBeNull()
     expect(screen.queryByLabelText('Attachment reader')).toBeNull()
-    expect(container.textContent).not.toContain('Defaults and appearance')
+    fireEvent.click(screen.getByRole('button', { name: /Voice/ }))
+    expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#voice')
+    fireEvent.keyDown(rows[1], { key: 'Enter' })
+    expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#personalities')
+  })
+
+  it('marks a channel hidden from the sidebar in the overview', async () => {
+    const mock = createMockValleyApi()
+    await mock.api.settings.set('showWhatsApp', false)
+    initRuntime(mock.api)
+    getStore(mock.api)
+    const { container } = render(<Settings section="settings" />)
+    await waitFor(() => expect([...container.querySelectorAll('.settings-list-sub')].at(-1)?.textContent).toBe('No connections · Hidden in sidebar'))
+  })
+
+  it('manages personalities on their own page: list, detail, new-chat default and removal', async () => {
+    const { container, mock } = await mountSection('personalities')
+    fireEvent.click(await screen.findByLabelText('Add personality'))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Field guide' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })) })
+    await waitFor(() => expect(container.querySelector('.settings-crumb-current')?.textContent).toBe('Field guide'))
+    const saved = mock.driverCalls.find(call => call.method === 'savePersonality')!.payload as { personality: { id: string; name: string } }
+    expect(saved.personality.name).toBe('Field guide')
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Use for new chats' })) })
+    expect(mock.api.settings.get().defaultProfileId).toBe(saved.personality.id)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete' })) })
+    await waitFor(() => expect(container.querySelector('.settings-listpage-crumbs')).toBeNull())
+    expect(mock.driverCalls).toContainEqual(expect.objectContaining({ method: 'deletePersonality', payload: expect.objectContaining({ id: saved.personality.id }) }))
+    expect(mock.api.settings.get().defaultProfileId).toBe('default')
   })
 
   it('edits instructions on a dedicated page and keeps the source note accessible', async () => {
@@ -115,10 +152,14 @@ describe('assistant settings — parent pane', () => {
     expect(mock.api.workspace.openFile).toHaveBeenCalledWith(`${root}/instructions/global.md`)
   })
 
-  it('renders the voice provider only in its own subsetting', async () => {
-    await mountSection('voice')
+  it('groups voice settings into Speaking, Listening and Advanced, with connections as choices', async () => {
+    const { container } = await mountSection('voice')
     expect(await screen.findByLabelText('Voice provider')).toBeTruthy()
     expect(screen.queryByLabelText('Attachment folder')).toBeNull()
+    expect([...container.querySelectorAll('.settings-label')].map(label => label.textContent)).toEqual(['Speaking', 'Listening', 'Advanced'])
+    expect(screen.getByRole('combobox', { name: 'Voice connection' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'Transcription connection' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
   it('leaves subscription controls to Home', async () => {
@@ -128,10 +169,11 @@ describe('assistant settings — parent pane', () => {
     expect(screen.queryByLabelText('Claude')).toBeNull()
   })
 
-  it('saves channel visibility in General', async () => {
-    const { mock } = await mountSection('settings')
-    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Show Telegram in sidebar' })) })
+  it('saves channel visibility on the channel\'s own page', async () => {
+    const { mock } = await mountSection('telegram')
+    await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show Telegram in sidebar' })) })
     expect(mock.api.settings.get().showTelegram).toBe(false)
+    expect(mock.api.settings.get().showWhatsApp).not.toBe(false)
   })
 })
 
@@ -241,7 +283,7 @@ describe('assistant settings — chat pane', () => {
     expect(mock.chatThreads.size).toBe(0)
   })
 
-  it('saves and deletes human conversation edits directly while commands use the same domain helpers', async () => {
+  it('saves human conversation edits directly while commands use the same domain helpers, without a Delete chat button', async () => {
     const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
     const thread = { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: 1, messages: [] }
     mock.chatThreads.set(thread.id, thread)
@@ -262,13 +304,8 @@ describe('assistant settings — chat pane', () => {
       expect(execute).not.toHaveBeenCalled()
       await act(async () => { expect(await mock.api.commands.executeOwn('update-chat', { id: thread.id, patch: { pinned: true } })).toMatchObject({ ok: true }) })
       expect(mock.chatThreads.get(thread.id)?.pinned).toBe(true)
-      dispatch.mockClear()
-      fireEvent.click(screen.getByRole('button', { name: uiText('auto.db9121e79c1c') }))
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: uiText('auto.c9f2829e382c') })) })
-      expect(mock.chatThreads.has(thread.id)).toBe(false)
-      expect(onBack).toHaveBeenCalledOnce()
-      expect(dispatch).not.toHaveBeenCalled()
-      expect(execute).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: uiText('auto.db9121e79c1c') })).toBeNull()
+      expect(onBack).not.toHaveBeenCalled()
     } finally { offCommands() }
   })
 

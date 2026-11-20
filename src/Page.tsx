@@ -789,7 +789,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         const kind = attachmentKind(file)
         if (!kind) continue // skip unsupported (video)
         if (file.size > Number(api.settings.get().importMaxBytes ?? 32 * 1024 * 1024)) throw new Error(uiText('assistant.attachmentTooLarge'))
-        const id = await api.backend.call<string>('attachments.begin', { fileName: file.name, kind, mime: file.type || undefined, folder: attachFolder })
+        const id = await api.backend.call<string>('attachments.begin', { fileName: file.name, kind, mime: file.type || undefined, folder: attachFolder, ...(draftId ? { chatId: draftId } : {}) })
         try {
           for (let offset = 0; offset < file.size; offset += 1024 * 1024) {
             const base64 = await fileToBase64(file.slice(offset, offset + 1024 * 1024))
@@ -802,7 +802,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     } catch (error) { setAttachmentError(String(error)) } finally {
       setAttaching(false)
     }
-  }, [attachFolder, setAttachments])
+  }, [attachFolder, draftId, setAttachments])
 
   const submit = (): void => {
     const text = draft.trim()

@@ -13,6 +13,7 @@ import { runExclusive } from './fileQueue'
 import { detectType } from './attachments/detectType'
 import { effectiveSettings } from './configuration/settings'
 import { boundedQuery } from './persistence/repositories'
+import { isSafeName } from './paths'
 
 type Attachment = DatasetRecord & { id: string; path: string; fileName: string; mime: string; kind: InboundAttachment['kind']; owned: boolean; sha256: string; state: string; createdAt: number }
 type Reference = DatasetRecord & { attachmentId: string; chatId: string }
@@ -27,6 +28,32 @@ export async function datasetRows<T extends DatasetRecord>(dataset: PluginDatase
   do { const page = await boundedQuery(dataset, { where, limit: 500, cursor }); rows.push(...page.rows); cursor = page.cursor } while (cursor)
   return rows
 }
+
+/** Each conversation keeps its attachments in its own folder, `<attachment folder>/<chat id>/`, removed with the conversation. */
+export function chatAttachmentFolder(chatId: string, folder = ''): string {
+  if (!isSafeName(chatId)) throw new Error('Invalid conversation for attachments')
+  return path.join(fs.bindAttachmentFolder(folder), chatId)
+}
+const configuredFolder = async (api: OwnerApi): Promise<string> => (await effectiveSettings(REALM_ROOT, api)).attachmentFolder
+export async function ensureChatAttachmentFolder(chatId: string, api: OwnerApi = backendApi()): Promise<void> {
+  await fs.mkdir(chatAttachmentFolder(chatId, await configuredFolder(api)), { recursive: true }, api)
+}
+function attachmentFileName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? ''
+  const ext = path.extname(base).slice(0, 16), stem = base.slice(0, base.length - path.extname(base).length)
+  const clean = (value: string) => value.replace(/[\u0000-\u001f\u007f:*?"<>|]/g, '_').replace(/^[.\s]+/, '').trim()
+  return `${clean(stem).slice(0, 120) || 'attachment'}${ext.replace(/[^A-Za-z0-9.]/g, '')}`
+}
+/** A file name in the conversation's folder that no file uses yet: `name.ext`, then `name (2).ext`, … */
+async function freeFile(folder: string, fileName: string, api: OwnerApi): Promise<string> {
+  const name = attachmentFileName(fileName), ext = path.extname(name), stem = name.slice(0, name.length - ext.length)
+  for (let n = 1; n <= 500; n++) {
+    const candidate = path.join(folder, n === 1 ? name : `${stem} (${n})${ext}`)
+    if (!await api.storage.stat(await fs.storageLocation(candidate, 'write', api))) return candidate
+  }
+  return path.join(folder, `${stem}-${crypto.randomUUID()}${ext}`)
+}
+const blobRoot = (record: Attachment): string | null => record.owned && record.path.includes('/blobs/') ? record.path.slice(0, record.path.lastIndexOf('/blobs/')) : null
 
 async function location(record: Attachment, api: OwnerApi = backendApi()) {
   if (!record.path.startsWith('.valley/plugins/data/assistant/attachment/')) fs.bindAttachmentFolder(record.path.includes('/blobs/') ? record.path.slice(0, record.path.lastIndexOf('/blobs/')) : path.dirname(path.dirname(record.path)))
@@ -50,14 +77,14 @@ async function readBytes(record: Attachment, api: OwnerApi = backendApi()): Prom
   return bytes
 }
 
-export async function importAttachment(input: { fileName: string; kind: InboundAttachment['kind']; mime?: string; bytes: Uint8Array; folder?: string }, api: OwnerApi = backendApi()): Promise<InboundAttachment> {
+export async function importAttachment(input: { fileName: string; kind: InboundAttachment['kind']; mime?: string; bytes: Uint8Array; folder?: string; chatId?: string }, api: OwnerApi = backendApi()): Promise<InboundAttachment> {
   if (input.bytes.length > Math.min(32 * 1024 * 1024, (await effectiveSettings(REALM_ROOT, api)).importMaxBytes)) throw new Error('Attachment exceeds the in-memory import limit. Use bounded file streaming for larger imports.')
   return runExclusive('attachment-ownership', async () => {
     const id = crypto.randomUUID()
     const detected = detectType(input.bytes, input.mime)
     const hash = digest(input.bytes)
-    const folder = fs.bindAttachmentFolder(input.folder ?? String(api.settings.get().attachmentFolder ?? ''))
-    const file = path.join(folder, 'blobs', hash.slice(0, 2), hash)
+    const folderName = input.folder ?? String(api.settings.get().attachmentFolder ?? ''), folder = fs.bindAttachmentFolder(folderName)
+    const file = input.chatId ? await freeFile(chatAttachmentFolder(input.chatId, folderName), input.fileName, api) : path.join(folder, 'blobs', hash.slice(0, 2), hash)
     const staging = path.join(folder, 'staging', `${id}.part`)
     const record: Attachment = { id, path: path.relative(REALM_ROOT, file), fileName: input.fileName, mime: detected.mime, kind: detected.kind,
       owned: true, sha256: hash, state: 'importing', createdAt: Date.now() }
@@ -78,10 +105,10 @@ export async function importAttachment(input: { fileName: string; kind: InboundA
   }, api)
 }
 
-export async function importAttachmentFile(input: { fileHandle: string; fileName: string; mime?: string; kind: InboundAttachment['kind']; folder?: string }, api: OwnerApi = backendApi()): Promise<InboundAttachment> {
+export async function importAttachmentFile(input: { fileHandle: string; fileName: string; mime?: string; kind: InboundAttachment['kind']; folder?: string; chatId?: string }, api: OwnerApi = backendApi()): Promise<InboundAttachment> {
   const settings = await effectiveSettings(REALM_ROOT, api)
   return runExclusive('attachment-ownership', async () => {
-    const id = crypto.randomUUID(), folder = fs.bindAttachmentFolder(input.folder ?? settings.attachmentFolder)
+    const id = crypto.randomUUID(), folderName = input.folder ?? settings.attachmentFolder, folder = fs.bindAttachmentFolder(folderName)
     const staging = path.join(folder, 'staging', `${id}.part`)
     await fs.mkdir(path.dirname(staging), { recursive: true }, api)
     const target = await fs.storageLocation(staging, 'write', api), hasher = sha256.create()
@@ -98,7 +125,7 @@ export async function importAttachmentFile(input: { fileHandle: string; fileName
         offset += bytes.length
         if (part.done) break
       }
-      const hash = bytesToHex(hasher.digest()), file = path.join(folder, 'blobs', hash.slice(0, 2), hash)
+      const hash = bytesToHex(hasher.digest()), file = input.chatId ? await freeFile(chatAttachmentFolder(input.chatId, folderName), input.fileName, api) : path.join(folder, 'blobs', hash.slice(0, 2), hash)
       const record: Attachment = { id, path: path.relative(REALM_ROOT, file), fileName: input.fileName, mime: detected!.mime, kind: detected!.kind, owned: true, sha256: hash, state: 'importing', createdAt: Date.now() }
       await attachments(api).insert(record)
       await fs.mkdir(path.dirname(file), { recursive: true }, api)
@@ -159,15 +186,36 @@ export async function openOwnedAttachment(file: string, api: OwnerApi = backendA
 export async function assertChatWritable(chatId: string, api: OwnerApi = backendApi()): Promise<void> {
   if (await cleanups(api).get({ id: chatId })) throw new Error('This conversation has been deleted')
 }
-export async function referenceAttachments(chatId: string, messages: AiMessage[], api: OwnerApi = backendApi()): Promise<void> {
-  await runExclusive('attachment-ownership', async () => {
+/** References the messages' attachments from the conversation and moves each one still in the shared store (imported before its conversation was known, such as channel media) into the conversation's folder. Returns the moved paths, old to new. */
+export async function referenceAttachments(chatId: string, messages: AiMessage[], api: OwnerApi = backendApi()): Promise<Map<string, string>> {
+  return runExclusive('attachment-ownership', async () => {
     await assertChatWritable(chatId, api)
     const ids = [...new Set(messages.flatMap(message => message.attachmentIds ?? []))]
+    const records: Attachment[] = []
     for (const id of ids) {
       const record = await attachments(api).get({ id })
       if (!record || record.state !== 'ready') throw new Error(`Attachment is unavailable: ${id}`)
+      records.push(record)
     }
     if (ids.length) await references(api).upsert(ids.map(attachmentId => ({ attachmentId, chatId })))
+    const moved = new Map<string, string>()
+    for (const record of records) {
+      const root = blobRoot(record)
+      if (root === null) continue
+      if ((await datasetRows(references(api), { attachmentId: record.id })).some(ref => ref.chatId !== chatId)) continue
+      if ((await datasetRows(attachments(api), { path: record.path })).some(other => other.id !== record.id)) continue
+      const source = path.join(REALM_ROOT, record.path)
+      if (!await api.storage.stat(await location(record, api))) continue
+      const folderName = root === '.valley/plugins/data/assistant/attachment' ? '' : root
+      const folder = chatAttachmentFolder(chatId, folderName)
+      await fs.mkdir(folder, { recursive: true }, api)
+      const target = await freeFile(folder, record.fileName, api)
+      await fs.rename(source, target, api)
+      const next = path.relative(REALM_ROOT, target)
+      await attachments(api).update({ id: record.id }, { path: next })
+      moved.set(record.path, next)
+    }
+    return moved
   }, api)
 }
 
@@ -194,10 +242,11 @@ async function collectAttachment(record: Attachment, api: OwnerApi = backendApi(
 async function finishChatCleanup(cleanup: Cleanup, api: OwnerApi = backendApi()): Promise<void> {
   await stopChatProcesses(cleanup.id, true, api)
   const refs = await datasetRows(references(api), { chatId: cleanup.id })
-  const errors: string[] = []
+  const errors: string[] = [], folders = new Set<string>()
   for (const ref of refs) {
     try {
       const record = await attachments(api).get({ id: ref.attachmentId })
+      if (record && path.basename(path.dirname(record.path)) === cleanup.id) folders.add(path.join(REALM_ROOT, path.dirname(record.path)))
       if (record) await attachments(api).update({ id: record.id }, { state: 'pending-delete' })
       await references(api).delete({ attachmentId: ref.attachmentId, chatId: ref.chatId })
       if (record) await collectAttachment(record, api)
@@ -210,8 +259,21 @@ async function finishChatCleanup(cleanup: Cleanup, api: OwnerApi = backendApi())
   try {
     if (cleanup.directory) await fs.rm(cleanup.directory, { recursive: true, force: true }, api)
   } catch (error) { errors.push(String(error)) }
+  try { await removeChatAttachmentFolders(cleanup.id, folders, api) } catch (error) { errors.push(String(error)) }
   await cleanups(api).update({ id: cleanup.id }, { state: errors.length ? 'pending' : 'done', error: errors.join('\n') })
   if (errors.length) throw new Error(errors.join('\n'))
+}
+/** Removes the conversation's attachment folders (default, configured and any its attachments used) with their unsent drafts, unless another conversation still references a file in one. */
+async function removeChatAttachmentFolders(chatId: string, used: Set<string>, api: OwnerApi): Promise<void> {
+  if (!isSafeName(chatId)) return
+  let configured = ''
+  try { configured = await configuredFolder(api) } catch { /* an invalid settings note leaves only the default folder */ }
+  for (const folder of new Set([chatAttachmentFolder(chatId), chatAttachmentFolder(chatId, configured), ...used])) {
+    const relative = path.relative(REALM_ROOT, folder), inside = async () => (await datasetRows(attachments(api))).filter(record => record.path.startsWith(`${relative}/`))
+    for (const record of await inside()) if (!await references(api).count({ attachmentId: record.id })) await collectAttachment(record, api)
+    if ((await inside()).length) continue
+    await fs.rm(folder, { recursive: true, force: true }, api)
+  }
 }
 export async function markChatDeleting(id: string, directory: string, api: OwnerApi = backendApi()): Promise<void> {
   await cleanups(api).upsert(await cleanups(api).get({ id }) ?? { id, directory, state: 'pending', error: '', createdAt: Date.now() })

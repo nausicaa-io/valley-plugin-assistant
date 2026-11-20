@@ -7,7 +7,7 @@ import { configurationPath, contentHash, formatMarkdown, noteReference, parseMar
 import { configurationDiagnostics, effectiveSettings, readSettingsDocument, saveInstructionLink, saveSettings } from './settings'
 import { readSpeechSettings, readSpeechDocument, saveSpeechSettings } from './speech'
 import { includesSchema, speechSchema, conversationSettingsSchema } from './schemas'
-import { compileInstructionRoots } from './instructions'
+import { compileInstructionRoots, dropInInstructionNotes, isBuiltInInstructionNote } from './instructions'
 import { runExclusive } from '../fileQueue'
 import { backendApi } from '../runtime'
 import { readDocument, writeDocument, type ConfigurationApi } from './documents'
@@ -15,7 +15,7 @@ import { readDocument, writeDocument, type ConfigurationApi } from './documents'
 export interface ConfigurationNote { id: string; group: 'instructions' | 'files'; path: string; key?: string }
 export interface ConfigurationStatus { settingsRevision?: number; notes: ConfigurationNote[]; diagnostics: ReturnType<typeof configurationDiagnostics> }
 const target = z.object({ scope: z.enum(['settings', 'instructions', 'chat', 'channel', 'conversation', 'project']).default('settings'), id: z.string().max(256).optional() }).strict()
-const noteTarget = target.extend({ noteId: z.string().max(64) })
+const noteTarget = target.extend({ noteId: z.string().max(512) })
 const instructionMetadata = z.object({ includes: includesSchema }).passthrough()
 export interface ConfigurationDraft { revision: number; settingsRevision?: number; path: string; body: string; includes: string[]; hash: string }
 
@@ -38,7 +38,10 @@ export async function configurationStatus(root: string, input: unknown = {}, api
     notes = [{ id: 'channel', group: 'instructions', path: relativeAssistantNote(channelConfigurationNote(request.id)) }]
   } else {
     await Promise.all([readSpeechSettings(root, api), readCommands(root, api)])
-    notes = request.scope === 'instructions' ? Object.entries(settings.instructions).map(([key, value]) => ({ id: key, group: 'instructions' as const, key, path: noteReference(value) })) : request.scope === 'chat' ? [
+    notes = request.scope === 'instructions' ? [
+      ...Object.entries(settings.instructions).map(([key, value]) => ({ id: key, group: 'instructions' as const, key, path: noteReference(value) })),
+      ...(await dropInInstructionNotes(root, settings, api)).map(path => ({ id: `extra:${path.slice(path.lastIndexOf('/') + 1)}`, group: 'instructions' as const, path }))
+    ] : request.scope === 'chat' ? [
       { id: 'defaults', group: 'files', path: relativeAssistantNote('settings.md') },
       { id: 'chatNaming', group: 'instructions', key: 'chatNaming', path: noteReference(settings.instructions.chatNaming) },
     ] : [
@@ -99,6 +102,29 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
       const value = z.object({ key: z.enum(['global', 'realm', 'external', 'tools', 'voice', 'plan', 'telegram', 'whatsapp', 'chatNaming']), path: z.string().max(4096), expectedRevision: z.number().int().nonnegative() }).strict().parse(input)
       await saveInstructionLink(root, value.key, value.path, value.expectedRevision, api)
       return configurationStatus(root, {}, api)
+    },
+    'configuration.instruction.create': async input => {
+      const { name } = z.object({ name: z.string().trim().min(1).max(80) }).strict().parse(input)
+      const title = name.replace(/[\u0000-\u001f\u007f\\/:*?"<>|#[\]]/g, ' ').replace(/^[.\s]+/, '').replace(/\.md$/i, '').replace(/\s+/g, ' ').trim()
+      if (!title) throw new Error('Choose a name for the instruction note')
+      const fileName = `${title}.md`, file = configurationPath(root, `instructions/${fileName}`)
+      if (isBuiltInInstructionNote(fileName)) throw new Error('This name belongs to a built-in instruction note')
+      return runExclusive(file, async () => {
+        const current = await readDocument(file, api)
+        if (current.content) throw new Error('An instruction note with this name already exists')
+        await writeDocument(file, formatMarkdown({ includes: [] }, `# ${title}\n`), current.revision, api)
+        api.rpc.emit('configuration.changed', { path: relativeAssistantNote(`instructions/${fileName}`) })
+        return { id: `extra:${fileName}` }
+      })
+    },
+    'configuration.instruction.remove': async input => {
+      const { noteId } = z.object({ noteId: z.string().startsWith('extra:').max(512) }).strict().parse(input)
+      const note = (await configurationStatus(root, { scope: 'instructions' }, api)).notes.find(note => note.id === noteId)
+      if (!note) throw new Error('Instruction note is unavailable')
+      const { rm } = await import('../filesystem')
+      await rm(`${root}/${note.path}`, undefined, api)
+      api.rpc.emit('configuration.changed', { path: note.path })
+      return { removed: note.path }
     },
     'configuration.validateNote': async input => { const value = z.object({ path: z.string().max(4096) }).strict().parse(input); await readInstructionNote(root, value.path, api); return { path: noteReference(value.path) } },
     'configuration.speech': () => readSpeechDocument(root, api),

@@ -3,7 +3,22 @@ import path from 'path-browserify'
 import { backendApi } from '../runtime'
 import type { ConfigurationApi } from './documents'
 import { writeSnapshot, checkInstructionAccess, configurationPath, contentHash, noteReference, parseMarkdown, readInstructionNote, readOptional, relativeAssistantNote, utf8Size } from './markdown'
-import { clearConfigurationError, configurationDiagnostics, effectiveSettings, reportConfigurationError } from './settings'
+import { clearConfigurationError, configurationDiagnostics, effectiveSettings, reportConfigurationError, type MarkdownSettings } from './settings'
+import { instructionSeeds } from './seeds'
+
+/** The built-in notes of instructions/, with `vault.md`, the pre-rename name of the realm note. Every other Markdown file there is a drop-in note that applies to every conversation. */
+const BUILT_IN_NOTES = new Set([...Object.keys(instructionSeeds), 'vault'].map(name => `${name}.md`))
+export const isBuiltInInstructionNote = (fileName: string): boolean => BUILT_IN_NOTES.has(fileName)
+/** Drop-in instruction notes, sorted by name; notes a Settings link already uses keep only that role. */
+export async function dropInInstructionNotes(root: string, settings: MarkdownSettings, api: ConfigurationApi = backendApi()): Promise<string[]> {
+  const fs = await import('../filesystem'), linked = new Set(Object.values(settings.instructions).map(value => noteReference(value)))
+  try {
+    return (await fs.readdir(configurationPath(root, 'instructions'), { withFileTypes: true }, api))
+      .filter(entry => entry.isFile() && entry.name.endsWith('.md') && !entry.name.startsWith('.') && !BUILT_IN_NOTES.has(entry.name))
+      .map(entry => entry.name).sort((a, b) => a.localeCompare(b))
+      .map(name => relativeAssistantNote(`instructions/${name}`)).filter(note => !linked.has(note))
+  } catch (error) { if ((error as { code?: string }).code === 'ENOENT') return []; throw error }
+}
 
 export const INSTRUCTION_LIMIT = 8192
 const includeSchema = z.object({ includes: z.array(z.string().min(1).max(4096)).max(64).default([]) }).passthrough()
@@ -42,6 +57,7 @@ export async function compileInstructions(root: string, input: InstructionScope,
     const fs = await import('../filesystem')
     for (const entry of (await fs.readdir(rulesPath, { withFileTypes: true }, api)).sort((a, b) => a.name.localeCompare(b.name))) if (entry.isFile() && entry.name.endsWith('.md')) roots.push(relativeAssistantNote(`rules/${entry.name}`))
   } catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error }
+  roots.push(...await dropInInstructionNotes(root, settings, api))
   const profileId = scope.profileId || settings.defaultProfileId || 'default'
   if (!/^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(profileId) || profileId.includes('..')) throw new Error('Invalid personality reference')
   if (!scope.channelReplacesPersonality) {

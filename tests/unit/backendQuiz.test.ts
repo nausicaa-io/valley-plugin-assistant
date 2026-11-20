@@ -44,7 +44,7 @@ describe('durable backend quizzes', () => {
     const result = await value.run()
     expect(value.invoke).toHaveBeenCalledWith('scope', 'projects.read', { rootId: 'root', path: 'questions.jsonl' })
     expect(value.invoke).toHaveBeenCalledWith('scope', 'projects.openFile', { rootId: 'root', path: 'images/moss.png' })
-    expect(hooks.importFile).toHaveBeenCalledWith({ fileHandle: 'image-handle', fileName: 'moss.png', kind: 'image' })
+    expect(hooks.importFile).toHaveBeenCalledWith({ fileHandle: 'image-handle', fileName: 'moss.png', kind: 'image', chatId: 'quiz-chat' })
     expect(value.release).toHaveBeenCalledWith(['image-handle'])
     expect(value.thread.messages[0]).toMatchObject({ attachmentIds: [imageId], content: expect.stringContaining('wächst') })
     expect(value.thread.messages[0].content).not.toContain('ist richtig')

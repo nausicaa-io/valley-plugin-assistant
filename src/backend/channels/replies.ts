@@ -40,7 +40,7 @@ interface ReplyPorts {
   settings(): Promise<SpeechSettings>
   synthesize(input: { provider: 'elevenlabs' | 'openai'; connectionId?: string; model?: string; voice: string; text: string; format: 'opus'; requestId: string }): Promise<SpeechFile>
   importFile(input: Parameters<typeof importAttachmentFile>[0]): Promise<InboundAttachment>
-  reference(conversationId: string, attachmentId: string): Promise<void>
+  reference(conversationId: string, attachmentId: string): Promise<unknown>
   release(handle: string): Promise<unknown>
 }
 export interface ReplyDeliveryResult { receipts: DeliveryReceipt[]; errors: string[] }
@@ -134,7 +134,7 @@ export class ChannelReplyService {
           let file: SpeechFile | undefined
           try {
             file = await this.ports.synthesize({ requestId: part.id, provider: reply.speech.provider, connectionId: reply.speech.connectionId, model: reply.speech.synthesisModel, voice: reply.speech.voiceId!, text: part.text, format: 'opus' })
-            part.attachment = await this.ports.importFile({ fileHandle: file.handle, fileName: file.name, mime: file.mimeType, kind: 'audio' })
+            part.attachment = await this.ports.importFile({ fileHandle: file.handle, fileName: file.name, mime: file.mimeType, kind: 'audio', chatId: thread.id })
             if (!part.attachment.id) throw new Error('Synthesized audio has no durable attachment identity')
             await this.ports.reference(thread.id, part.attachment.id)
             part.state = 'READY'; await this.persist(reply)

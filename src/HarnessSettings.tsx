@@ -1,6 +1,6 @@
 import type { FC } from 'react'
 import { React, api } from './runtime'
-import { LuBot, LuWind, LuFlaskConical, LuChevronLeft, LuChevronRight, LuFolderOpen, LuPlay, LuPlus, LuRefreshCw, LuSquare } from './settingsIcons'
+import { LuSparkles, LuWind, LuFlaskConical, LuChevronLeft, LuChevronRight, LuFolderOpen, LuPlay, LuPlus, LuRefreshCw, LuSquare } from './settingsIcons'
 import type { FileBaseline, GuardedWriteResult } from '@valley/plugin-sdk/types'
 import type { AiConnectionStatus } from './types'
 import type {
@@ -17,7 +17,7 @@ import type {
 } from './harnessTypes'
 import { ASSISTANT_HARNESS_DIR, ASSISTANT_HARNESS_RUNS_DIR, ASSISTANT_HARNESS_SETTINGS_FILE } from './backend/harness/paths'
 const CodeEditor: typeof api.ui.CodeEditor = (props) => React.createElement(api.ui.CodeEditor, props)
-const iconForName = (name: string) => name === 'smart_toy' ? <LuBot /> : name === 'air' ? <LuWind /> : <LuFlaskConical />
+const iconForName = (name: string) => name === 'smart_toy' ? <LuSparkles /> : name === 'air' ? <LuWind /> : <LuFlaskConical />
 const Button: typeof api.ui.settings.Button = (props) => React.createElement(api.ui.settings.Button, props)
 const NumberField: typeof api.ui.settings.NumberField = props => <div className="settings-row-control assistant-native-field">{React.createElement(api.ui.settings.NumberField, props)}</div>
 const Row: typeof api.ui.settings.Row = (props) => React.createElement(api.ui.settings.Row, props)

@@ -194,8 +194,8 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     api.rpc.handle('session.mode', input => accepted(async () => { const value = sessionInput.extend({ mode: z.literal('plan') }).strict().parse(input); await runtime.coordinator.change(value.conversationId, async thread => { thread.mode = 'plan'; if (thread.plan) thread.plan.status = 'changes'; return {} }, api) })),
     api.rpc.handle('plan.approve', input => accepted(async () => { const value = sessionInput.extend({ planId: z.string().uuid(), revision: z.number().int().positive(), artifactHash: z.string().length(64), instructionSnapshotId: z.string().length(64) }).strict().parse(input); await runtime.approve(value.conversationId, value, 'local-user', api) }))
   ]
-  const uploads = new Map<string, { metadata: { fileName: string; mime?: string; kind: 'image' | 'pdf' | 'audio' | 'file'; folder?: string }; bytes: number; spool: string; createdAt: number }>()
-  const uploadSchema = z.object({ fileName: z.string().min(1).max(256), mime: z.string().max(128).optional(), kind: z.enum(['image', 'pdf', 'audio', 'file']), folder: z.string().max(4096).optional() }).strict()
+  const uploads = new Map<string, { metadata: { fileName: string; mime?: string; kind: 'image' | 'pdf' | 'audio' | 'file'; folder?: string; chatId?: string }; bytes: number; spool: string; createdAt: number }>()
+  const uploadSchema = z.object({ fileName: z.string().min(1).max(256), mime: z.string().max(128).optional(), kind: z.enum(['image', 'pdf', 'audio', 'file']), folder: z.string().max(4096).optional(), chatId: z.string().min(1).max(256).optional() }).strict()
   const offAttachments = [
     api.rpc.handle('attachments.discard', input => accepted(async () => {
       const { id } = z.object({ id: z.string().uuid() }).strict().parse(input); await discardAttachment(id, api) })),

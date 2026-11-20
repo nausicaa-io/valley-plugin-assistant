@@ -40,7 +40,7 @@ describe('durable automatic channel replies', () => {
     expect(dispatch.mock.calls.map(([input]) => input.id)).toEqual(['reply:fern:output', 'voice:fern:output:0'])
     expect(ports.synthesize).toHaveBeenCalledOnce()
     expect(ports.synthesize).toHaveBeenCalledWith(expect.objectContaining({ provider: 'elevenlabs', voice: 'voice', format: 'opus', text: 'A fern grows here.' }))
-    expect(ports.importFile).toHaveBeenCalledWith({ fileHandle: 'handle', fileName: 'reply.ogg', mime: 'audio/ogg', kind: 'audio' })
+    expect(ports.importFile).toHaveBeenCalledWith({ fileHandle: 'handle', fileName: 'reply.ogg', mime: 'audio/ogg', kind: 'audio', chatId: 'fern' })
     expect(ports.reference).toHaveBeenCalledWith('fern', 'audio')
     expect(ports.release).toHaveBeenCalledWith('handle')
   })
