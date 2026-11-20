@@ -25,9 +25,15 @@ export function recoverInterruptedTools(messages: AiMessage[]): AiMessage[] {
   return history
 }
 
-/** Tool definitions as core AI accepts them: name, description and parameters only (registry metadata such as group or effect is refused). */
+/** The request keys core AI accepts; its request schema is strict and refuses any other key (a route's `reason`, a `baseUrl`). */
+const REQUEST_KEYS = ['requestId', 'provider', 'connectionId', 'model', 'messages', 'tools', 'reasoningEffort', 'web', 'temperature', 'maxTokens', 'origin', 'operation', 'conversationId'] as const
+
+/** A request as core AI accepts it: only its known keys, and tool definitions with name, description and parameters (registry metadata such as group or effect is refused). */
 export function providerRequest(request: AiChatRequest): AiChatRequest {
-  return request.tools ? { ...request, tools: request.tools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters })) } : request
+  const value: Record<string, unknown> = {}
+  for (const key of REQUEST_KEYS) if (request[key] !== undefined) value[key] = request[key]
+  if (request.tools) value.tools = request.tools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
+  return value as unknown as AiChatRequest
 }
 
 type StreamedUsage = { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number }

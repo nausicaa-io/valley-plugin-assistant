@@ -16,6 +16,7 @@ import { configurationHandlers } from '../../src/backend/configuration'
 import { defaultPersonalitySeed, instructionSeeds } from '../../src/backend/configuration/seeds'
 import { backendApi } from '../../src/backend/runtime'
 import type { AiChatThread } from '../../src/types'
+import { coreRefusal } from '../fixtures/coreAiRequest'
 
 let root: string
 beforeEach(async () => { root = await fs.mkdtemp(join(tmpdir(), 'assistant-markdown-')) })
@@ -326,6 +327,28 @@ describe('automatic conversation naming', () => {
     expect(await applyGeneratedTitle(root, original.id, 'Late title', { title: 'Forest habitats', revision: 1 })).toBe(false)
     await saveChat(root, original)
     expect(await readChat(root, original.id)).toMatchObject({ title: 'My name', titleOrigin: 'manual', updatedAt: 2 })
+  })
+
+  it('sends the title request in the shape core AI accepts, with the conversation model the turn used', async () => {
+    const complete = vi.fn(async (_request: unknown) => ({ text: 'Fern survey plots' }))
+    Object.assign(backendApi().ai, { complete })
+    await saveChat(root, thread({ messages: [{ role: 'user', content: 'Count the ferns in every plot' }] }))
+    // A route result carries its reason; core's strict request schema refuses that key (the title was never requested before).
+    const routed = { provider: 'anthropic', connectionId: 'anthropic', model: 'claude-haiku-4-5', reason: 'auto · fast (complexity 1)' }
+    expect(await generateChatName(root, 'chat-1', routed)).toBe(true)
+    const sent = complete.mock.calls[0][0] as Record<string, unknown>
+    expect(coreRefusal(sent)).toEqual([])
+    expect(sent).toMatchObject({ provider: 'anthropic', connectionId: 'anthropic', model: 'claude-haiku-4-5', operation: 'assistant.chat-name', conversationId: 'chat-1', maxTokens: 512 })
+    expect((await readChat(root, 'chat-1'))?.title).toBe('Fern survey plots')
+  })
+
+  it('keeps titles to four words and 40 characters', () => {
+    expect(normalizeGeneratedTitle('Fern survey plot counts')).toBe('Fern survey plot counts')
+    expect(normalizeGeneratedTitle('Counting all the ferns today')).toBeNull()
+    expect(normalizeGeneratedTitle('Überprüfung der Farnflächen in Zürich')).toBeNull()
+    expect(normalizeGeneratedTitle('Farnflächen in Zürich')).toBe('Farnflächen in Zürich')
+    expect(normalizeGeneratedTitle('Grünflächen-Überprüfung')).toBe('Grünflächen-Überprüfung')
+    expect(normalizeGeneratedTitle('x'.repeat(41))).toBeNull()
   })
 
   it('names meaningful transcribed content while preserving all unknown-origin legacy names', async () => {

@@ -5,6 +5,7 @@ import { backendApi, withBackgroundOperation } from './runtime'
 import { compileInstructionRoots } from './configuration/instructions'
 import { readInstructionNote } from './configuration/markdown'
 import { effectiveSettings } from './configuration/settings'
+import { providerRequest } from './runtimes/model'
 
 const active = new WeakMap<object, Set<string>>()
 export function meaningfulNamingContent(thread: AiChatThread): string | null {
@@ -18,7 +19,7 @@ export function meaningfulNamingContent(thread: AiChatThread): string | null {
 
 export function normalizeGeneratedTitle(value: string): string | null {
   const title = value.trim().replace(/^['"“”«»]+|['"“”«»]+$/g, '').replace(/^#+\s*/, '').replace(/[.!。]+$/, '').trim()
-  if (!title || /[\r\n\u0000-\u001f]/.test(title) || [...title].length > 40 || title.split(/\s+/).length > 6 || /\[\[|```|https?:\/\//.test(title)) return null
+  if (!title || /[\r\n\u0000-\u001f]/.test(title) || [...title].length > 40 || title.split(/\s+/).length > 4 || /\[\[|```|https?:\/\//.test(title)) return null
   return title
 }
 
@@ -34,7 +35,7 @@ export async function generateChatName(root: string, chatId: string, model?: AiM
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const response = await Promise.race([
-      api.ai.complete({ ...model, requestId, messages: [{ role: 'system', content: instructions.text }, { role: 'user', content: `Name the conversation described by this source data:\n${JSON.stringify({ request: content })}` }], maxTokens: 512, temperature: 0.2, origin: 'harness', operation: 'assistant.chat-name', conversationId: chatId }),
+      api.ai.complete(providerRequest({ provider: model.provider, connectionId: model.connectionId, model: model.model, requestId, messages: [{ role: 'system', content: instructions.text }, { role: 'user', content: `Name the conversation described by this source data:\n${JSON.stringify({ request: content })}` }], maxTokens: 512, temperature: 0.2, origin: 'harness', operation: 'assistant.chat-name', conversationId: chatId })),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Automatic chat naming timed out')), 30000) }),
     ])
     const title = normalizeGeneratedTitle(response.text)

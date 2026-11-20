@@ -6,6 +6,7 @@ import type { AiChatRequest, AiMessage, AiStreamEvent, AiToolCall } from '../src
 import { initBackend } from '../src/backend/runtime'
 import { MAX_TURN_STEPS, TURN_ACTIVITY, runTurn, steerRuntime, uniqueCallIds, type RuntimeHooks } from '../src/backend/runtimes'
 import { stopChatProcesses } from '../src/backend/processScopes'
+import { coreRefusal } from './fixtures/coreAiRequest'
 
 const activity = vi.hoisted(() => ({ rows: [] as Array<{ runId: string; name: string; state: string }> }))
 vi.mock('../src/backend/attachments', () => ({ assertChatWritable: async () => {} }))
@@ -55,6 +56,7 @@ describe('in-backend turn loop', () => {
     expect(requests[1].messages.slice(-2)).toMatchObject([{ role: 'assistant', toolCalls: [call()] }, { role: 'tool', toolCallId: 'read-one', content: 'Blüten ä ö ü' }])
     expect(requests.every(value => value.reasoningEffort === 'high' && value.operation === 'assistant.chat' && value.model === 'fixture-model')).toBe(true)
     expect(new Set(requests.map(value => value.requestId)).size).toBe(2)
+    expect(requests.map(coreRefusal)).toEqual([[], []])
     expect(turn.messages().map(message => message.role)).toEqual(['assistant', 'tool', 'assistant'])
     expect(turn.messages().every(message => message.activityRunId === input.runId)).toBe(true)
     expect(turn.messages()[2]).toMatchObject({ content: 'Verified Grüße', continuation: { reasoningContent: 'thought' } })
