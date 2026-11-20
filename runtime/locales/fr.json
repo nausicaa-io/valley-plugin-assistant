@@ -463,7 +463,6 @@
   "assistant.backend.baseUrl": "URL de base « {{value}} » invalide — elle doit commencer par http:// ou https://",
   "assistant.backend.providerRegistration": "L’enregistrement du fournisseur est invalide",
   "assistant.backend.providerMetadata": "Les métadonnées du paquet fournisseur sont invalides",
-  "assistant.backend.providerQuota": "Le quota de l’API OpenAI est épuisé. Les abonnements ChatGPT/Codex n’incluent pas l’API. Ajoutez des crédits API et enregistrez une clé dans Réglages → Fournisseurs IA.",
   "assistant.backend.providerAuth": "Clé API invalide ou non autorisée. Saisissez-la à nouveau dans Réglages → Fournisseurs IA.",
   "assistant.backend.providerBalance": "Solde insuffisant. Ajoutez des crédits ou changez de modèle.",
   "assistant.backend.providerMissing": "Modèle ou point de connexion introuvable. Vérifiez l’identifiant du modèle et l’URL de base.",

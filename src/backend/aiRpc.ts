@@ -151,7 +151,6 @@ export const chatThread = z.object({
   title: z.string(),
   createdAt: z.number(),
   updatedAt: z.number(),
-  harness: z.enum(['valley', 'deepseek', 'openai-modified']).optional(),
   model: modelRef.nullable().optional(),
   reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
   profileId: z.string().optional(),

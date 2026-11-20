@@ -1,10 +1,20 @@
-OpenAI Codex
-Copyright 2025 OpenAI
+Valley Assistant
+Copyright 2026 nausicaa
+Licensed under the Apache License, Version 2.0 (LICENSE).
 
-This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
-Copyright (c) 2016-2022 Florian Dehau
-Copyright (c) 2023-2025 The Ratatui Developers
+This package bundles third-party software:
+
+DeepSeek Harness (conversation runtime, runtime/assets/native/deepseek)
+Copyright (c) 2026 DeepSeek
+Licensed under the MIT License; the license text and its dependency notices are in runtime/assets/native/licenses/.
+
+Node.js (runtime/assets/native/node)
+Licensed under the MIT License; the license text is in runtime/assets/native/node/<arch>/LICENSE.
 
 PDF.js
 Copyright Mozilla Foundation
 Licensed under the Apache License, Version 2.0. The bundled license is included in runtime/assets/pdf/LICENSE.
+
+KaTeX
+Copyright (c) 2013-2020 Khan Academy and other contributors
+Licensed under the MIT License. The bundled license is included in runtime/assets/math/LICENSE.

@@ -55,7 +55,6 @@ interface ChannelConfig {
   /** Realm-relative path to a markdown system-prompt file used directly by this connection. */
   instructionsPath?: string
   /** Optional per-channel routing override (the `channel` layer in routing precedence). */
-  defaultHarness?: import('../../types').HarnessId
   defaultRouting?: RoutingConfig
   /** Channel-level guard narrowing (the `channel` layer in the resolver — narrow-only). */
   guard?: GuardOverrides
@@ -73,7 +72,6 @@ type ChannelsFile = Record<string, ChannelConfig>
 /** The non-secret per-channel config a caller may patch (allow-list + routing/guard defaults). */
 export interface ChannelConfigPatch {
   name?: string
-  defaultHarness?: import('../../types').HarnessId | null
   allowFrom?: string[]
   defaultProfile?: string | null
   instructionsPath?: string | null
@@ -209,7 +207,6 @@ class ChannelManager {
           enabled: Boolean(entry.enabled),
           ...(entry.defaultProfile != null ? { defaultProfile: entry.defaultProfile } : {}),
           ...(entry.instructionsPath != null ? { instructionsPath: entry.instructionsPath } : {}),
-          ...(entry.defaultHarness ? { defaultHarness: entry.defaultHarness } : {}),
           ...(entry.defaultRouting != null ? { defaultRouting: entry.defaultRouting } : {}),
           ...(entry.guard != null ? { guard: entry.guard } : {}),
           ...(entry.commands != null ? { commands: entry.commands } : {}),
@@ -431,7 +428,6 @@ class ChannelManager {
         allowFrom: cfg?.allowFrom ?? [],
         ...(cfg?.defaultProfile ? { defaultProfile: cfg.defaultProfile } : {}),
         ...(cfg?.instructionsPath ? { instructionsPath: cfg.instructionsPath } : {}),
-        ...(cfg?.defaultHarness ? { defaultHarness: cfg.defaultHarness } : {}),
         ...(cfg?.defaultRouting ? { defaultRouting: cfg.defaultRouting } : {}),
         ...(cfg?.guard ? { guard: cfg.guard } : {}),
         ...(cfg?.commands?.length ? { commands: cfg.commands } : {}),
@@ -501,7 +497,6 @@ class ChannelManager {
     // `null` clears the default; `undefined` leaves it unchanged (partial patch).
     if (patch.defaultProfile !== undefined) cfg.defaultProfile = patch.defaultProfile ?? undefined
     if (patch.instructionsPath !== undefined) cfg.instructionsPath = patch.instructionsPath?.trim() ?? ''
-    if (patch.defaultHarness !== undefined) cfg.defaultHarness = patch.defaultHarness ?? undefined
     if (patch.defaultRouting !== undefined) cfg.defaultRouting = patch.defaultRouting ?? undefined
     if (patch.guard !== undefined) cfg.guard = patch.guard ?? undefined
     if (patch.commands !== undefined) {

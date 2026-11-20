@@ -463,7 +463,6 @@
   "assistant.backend.baseUrl": "URL base «{{value}}» no válida; debe empezar por http:// o https://",
   "assistant.backend.providerRegistration": "El registro del proveedor no es válido",
   "assistant.backend.providerMetadata": "Los metadatos del paquete del proveedor no son válidos",
-  "assistant.backend.providerQuota": "Se agotó la cuota de la API de OpenAI. Las suscripciones de ChatGPT/Codex no incluyen la API. Añade créditos y guarda una clave API en Ajustes → Proveedores de IA.",
   "assistant.backend.providerAuth": "Clave API no válida o no autorizada. Vuelve a introducirla en Ajustes → Proveedores de IA.",
   "assistant.backend.providerBalance": "Saldo insuficiente. Añade créditos o cambia de modelo.",
   "assistant.backend.providerMissing": "Modelo o punto de conexión no encontrado. Comprueba el identificador y la URL base.",

@@ -1,5 +1,5 @@
 import type { DriverResult, FileBaseline, GuardedWriteResult } from '@valley/plugin-sdk/types'
-import type { HarnessId, AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
+import type { AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
 import type { GuardPolicy, GuardOverrides, GuardAuditEntry, PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 import type { HarnessPackageStatus, HarnessPackageSnapshot, HarnessRun, HarnessCreatePackage, HarnessManifest, HarnessConfig, HarnessSettingValue, HarnessTarget, HarnessRunOptions, HarnessEvent } from './harnessTypes'
 export interface AiProvidersResult extends DriverResult {
@@ -237,7 +237,6 @@ export interface ChannelDriver {
     config: {
       name?: string
       allowFrom?: string[]
-      defaultHarness?: HarnessId | null
       defaultProfile?: string | null
       defaultRouting?: RoutingConfig | null
       guard?: GuardOverrides | null

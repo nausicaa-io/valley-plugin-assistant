@@ -8,7 +8,7 @@ import { readDocument, requireRevision, writeDocuments, type ConfigurationApi } 
 export const channelSchema = z.object({
   type: z.string().min(1).max(64), name: z.string().min(1).max(256), allowFrom: z.array(z.string().max(256)).max(1000), enabled: z.boolean(),
   defaultProfile: z.string().max(256).optional(), instructionsPath: z.string().max(4096).optional(),
-  defaultHarness: z.enum(['valley', 'deepseek', 'openai-modified']).optional(), defaultRouting: routingSchema.optional(),
+  defaultRouting: routingSchema.optional(),
   commands: z.array(commandSchema).max(100).optional(), attachmentParser: z.string().max(512).optional(),
   phoneNumberId: z.string().max(256).optional(), graphVersion: z.string().regex(/^v\d+\.\d+$/).optional(),
   webhookPort: z.number().int().min(1).max(65535).optional(), publicCallbackUrl: z.string().url().optional(),

@@ -39,7 +39,6 @@ interface ChatMeta {
   preview?: string
   messageCount?: number
   pendingMessages?: import('../types').PendingMessage[]
-  harness?: import('../types').HarnessId
   projectId?: string
   id: string
   title: string
@@ -103,7 +102,6 @@ function metaOf(thread: AiChatThread): ChatMeta {
     updatedAt: thread.updatedAt,
     model: thread.model ?? null,
     reasoningEffort: thread.reasoningEffort,
-    harness: thread.harness,
     attachmentParser: thread.attachmentParser,
     profileId: thread.profileId,
     source: thread.source,
@@ -135,7 +133,6 @@ function threadFromMeta(meta: ChatMeta, messages: AiMessage[]): AiChatThread {
     updatedAt: meta.updatedAt,
     model: meta.model,
     reasoningEffort: meta.reasoningEffort,
-    harness: meta.harness,
     attachmentParser: meta.attachmentParser,
     profileId: meta.profileId,
     messages,
@@ -218,7 +215,6 @@ async function chatSummary(dir: string, includeEmpty: boolean, api: OwnerApi): P
   const preview = meta.preview ?? messagePreview(await thread())
   if (preview) summary.preview = preview
   if (meta.projectId) summary.projectId = meta.projectId
-  if (meta.harness) summary.harness = meta.harness
   if (meta.model) summary.model = meta.model
   if (meta.profileId) summary.profileId = meta.profileId
   if (meta.source) summary.source = meta.source

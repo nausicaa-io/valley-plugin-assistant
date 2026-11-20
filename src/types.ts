@@ -245,10 +245,7 @@ export interface CustomCommand {
     prompt: string
 }
 
-export type HarnessId = 'valley' | 'deepseek' | 'openai-modified'
-
 export interface AssistantConfig {
-  defaultHarness?: HarnessId
     instructions: string
     rules: { name: string; content: string; configurationRevision?: number }[]
   routing: RoutingConfig
@@ -289,7 +286,6 @@ export interface AiChatThread {
   plan?: { id: string; text: string; status: 'review' | 'changes' | 'approved'; revision?: number; artifactHash?: string; instructionSnapshotId?: string; directory?: string }
   pendingMessages?: PendingMessage[]
 
-  harness?: HarnessId
   projectId?: string
   id: string
   title: string
@@ -312,7 +308,6 @@ export interface AiChatThread {
 
 export interface AiChatSummary {
   preview?: string
-  harness?: HarnessId
   projectId?: string
   id: string
   title: string
@@ -345,7 +340,6 @@ export type ChannelId = string
 export interface ChannelInfo {
   configurationApplication?: { state: 'deferred'; reason: string }
   configurationRevisions?: Record<string, number>
-  defaultHarness?: HarnessId
   id: ChannelId
     type: string
     name: string

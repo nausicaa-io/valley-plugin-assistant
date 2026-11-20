@@ -456,9 +456,6 @@
                         "title": {
                           "type": "string"
                         },
-                        "harness": {
-                          "type": "string"
-                        },
                         "projectId": {
                           "type": "string"
                         },
@@ -949,9 +946,6 @@
                     "title": {
                       "type": "string"
                     },
-                    "harness": {
-                      "type": "string"
-                    },
                     "projectId": {
                       "type": "string"
                     },
@@ -1238,9 +1232,6 @@
                   "type": "string"
                 },
                 "title": {
-                  "type": "string"
-                },
-                "harness": {
                   "type": "string"
                 },
                 "projectId": {
@@ -1676,9 +1667,6 @@
                       "title": {
                         "type": "string"
                       },
-                      "harness": {
-                        "type": "string"
-                      },
                       "projectId": {
                         "type": "string"
                       },
@@ -1895,9 +1883,6 @@
                           "type": "string"
                         },
                         "title": {
-                          "type": "string"
-                        },
-                        "harness": {
                           "type": "string"
                         },
                         "projectId": {
@@ -5265,14 +5250,6 @@
                         "type": "string",
                         "maxLength": 4096
                       },
-                      "defaultHarness": {
-                        "type": "string",
-                        "enum": [
-                          "valley",
-                          "deepseek",
-                          "openai-modified"
-                        ]
-                      },
                       "defaultRouting": {
                         "type": "object",
                         "properties": {
@@ -5606,14 +5583,6 @@
                         "type": "string",
                         "maxLength": 4096
                       },
-                      "defaultHarness": {
-                        "type": "string",
-                        "enum": [
-                          "valley",
-                          "deepseek",
-                          "openai-modified"
-                        ]
-                      },
                       "defaultRouting": {
                         "type": "object",
                         "properties": {
@@ -5928,14 +5897,6 @@
                       "instructionsPath": {
                         "type": "string",
                         "maxLength": 4096
-                      },
-                      "defaultHarness": {
-                        "type": "string",
-                        "enum": [
-                          "valley",
-                          "deepseek",
-                          "openai-modified"
-                        ]
                       },
                       "defaultRouting": {
                         "type": "object",
@@ -6595,9 +6556,6 @@
                                     "title": {
                                       "type": "string"
                                     },
-                                    "harness": {
-                                      "type": "string"
-                                    },
                                     "projectId": {
                                       "type": "string"
                                     },
@@ -7079,9 +7037,6 @@
                                 "title": {
                                   "type": "string"
                                 },
-                                "harness": {
-                                  "type": "string"
-                                },
                                 "projectId": {
                                   "type": "string"
                                 },
@@ -7560,9 +7515,6 @@
                               "type": "string"
                             },
                             "title": {
-                              "type": "string"
-                            },
-                            "harness": {
                               "type": "string"
                             },
                             "projectId": {
@@ -8048,9 +8000,6 @@
                           "type": "string"
                         },
                         "title": {
-                          "type": "string"
-                        },
-                        "harness": {
                           "type": "string"
                         },
                         "projectId": {
@@ -8780,9 +8729,6 @@
                               "title": {
                                 "type": "string"
                               },
-                              "harness": {
-                                "type": "string"
-                              },
                               "projectId": {
                                 "type": "string"
                               },
@@ -8982,9 +8928,6 @@
                             "type": "string"
                           },
                           "title": {
-                            "type": "string"
-                          },
-                          "harness": {
                             "type": "string"
                           },
                           "projectId": {
@@ -9201,9 +9144,6 @@
                                 "title": {
                                   "type": "string"
                                 },
-                                "harness": {
-                                  "type": "string"
-                                },
                                 "projectId": {
                                   "type": "string"
                                 },
@@ -9418,9 +9358,6 @@
                               "type": "string"
                             },
                             "title": {
-                              "type": "string"
-                            },
-                            "harness": {
                               "type": "string"
                             },
                             "projectId": {

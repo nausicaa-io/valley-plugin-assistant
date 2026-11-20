@@ -463,7 +463,6 @@
   "assistant.backend.baseUrl": "基础 URL“{{value}}”无效，必须以 http:// 或 https:// 开头",
   "assistant.backend.providerRegistration": "提供商注册无效",
   "assistant.backend.providerMetadata": "提供商软件包元数据无效",
-  "assistant.backend.providerQuota": "OpenAI API 配额已用尽。ChatGPT/Codex 订阅不包含 API 用量。请添加 API 额度，并在设置 → AI 提供商中保存 API 密钥。",
   "assistant.backend.providerAuth": "API 密钥无效或未经授权。请在设置 → AI 提供商中重新输入。",
   "assistant.backend.providerBalance": "余额不足。请添加额度或切换模型。",
   "assistant.backend.providerMissing": "找不到模型或端点。请检查模型标识和基础 URL。",

@@ -463,7 +463,6 @@
   "assistant.backend.baseUrl": "Ungültige Basis-URL „{{value}}“ – sie muss mit http:// oder https:// beginnen",
   "assistant.backend.providerRegistration": "Die Anbieterregistrierung ist ungültig",
   "assistant.backend.providerMetadata": "Die Metadaten des Anbieterpakets sind ungültig",
-  "assistant.backend.providerQuota": "Das OpenAI-API-Kontingent ist aufgebraucht. ChatGPT-/Codex-Abos enthalten keine API-Nutzung. Lade API-Guthaben auf und speichere unter Einstellungen → KI-Anbieter einen API-Schlüssel.",
   "assistant.backend.providerAuth": "Ungültiger oder nicht autorisierter API-Schlüssel. Gib ihn unter Einstellungen → KI-Anbieter erneut ein.",
   "assistant.backend.providerBalance": "Nicht genügend Guthaben. Lade Guthaben auf oder wechsle das Modell.",
   "assistant.backend.providerMissing": "Modell oder Endpunkt nicht gefunden. Prüfe die Modell-ID und die Basis-URL.",

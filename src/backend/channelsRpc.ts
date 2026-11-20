@@ -21,7 +21,6 @@ const guardEntry = z.object({
 })
 const channelConfigPatch: z.ZodType<ChannelConfigPatch> = z.object({
   name: z.string().min(1).max(256).optional(),
-  defaultHarness: z.enum(['valley', 'deepseek', 'openai-modified']).nullable().optional(),
   allowFrom: z.array(z.string()).optional(),
   defaultProfile: z.string().nullable().optional(),
   instructionsPath: z.string().nullable().optional(),

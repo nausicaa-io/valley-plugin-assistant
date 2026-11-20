@@ -261,7 +261,7 @@ describe('declared Assistant view slots', () => {
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [] })
     dispose = register(mock.api)
     await getStore(mock.api).whenReady
-    await expect(updateConversation(mock.api, 'canopy', { harness: 'openai-modified' })).rejects.toThrow()
+    await expect(updateConversation(mock.api, 'canopy', { harness: 'deepseek' } as never)).rejects.toThrow()
     await updateConversation(mock.api, 'canopy', { model: { provider: 'openai', model: 'canopy-model', connectionId: 'canopy-connection' } })
     expect(mock.chatThreads.get('canopy')).toMatchObject({ model: { connectionId: 'canopy-connection' } })
   })

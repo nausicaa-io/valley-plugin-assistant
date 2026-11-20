@@ -463,7 +463,6 @@
   "assistant.backend.baseUrl": "Invalid base URL \"{{value}}\" — must start with http:// or https://",
   "assistant.backend.providerRegistration": "Provider registration is invalid",
   "assistant.backend.providerMetadata": "Provider package metadata is invalid",
-  "assistant.backend.providerQuota": "OpenAI API quota exhausted. ChatGPT/Codex subscriptions do not include API usage. Add API credits and save an API key in Settings → AI Providers.",
   "assistant.backend.providerAuth": "Invalid or unauthorized API key. Re-enter the key in Settings → AI Providers.",
   "assistant.backend.providerBalance": "Insufficient balance. Add credits or switch models.",
   "assistant.backend.providerMissing": "Model or endpoint not found. Check the model id and base URL.",

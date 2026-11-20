@@ -281,7 +281,7 @@ export async function readConfig(realmRoot: string, api?: ConfigurationApi): Pro
   ])
   // `providers` is derived from the same snapshot rather than re-read, so the two
   // views can never disagree about what is configured.
-  return { defaultHarness: 'deepseek', instructions, rules, routing, guard, connections, providers: providerStatusFrom(connections) }
+  return { instructions, rules, routing, guard, connections, providers: providerStatusFrom(connections) }
 }
 
 export async function saveInstructions(realmRoot: string, content: string, expectedRevision: number, api?: ConfigurationApi): Promise<void> {
