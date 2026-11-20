@@ -10,18 +10,18 @@ import { clampChatTitle } from '../types'
 import type { AiChatSummary, AiChatThread, AiMessage } from '../types'
 import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
 import { runExclusive } from './fileQueue'
-import { conversationConfiguration } from './configuration/conversations'
 import { projectExists } from './projects'
 import { transportValue } from './transport'
 import { clearTrajectoryCache } from './trajectory/store'
-import { chatFileOf, chatStore, isChatId, mergeChatFile, messageFingerprint, threadOf, type ChatFile, type ChatStore } from './persistence/chatStore'
+import { chatFileOf, chatInstructionsNote, chatSettingsOf, chatStore, isChatId, mergeChatFile, messageFingerprint, threadOf, type ChatFile, type ChatStore } from './persistence/chatStore'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { z } from 'zod'
 
 // ── Chats ─────────────────────────────────────────────────────────────────────
 // Every conversation, app chat or Telegram/WhatsApp mirror, is one folder `chats/<id>/` (see persistence/chatStore.ts):
-// `chat.json` for its identity and settings, `events.jsonl` for its history, `settings.md` for its instruction note.
+// `chat.json` for its identity and settings, `events.jsonl` for its history, and `instructions.md` only once the user
+// writes instructions for that chat.
 
 function messagePreview(messages: AiMessage[]): string {
   const message = [...messages].reverse().find(message => (message.role === 'assistant' || message.role === 'user') && message.content.trim())
@@ -70,8 +70,7 @@ export async function readChat(realmRoot: string, id: string, api: OwnerApi = ba
   const store = chatStore(api, realmRoot)
   const meta = await store.meta(id)
   if (!meta) return null
-  const configuration = await conversationConfiguration(realmRoot, store.dir(id), meta, undefined, undefined, api)
-  return transportValue(threadOf({ ...meta, ...configuration.settings, configurationHash: configuration.hash, configurationRevision: configuration.revision, instructionsPath: configuration.instructionsPath }, (await store.log(id)).messages.slice()))
+  return transportValue(threadOf(meta, (await store.log(id)).messages.slice()))
 }
 
 // ── Content Search ────────────────────────────────────────────────────────────
@@ -128,6 +127,21 @@ export async function rebuildChatSearch(realmRoot: string, api: OwnerApi = backe
 export type SavedChatConfiguration = Pick<AiChatThread, 'configurationRevision' | 'configurationHash' | 'instructionsPath'>
 
 const invalid = (id: string) => new Error(t('assistant.backend.invalidChat', { value: id }))
+const settingsHash = (settings: ReturnType<typeof chatSettingsOf>) => bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(settings))))
+
+/**
+ * The revision and hash of a chat's settings after a save of `next`: a changed model, effort, personality, parser or
+ * command list needs the revision that was read and raises it by one; an unchanged one keeps it.
+ */
+export function settingsRevision(prior: ChatFile | null, next: Partial<AiChatThread>): Required<Pick<AiChatThread, 'configurationRevision' | 'configurationHash'>> {
+  const settings = chatSettingsOf(next), hash = settingsHash(settings)
+  if (!prior) return { configurationRevision: 1, configurationHash: hash }
+  const current = prior.configurationRevision ?? 0
+  if (settingsHash(chatSettingsOf(prior)) === hash) return { configurationRevision: current, configurationHash: hash }
+  if (!Number.isSafeInteger(next.configurationRevision) || next.configurationRevision! < 0) throw Object.assign(new Error('Read the configuration before changing it'), { code: 'REVISION_REQUIRED', outcome: 'not-applied' })
+  if (next.configurationRevision !== current) throw Object.assign(new Error('Conversation settings changed; reload the conversation before updating them'), { code: 'REVISION_CONFLICT', outcome: 'not-applied', currentRevision: current })
+  return { configurationRevision: current + 1, configurationHash: hash }
+}
 
 export async function saveChat(realmRoot: string, thread: AiChatThread, api: OwnerApi = backendApi()): Promise<SavedChatConfiguration> {
   if (!isChatId(thread.id)) throw invalid(thread.id)
@@ -141,8 +155,7 @@ export async function saveChat(realmRoot: string, thread: AiChatThread, api: Own
       for (const item of thread.pendingMessages ?? []) for (const file of item.attachments ?? []) file.path = moved.get(file.path) ?? file.path
     }
     const prior = await store.meta(thread.id)
-    const configuration = await conversationConfiguration(realmRoot, store.dir(thread.id), prior ?? thread, thread, thread.configurationRevision, api)
-    Object.assign(thread, configuration.settings, { configurationHash: configuration.hash, configurationRevision: configuration.revision, instructionsPath: configuration.instructionsPath })
+    Object.assign(thread, settingsRevision(prior, thread), { instructionsPath: chatInstructionsNote(thread.id) })
     const meta = mergeChatFile(prior, chatFileOf(thread))
     Object.assign(thread, { title: meta.title, titleOrigin: meta.titleOrigin, titleRevision: meta.titleRevision, channelIdentity: meta.channelIdentity })
     const log = await store.log(thread.id)

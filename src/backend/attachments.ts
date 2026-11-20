@@ -257,6 +257,7 @@ async function finishDeletion(store: ChatStore, id: string, dir: string | null, 
   await step(() => store.files.remove(`${store.base}/plans/${id}`))
   if (failures.length) throw new Error(failures.join('\n'))
   if (dir) await store.files.remove(dir)
+  await store.dropEmptyTrash()
   if (preserved.length) throw new Error(preserved.join('\n'))
 }
 
@@ -265,6 +266,7 @@ export async function resumeAttachmentCleanup(api: OwnerApi = backendApi(), now 
   const store = chatStore(api), failures: string[] = []
   await runExclusive('attachment-ownership', async () => {
     for (const { id, dir } of await store.hidden()) await finishDeletion(store, id, dir, api).catch(error => { failures.push(String(error)) })
+    await store.dropEmptyTrash()
   }, api)
   await store.sweep(now)
   for (const entry of await store.files.list(unclaimedDir)) {

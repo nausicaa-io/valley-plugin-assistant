@@ -48,6 +48,46 @@ describe('per-chat folder store', () => {
     expect(writes).not.toHaveBeenCalled()
   })
 
+  it('clears the marker of a failed or stopped turn once its outcome is recorded, unless turns still wait', async () => {
+    const store = memoryStore()
+    const turn = { id: 't1', conversationId: 'moss', text: 'Count moss', attachments: [], createdAt: 1, priority: 0, editing: false }
+    await store.commit('moss', { meta: meta('moss'), run: { ...idle(1), state: 'INFERRING', runId: 'run', currentTurn: turn } })
+    expect(await store.running()).toEqual(['moss'])
+    for (const state of ['FAILED', 'INTERRUPTED'] as const) {
+      await store.writeRun('moss', { ...idle(2), state, runId: 'run', currentTurn: turn, paused: true, error: state === 'FAILED' ? 'Provider unavailable' : null })
+      expect(await store.running()).toEqual([])
+      // The turn stays in run.json for Continue.
+      expect(await memoryStore(store.memory).run('moss')).toMatchObject({ state, currentTurn: { id: 't1' } })
+      await store.writeRun('moss', { ...idle(3), state, runId: 'run', currentTurn: turn, paused: true, error: null, queue: [{ ...turn, id: 't2' }] })
+      expect(await store.running()).toEqual(['moss'])
+      await store.writeRun('moss', { ...idle(4), state: 'INFERRING', runId: 'run', currentTurn: turn })
+    }
+  })
+
+  it('removes chats/.deleting/ once the last removal in it is finished', async () => {
+    const store = memoryStore()
+    for (const id of ['moss', 'fern']) await store.commit(id, { meta: meta(id), messages: [{ role: 'user', content: id }], run: idle() })
+    const moss = await store.hide('moss'), fern = await store.hide('fern')
+    await store.files.remove(moss!)
+    await store.dropEmptyTrash()
+    expect((await store.hidden()).map(entry => entry.id)).toEqual(['fern'])
+    await store.files.remove(fern!)
+    await store.dropEmptyTrash()
+    expect(await store.files.stat(`${store.chatsDir}/.deleting`)).toBeNull()
+    expect(await store.files.list(store.chatsDir)).toEqual([])
+  })
+
+  it('keeps a chat\'s settings once, in chat.json, and lets only a newer settings revision change them', async () => {
+    const { mergeChatFile } = await import('../src/backend/persistence/chatStore')
+    const saved = { ...meta('moss'), model: { provider: 'anthropic', model: 'claude-haiku-4-5' }, reasoningEffort: 'high' as const, profileId: 'default', configurationRevision: 3, configurationHash: 'h3' }
+    // A running turn commits its older copy of the chat: the model the user picked meanwhile stays.
+    const stale = mergeChatFile(saved, { ...meta('moss'), preview: 'Newer reply', messageCount: 4, model: { provider: 'anthropic', model: 'claude-opus-5-5' }, configurationRevision: 2 })
+    expect(stale).toMatchObject({ preview: 'Newer reply', messageCount: 4, model: { model: 'claude-haiku-4-5' }, reasoningEffort: 'high', profileId: 'default', configurationRevision: 3, configurationHash: 'h3' })
+    const changed = mergeChatFile(saved, { ...meta('moss'), model: { provider: 'anthropic', model: 'claude-opus-5-5' }, configurationRevision: 4, configurationHash: 'h4' })
+    expect(changed).toMatchObject({ model: { model: 'claude-opus-5-5' }, configurationRevision: 4 })
+    expect(changed.reasoningEffort).toBeUndefined()
+  })
+
   it('removes a chat by renaming its folder away first, so a removal cut short is found again and never lists', async () => {
     const store = memoryStore()
     await store.commit('moss', { meta: meta('moss'), messages: [{ role: 'user', content: 'Moss' }], run: { ...idle(), state: 'QUEUED', queue: [{ id: 't', conversationId: 'moss', text: 'Moss', attachments: [], createdAt: 1, priority: 0, editing: false }] } })

@@ -2,7 +2,7 @@ import { t } from './runtime'
 import { z } from 'zod'
 import { ensureMarkdownConfiguration, effectiveSettings, settingsSchema } from './configuration/settings'
 import { formatMarkdown, parseMarkdown, readInstructionNote, relativeAssistantNote, configurationPath } from './configuration/markdown'
-import { instructionSeeds } from './configuration/seeds'
+import { defaultPersonalitySeed } from './configuration/seeds'
 import { isBuiltInInstructionNote } from './configuration/instructions'
 import { validatedNote } from './configuration/snapshots'
 import { routingSchema, includesSchema } from './configuration/schemas'
@@ -35,7 +35,7 @@ export const DEFAULT_ROUTING: RoutingConfig = {
   ]
 }
 
-const DEFAULT_INSTRUCTIONS = instructionSeeds.personality
+const DEFAULT_INSTRUCTIONS = defaultPersonalitySeed
 
 // ── Low-level read/write ─────────────────────────────────────────────────────
 

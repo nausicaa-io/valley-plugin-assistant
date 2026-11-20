@@ -71,7 +71,8 @@ describe('backend pending approvals', () => {
     const restored = new SessionCoordinator(repository, { publish: vi.fn(), project: async () => {}, run })
     try {
       await restored.restore()
-      expect(restored.snapshot('waiting')).toMatchObject({ state: 'INTERRUPTED', paused: true })
+      expect(await repository.running()).toEqual([])
+      expect(await restored.load('waiting')).toMatchObject({ state: 'INTERRUPTED', paused: true })
       expect(run).not.toHaveBeenCalled()
     } finally { await restored.close() }
   })

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ensureScaffold, readCommands } from '../store'
-import { readChat } from '../threads'
+import { readChat, saveChat } from '../threads'
+import { chatSettingsOf } from '../persistence/chatStore'
 import { CHANNEL_INDEX, channelConfigurationNote } from './channels'
 import { projectConfigurationNote, projectSchema, readProject } from './conversations'
 import { configurationPath, contentHash, formatMarkdown, noteReference, parseMarkdown, readInstructionDocument, writeInstructionDocument, readInstructionNote, relativeAssistantNote } from './markdown'
@@ -61,11 +62,14 @@ async function configurationNote(root: string, input: z.infer<typeof noteTarget>
 }
 
 export function configurationHandlers(root: string, api: ConfigurationApi = backendApi()): Record<string, (input: unknown) => Promise<unknown>> {
-  const conversationDocument = async (id: string) => {
+  // A chat's settings are fields of its `chat.json` (revision `configurationRevision`); its `includes` belong to its
+  // optional `instructions.md`.
+  const conversationValues = async (id: string) => {
     const thread = await readChat(root, id, api)
     if (!thread?.instructionsPath) throw new Error('Conversation configuration is unavailable')
     const document = await readInstructionDocument(root, thread.instructionsPath, api)
-    return { document, path: thread.instructionsPath, note: parseMarkdown(document.content, conversationSettingsSchema, thread.instructionsPath) }
+    const includes = document.content ? parseMarkdown(document.content, instructionMetadata, thread.instructionsPath).metadata.includes : []
+    return { thread, document, values: conversationSettingsSchema.parse({ ...chatSettingsOf(thread), model: thread.model ?? null, includes }) }
   }
   const projectDocument = async (id: string) => {
     const file = configurationPath(root, projectConfigurationNote(id)), document = await readDocument(file, api)
@@ -91,7 +95,10 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
         if (current.revision !== value.expectedRevision) throw Object.assign(new Error('Instructions changed. Reload them before saving your edits.'), { code: 'REVISION_CONFLICT', outcome: 'not-applied', currentRevision: current.revision })
         const source = formatMarkdown({ ...parsed.metadata, includes: value.includes }, value.body)
         await compileInstructionRoots([note.path], path => path === note.path ? Promise.resolve(source) : readInstructionNote(root, path, api))
-        const saved = await writeInstructionDocument(root, note.path, source, value.expectedRevision, api)
+        // A chat's own note exists only while it says something: emptied, it is removed.
+        const saved = value.scope === 'conversation' && !value.body.trim() && !value.includes.length
+          ? await writeDocument(`${root}/${note.path}`, null, value.expectedRevision, api)
+          : await writeInstructionDocument(root, note.path, source, value.expectedRevision, api)
         api.rpc.emit('configuration.changed', { path: note.path })
         return { revision: saved.revision, settingsRevision: initial.draft.settingsRevision, path: note.path, body: value.body.trim(), includes: value.includes, hash: contentHash(source) } satisfies ConfigurationDraft
       })
@@ -126,15 +133,19 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
     },
     'configuration.validateNote': async input => { const value = z.object({ path: z.string().max(4096) }).strict().parse(input); await readInstructionNote(root, value.path, api); return { path: noteReference(value.path) } },
     'configuration.conversation': async input => {
-      const value = z.object({ id: z.string().min(1).max(256) }).strict().parse(input), current = await conversationDocument(value.id)
-      return { revision: current.document.revision, values: current.note.metadata }
+      const value = z.object({ id: z.string().min(1).max(256) }).strict().parse(input), current = await conversationValues(value.id)
+      return { revision: current.thread.configurationRevision ?? 0, values: current.values }
     },
     'configuration.conversation.set': async input => {
       const value = z.object({ id: z.string().min(1).max(256), expectedRevision: z.number().int().nonnegative(), patch: conversationSettingsSchema.partial().strict() }).strict().parse(input)
-      const current = await conversationDocument(value.id), values = conversationSettingsSchema.parse({ ...current.note.metadata, ...value.patch })
-      const saved = await writeInstructionDocument(root, current.path, formatMarkdown(values, current.note.body), value.expectedRevision, api)
-      api.rpc.emit('configuration.changed', { path: current.path })
-      return { revision: saved.revision, values }
+      const current = await conversationValues(value.id), { includes, schemaVersion: _version, ...settings } = conversationSettingsSchema.parse({ ...current.values, ...value.patch })
+      const saved = await saveChat(root, { ...current.thread, ...settings, model: settings.model ?? null, configurationRevision: value.expectedRevision }, api)
+      if (JSON.stringify(includes) !== JSON.stringify(current.values.includes)) {
+        const path = current.thread.instructionsPath!, body = current.document.content ? parseMarkdown(current.document.content, instructionMetadata, path).body : ''
+        await (body || includes.length ? writeInstructionDocument(root, path, formatMarkdown({ includes }, body), current.document.revision, api) : writeDocument(`${root}/${path}`, null, current.document.revision, api))
+      }
+      api.rpc.emit('configuration.changed', { path: current.thread.instructionsPath })
+      return { revision: saved.configurationRevision ?? 0, values: (await conversationValues(value.id)).values }
     },
     'configuration.project': async input => {
       const value = z.object({ id: z.string().uuid() }).strict().parse(input), current = await projectDocument(value.id)

@@ -29,9 +29,9 @@ export interface ChatFile {
   updatedAt: number
   titleOrigin?: 'manual' | 'generated' | 'fallback'
   titleRevision?: number
+  /** Hash of the chat's settings (model, effort, personality, parser, commands) and its revision, raised by each change. */
   configurationHash?: string
   configurationRevision?: number
-  instructionsPath?: string
   mode?: AiChatThread['mode']
   plan?: AiChatThread['plan']
   question?: AiChatThread['question']
@@ -111,25 +111,41 @@ function messagePreview(messages: readonly AiMessage[]): string {
   return message?.content.replace(/\s+/g, ' ').trim().slice(0, 240) ?? ''
 }
 
+/** The settings a chat keeps in `chat.json`; a change raises `configurationRevision`. */
+export const CHAT_SETTING_KEYS = ['model', 'reasoningEffort', 'profileId', 'attachmentParser', 'commands'] as const
+export type ChatSettings = Pick<AiChatThread, typeof CHAT_SETTING_KEYS[number]>
+/** The set settings of a chat or thread, in a fixed order (an unset model counts as no model). */
+export function chatSettingsOf(value: Partial<AiChatThread> | Partial<ChatFile>): ChatSettings {
+  return Object.fromEntries(CHAT_SETTING_KEYS.filter(key => value[key] !== undefined && value[key] !== null && !(key === 'commands' && !(value.commands as unknown[] | undefined)?.length)).map(key => [key, structuredClone(value[key])])) as ChatSettings
+}
+/** The chat's optional instruction note: it exists only once the user writes instructions for this chat. */
+export const chatInstructionsNote = (id: string): string => `${ASSISTANT_DATA}/chats/${id}/instructions.md`
+
 /** The `chat.json` of a thread (without the fields only the chat file holds). */
 export function chatFileOf(thread: AiChatThread): ChatFile {
-  const { messages, ...meta } = thread
+  const { messages, instructionsPath: _path, ...meta } = thread
   return JSON.parse(JSON.stringify({ ...meta, question: meta.question ?? undefined, model: meta.model ?? null, commands: meta.commands?.length ? meta.commands : undefined, pinned: meta.pinned || undefined, preview: messagePreview(messages), messageCount: messages.length })) as ChatFile
 }
 
-/** The thread of a chat file and its messages. */
+/** The thread of a chat file and its messages; `instructionsPath` names where the chat's own instructions live. */
 export function threadOf(meta: ChatFile, messages: AiMessage[]): AiChatThread {
   const { preview: _preview, messageCount: _count, guardOverrides: _overrides, ratings: _ratings, ...thread } = meta
-  return { ...structuredClone(thread), commands: meta.commands?.length ? structuredClone(meta.commands) : undefined, messages } as AiChatThread
+  return { ...structuredClone(thread), commands: meta.commands?.length ? structuredClone(meta.commands) : undefined, instructionsPath: chatInstructionsNote(meta.id), messages } as AiChatThread
 }
 
 /**
  * The chat file to write when `next` replaces `prior`: a manual title, or a generated one at least as new, is kept; another
- * title change from a client counts as manual; the fields only the chat file holds (guard overrides, ratings) stay.
+ * title change from a client counts as manual; the fields only the chat file holds (guard overrides, ratings) stay; the
+ * settings change only with a newer `configurationRevision` (see `saveChat`), so a running turn's older copy of the chat
+ * never undoes a model or effort the user picked meanwhile.
  */
 export function mergeChatFile(prior: ChatFile | null, next: ChatFile): ChatFile {
   if (!prior) return next
   const merged: ChatFile = { ...next, guardOverrides: prior.guardOverrides, ratings: prior.ratings }
+  if ((next.configurationRevision ?? 0) <= (prior.configurationRevision ?? 0)) {
+    for (const key of CHAT_SETTING_KEYS) delete merged[key]
+    Object.assign(merged, chatSettingsOf(prior), { model: prior.model ?? null, configurationRevision: prior.configurationRevision, configurationHash: prior.configurationHash })
+  }
   if (prior.titleOrigin === 'manual' || prior.titleOrigin === 'generated' && (next.titleRevision ?? 0) <= (prior.titleRevision ?? 0)) Object.assign(merged, { title: prior.title, titleOrigin: prior.titleOrigin, titleRevision: prior.titleRevision, channelIdentity: prior.channelIdentity ?? next.channelIdentity })
   else if (next.title !== prior.title && next.titleOrigin !== 'generated' && next.titleOrigin !== 'fallback') Object.assign(merged, { titleOrigin: 'manual', titleRevision: (prior.titleRevision ?? 0) + 1 })
   return JSON.parse(JSON.stringify(merged)) as ChatFile
@@ -180,9 +196,13 @@ export class ChatLog {
   }
 }
 
-/** A run needs recovery at start while it is not settled or still holds queued turns. */
+/**
+ * A run needs recovery at start while it is not settled or still holds queued turns. A failed or stopped turn is settled
+ * once its outcome is recorded: its `currentTurn` stays in `run.json` for Continue, but the chat is not read at start.
+ */
 const settled = new Set<SessionState>(['IDLE', 'AWAITING_QUESTION', 'AWAITING_APPROVAL', 'FAILED', 'INTERRUPTED'])
-export const runNeedsRecovery = (run: ChatRun): boolean => !settled.has(run.state) || run.queue.length > 0 || Boolean(run.currentTurn)
+const outcomeRecorded = new Set<SessionState>(['FAILED', 'INTERRUPTED'])
+export const runNeedsRecovery = (run: ChatRun): boolean => !settled.has(run.state) || run.queue.length > 0 || (Boolean(run.currentTurn) && !outcomeRecorded.has(run.state))
 
 // Histories kept in memory: the coordinator holds the threads it runs, so a few are enough for reads (trajectory, search).
 const LOG_CACHE = 4
@@ -376,6 +396,11 @@ export class ChatStore {
   /** Chat folders whose removal has not finished, with the chat each belonged to. */
   async hidden(): Promise<Array<{ id: string; dir: string }>> {
     return (await this.files.list(`${this.chatsDir}/.deleting`)).filter(entry => entry.kind === 'directory' && entry.name.length > 37).map(entry => ({ id: entry.name.slice(0, -37), dir: `${this.chatsDir}/.deleting/${entry.name}` }))
+  }
+  /** Removes `chats/.deleting/` once no removal is left in it. */
+  async dropEmptyTrash(): Promise<void> {
+    const trash = `${this.chatsDir}/.deleting`
+    if (await this.files.stat(trash) && !(await this.files.list(trash)).length) await this.files.remove(trash)
   }
   /** The history kept in a chat folder that is no longer listed (one being removed). */
   async logAt(dir: string): Promise<ChatLog> {

@@ -13,7 +13,7 @@ import { configurationDiagnostics, effectiveSettings, readSettingsDocument, save
 import { readChannelConfigurations, writeChannelConfigurations, channelConfigurationRevisions } from '../../src/backend/configuration/channels'
 import { meaningfulNamingContent, generateChatName, normalizeGeneratedTitle } from '../../src/backend/chatNaming'
 import { configurationHandlers } from '../../src/backend/configuration'
-import { instructionSeeds } from '../../src/backend/configuration/seeds'
+import { defaultPersonalitySeed, instructionSeeds } from '../../src/backend/configuration/seeds'
 import { backendApi } from '../../src/backend/runtime'
 import type { AiChatThread } from '../../src/types'
 
@@ -98,7 +98,7 @@ describe('canonical Markdown configuration', () => {
     for (const channel of ['telegram', 'whatsapp']) {
       const names = ['global', 'personality', 'tools', 'realm', 'external', 'plan', channel]
       const paths = names.map(name => `.valley/plugins/data/assistant/instructions/${name}.md`)
-      const bundle = await compileInstructionRoots(paths, async path => formatMarkdown({ includes: [] }, instructionSeeds[path.split('/').pop()!.replace('.md', '')]))
+      const bundle = await compileInstructionRoots(paths, async path => { const name = path.split('/').pop()!.replace('.md', ''); return formatMarkdown({ includes: [] }, name === 'personality' ? defaultPersonalitySeed : instructionSeeds[name]) })
       expect(bundle.bytes).toBeLessThan(INSTRUCTION_LIMIT - 512)
       expect(bundle.text).toContain('command_list')
       expect(bundle.text).toContain('plugin help')
@@ -172,14 +172,12 @@ describe('canonical Markdown configuration', () => {
   it('applies every extra Markdown note in instructions/ to every conversation and manages them from Settings', async () => {
     await ensureScaffold(root)
     await saveNote('instructions/Fern care.md', formatMarkdown({ includes: [] }, '# Fern care\n\nWater ferns weekly.'))
-    await saveNote('instructions/vault.md', formatMarkdown({ includes: [] }, '# Legacy vault note\n\nOld wording.'))
     await saveNote('instructions/custom tools.md', formatMarkdown({ includes: [] }, '# Linked tools\n\nLinked elsewhere.'))
     await saveNote('instructions/notes.txt', 'Not Markdown')
     await saveCurrentSettings({ instructions: { ...(await readSettingsDocument(root)).values.instructions, tools: noteReference('.valley/plugins/data/assistant/instructions/custom tools.md') } })
     const scope = { conversationId: 'chat-1', mode: 'execute' as const, context: 'REALM' as const }
     const bundle = await compileInstructions(root, scope)
     expect(bundle.text).toContain('Water ferns weekly.')
-    expect(bundle.text).not.toContain('Old wording.')
     expect(bundle.text.match(/Linked elsewhere\./g)).toHaveLength(1)
     expect(bundle.sources.map(source => source.path)).toContain('.valley/plugins/data/assistant/instructions/Fern care.md')
     const handlers = configurationHandlers(root)
@@ -198,20 +196,38 @@ describe('canonical Markdown configuration', () => {
     expect(await fs.readFile(configurationPath(root, 'instructions/global.md'), 'utf8')).toContain('# Assistant')
   })
 
-  it('treats Markdown as conversation authority, including removing an optional override', async () => {
-    const original = thread({ attachmentParser: 'parser-a' })
+  it('keeps a chat\'s settings in chat.json and its own instructions in an instructions.md that exists only while used', async () => {
+    await ensureScaffold(root)
+    const original = thread({ attachmentParser: 'parser-a', reasoningEffort: 'high' })
     await saveChat(root, original)
+    const dir = configurationPath(root, `chats/${original.id}`)
+    expect((await fs.readdir(dir)).sort()).toEqual(['chat.json', 'events.jsonl'])
+    const saved = JSON.parse(await fs.readFile(join(dir, 'chat.json'), 'utf8'))
+    expect(saved).toMatchObject({ attachmentParser: 'parser-a', reasoningEffort: 'high', configurationRevision: 1 })
     const current = (await readChat(root, original.id))!
-    await fs.writeFile(join(root, current.instructionsPath!), formatMarkdown({ includes: [] }, 'Use concise answers.'))
-    expect((await readChat(root, original.id))?.attachmentParser).toBeUndefined()
-    original.messages.push({ role: 'assistant', content: 'Ready' })
-    await saveChat(root, original)
-    expect((await readChat(root, original.id))?.attachmentParser).toBeUndefined()
-    const note = await fs.readFile(join(root, current.instructionsPath!), 'utf8')
-    expect(note).toContain('Use concise answers.')
-    await fs.writeFile(join(root, current.instructionsPath!), '---\nmodel: invalid\n---\n')
-    expect((await readChat(root, original.id))?.attachmentParser).toBeUndefined()
-    expect(configurationDiagnostics()).toContainEqual(expect.objectContaining({ retained: true, path: join(root, current.instructionsPath!) }))
+    expect(current).toMatchObject({ attachmentParser: 'parser-a', reasoningEffort: 'high', configurationRevision: 1, instructionsPath: '.valley/plugins/data/assistant/chats/chat-1/instructions.md' })
+    // A settings change needs the revision that was read and raises it; a stale one is refused.
+    await expect(saveChat(root, { ...current, attachmentParser: 'parser-b', configurationRevision: 0 })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })
+    await saveChat(root, { ...current, attachmentParser: 'parser-b' })
+    expect(await readChat(root, original.id)).toMatchObject({ attachmentParser: 'parser-b', configurationRevision: 2 })
+    // The Conversation tab writes the chat's own instructions; only then does instructions.md exist and apply.
+    const handlers = configurationHandlers(root), target = { scope: 'conversation', id: original.id, noteId: 'conversation' }
+    const scope = { conversationId: original.id, mode: 'execute' as const, context: 'REALM' as const, conversationInstruction: current.instructionsPath }
+    const empty = await handlers['configuration.note'](target) as { revision: number; body: string }
+    expect(empty.body).toBe('')
+    expect((await compileInstructions(root, scope)).sources.map(source => source.path)).not.toContain(current.instructionsPath)
+    const written = await handlers['configuration.note.set']({ ...target, body: 'Use concise answers.', includes: [], expectedRevision: empty.revision }) as { revision: number }
+    expect((await fs.readdir(dir)).sort()).toEqual(['chat.json', 'events.jsonl', 'instructions.md'])
+    expect((await compileInstructions(root, scope)).text).toContain('Use concise answers.')
+    // An invalid edit keeps the last valid copy of that note; no copy is kept beside the chat.
+    await fs.writeFile(join(dir, 'instructions.md'), '---\nincludes: [\n---\nBroken')
+    expect(await compileInstructions(root, scope)).toMatchObject({ retained: true, text: expect.stringContaining('Use concise answers.') })
+    await fs.writeFile(join(dir, 'instructions.md'), formatMarkdown({ includes: [] }, 'Use concise answers.'))
+    const again = await handlers['configuration.note'](target) as { revision: number }
+    expect(again.revision).toBeGreaterThanOrEqual(written.revision)
+    await handlers['configuration.note.set']({ ...target, body: '', includes: [], expectedRevision: again.revision })
+    expect((await fs.readdir(dir)).sort()).toEqual(['chat.json', 'events.jsonl'])
+    expect((await compileInstructions(root, scope)).text).not.toContain('Use concise answers.')
   })
 
   it('keeps credentials and revoked Guard policies out of retained channel behavior', async () => {
@@ -274,7 +290,11 @@ describe('bounded explicit instruction graphs', () => {
     expect(complete.bytes).toBeLessThanOrEqual(INSTRUCTION_LIMIT)
     await saveNote('instructions/global.md', 'large'.repeat(3000))
     expect(await compileInstructions(root, scope)).toMatchObject({ hash: first.hash, retained: true })
-    await expect(compileInstructions(root, { ...scope, conversationId: 'scope-b' })).rejects.toThrow('8192')
+    // Another scope recompiles from the same notes' last valid copies; a note never compiled before has none.
+    expect(await compileInstructions(root, { ...scope, conversationId: 'scope-b' })).toMatchObject({ hash: first.hash, retained: true })
+    await saveNote('instructions/Never compiled.md', 'large'.repeat(3000))
+    await expect(compileInstructions(root, { ...scope, conversationId: 'scope-c' })).rejects.toThrow('8192')
+    await fs.rm(configurationPath(root, 'instructions/Never compiled.md'))
     vi.spyOn(backendApi().policy, 'checkFile').mockRejectedValue(new Error('revoked'))
     await expect(compileInstructions(root, scope)).rejects.toThrow('revoked')
   })

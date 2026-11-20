@@ -70,3 +70,34 @@ it('recovers from run.json after a restart: the interrupted turn and the queue w
   expect(await files.running()).toEqual([])
   await after.close()
 })
+
+it('does not read a chat whose turn failed at the next start: the failure is recorded and the marker is gone', async () => {
+  const store = memoryStore()
+  const failing: CoordinatorPorts = { publish: () => {}, project: async () => {}, run: async (_session, turn, controls) => {
+    if (turn) await controls.message({ id: turn.id, role: 'user', content: turn.text })
+    await controls.state('INFERRING')
+    throw new Error('Provider temporarily unavailable')
+  } }
+  const before = new SessionCoordinator(store, failing)
+  await before.enqueue(submission('t1', 'Count the plots'))
+  await expect(before.waitForTurn('moss', 't1')).rejects.toThrow('Provider temporarily unavailable')
+  expect(JSON.parse(store.memory.text(store.file('moss', 'run.json'))!)).toMatchObject({ state: 'FAILED', currentTurn: { id: 't1' }, queue: [] })
+  expect(await store.running()).toEqual([])
+  await before.close()
+
+  const files = memoryStore(store.memory)
+  const run = vi.fn<CoordinatorPorts['run']>(async (_session, turn, controls) => { if (turn) await controls.message({ id: turn.id, role: 'user', content: turn.text }); await controls.message({ role: 'assistant', content: 'Forty plots.' }) })
+  const after = new SessionCoordinator(files, { publish: () => {}, project: async () => {}, run })
+  const reads = files.memory.reads.count
+  await after.restore()
+  expect(files.memory.reads.count).toBe(reads)
+  expect(after.snapshot('moss')).toBeNull()
+  // Used again, the chat shows its recorded failure, and a typed message continues it without replaying the failed turn.
+  expect(await after.load('moss')).toMatchObject({ state: 'FAILED', paused: true, error: 'Error: Provider temporarily unavailable' })
+  await after.enqueue(submission('t2', 'Count them again'))
+  await after.steer('moss', 't2')
+  await after.waitForTurn('moss', 't2')
+  expect(run.mock.calls.map(([, turn]) => turn?.id)).toEqual(['t2'])
+  expect(after.snapshot('moss')).toMatchObject({ state: 'IDLE', queue: [] })
+  await after.close()
+})

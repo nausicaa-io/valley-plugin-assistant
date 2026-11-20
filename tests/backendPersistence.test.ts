@@ -572,6 +572,9 @@ describe('Assistant package persistence', () => {
       expect(vi.mocked(api.storage.open).mock.calls.every(([request]) => request.area === 'metadata' && request.path === 'plugins/data/assistant')).toBe(true)
       expect(files.has('.valley/plugins/data/assistant/settings.md')).toBe(true)
       expect(files.has('.valley/plugins/data/assistant/instructions/global.md')).toBe(true)
+      // Personalities live only in personalities/<id>.md.
+      expect(files.has('.valley/plugins/data/assistant/instructions/personality.md')).toBe(false)
+      expect(files.has('.valley/plugins/data/assistant/personalities/default.md')).toBe(true)
     } finally { await dispose() }
   })
 
@@ -833,7 +836,8 @@ describe('Assistant package persistence', () => {
         await saveChat('/realm', { id, title: 'Fern äöü', createdAt: 1, updatedAt: 2, messages: [{ role: 'user', content: 'Moss\r\nfern' }, { role: 'assistant', content: 'Canopy äöü' }] })
         await rebuildChatSearch('/realm')
         const before = chatFiles(id), baseline = await rows(id)
-        expect(before.size).toBeGreaterThanOrEqual(3)
+        // A saved chat is its chat.json and its history: no per-chat settings note or last-valid copies.
+        expect([...before.keys()].map(file => file.split('/').pop()).sort()).toEqual(['chat.json', 'events.jsonl'])
         const result = await Promise.resolve(operationOf(`command.${name}`)(envelope(id), operation())) as { value: unknown; undo: { snapshot: unknown; expectedRevision: string; affectedEntities: string[] } }
         expect(result.value).toBeNull()
         expect(result.undo.affectedEntities).toEqual([id])

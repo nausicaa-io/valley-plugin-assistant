@@ -33,7 +33,10 @@ describe('backend-owned remote conversations', () => {
     await runtime.close()
     const restored = createBackendChannelFixture(data).runtime
     await restored.restore()
-    expect(restored.coordinator.snapshot(failed.conversationId)).toMatchObject({ state: 'FAILED', error: 'Error: Provider temporarily unavailable' })
+    // The failure is recorded, so a start does not read the chat again; its state is there when it is used.
+    expect(restored.coordinator.snapshot(failed.conversationId)).toBeNull()
+    expect(await restored.store.running()).toEqual([])
+    expect(await restored.coordinator.load(failed.conversationId)).toMatchObject({ state: 'FAILED', error: 'Error: Provider temporarily unavailable' })
     await restored.inbound('telegram', incoming({ text: 'Describe the canopy', providerEventId: 'fresh' }))
     await settled(restored, failed.conversationId)
     expect(channelFixture.infer).toHaveBeenCalledTimes(2)
@@ -65,7 +68,9 @@ describe('backend-owned remote conversations', () => {
     await runtime.close()
     const restored = createBackendChannelFixture(data).runtime
     await restored.restore()
-    expect(restored.coordinator.snapshot(thread.id)).toMatchObject({ state, paused: true })
+    expect(restored.coordinator.snapshot(thread.id)).toBeNull()
+    expect(await restored.store.running()).toEqual([])
+    expect(await restored.coordinator.load(thread.id)).toMatchObject({ state, paused: true })
     expect(channelFixture.infer).toHaveBeenCalledOnce()
     await restored.submit({ id: 'fresh-local', conversationId: thread.id, text: 'Describe the canopy' })
     await settled(restored, thread.id)

@@ -27,9 +27,9 @@ assistant/
 │   ├── inbound.jsonl              provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
 │   └── outbound.jsonl             deliveries with provider receipts, reply and button projections, button handles
 ├── chats/<chat id>/               everything of one conversation, app chat or Telegram/WhatsApp mirror
-│   ├── chat.json                  title, source, project, model, effort, personality, pinned, guard overrides, ratings
-│   ├── settings.md                the conversation's instruction note (and its last valid copy)
-│   ├── instructions.last-valid.json   the last valid compiled instructions, used while a note is invalid
+│   ├── chat.json                  title, source, project, settings (model, effort, personality, parser, commands and
+│   │                              their revision), pinned, guard overrides, ratings: the only copy of each value
+│   ├── instructions.md            only once the user writes instructions for this chat (Conversation tab); removed when emptied
 │   ├── events.jsonl               append-only history: messages by position, context usage, turns, tool executions,
 │   │                              questions, plans and approvals, compaction checkpoints, extractions, attachments, activity
 │   ├── run.json                   the live run: queue, state, current turn (written on state changes, never per token)
@@ -37,9 +37,9 @@ assistant/
 │   ├── outputs/<ref>.txt          long tool arguments, results and command output
 │   ├── plans/<plan id>/r<n>/      the instruction snapshot a plan review is bound to
 │   └── attachments/<file name>    the chat's own files under their original names
-├── plans/<chat id>/               plan artifacts the host writes for a plan scope
-├── state/running/<chat id>        a marker per run that was not settled, so a start reads only those
-├── state/instructions-last-valid/ one last valid copy per instruction note; settings and channel copies beside it
+├── plans/<chat id>/               plan artifacts Valley core writes for a plan scope (core-owned path)
+├── state/running/<chat id>        a marker per run still to recover (running, or turns waiting), so a start reads only those
+├── state/instructions-last-valid/ one last valid copy per instruction note, used to compile again while a note is invalid
 ├── state/pending-approvals.json   channel approvals still open
 ├── state/unclaimed/<id>/          an import whose chat is not known yet (channel downloads); it moves into the chat
 └── cache/                         may be deleted at any time: document extractions, the upload spool

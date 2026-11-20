@@ -1,14 +1,14 @@
-import { isChatId } from '../persistence/chatStore'
 import { z } from 'zod'
 import path from 'path-browserify'
 import { backendApi } from '../runtime'
 import type { ConfigurationApi } from './documents'
 import { writeSnapshot, checkInstructionAccess, configurationPath, contentHash, noteReference, parseMarkdown, readInstructionNote, readOptional, relativeAssistantNote, utf8Size } from './markdown'
+import { lastValidCopy } from './snapshots'
 import { clearConfigurationError, configurationDiagnostics, effectiveSettings, reportConfigurationError, type MarkdownSettings } from './settings'
 import { instructionSeeds } from './seeds'
 
-/** The built-in notes of instructions/, with `vault.md`, the pre-rename name of the realm note. Every other Markdown file there is a drop-in note that applies to every conversation. */
-const BUILT_IN_NOTES = new Set([...Object.keys(instructionSeeds), 'vault'].map(name => `${name}.md`))
+/** The built-in notes of instructions/. Every other Markdown file there is a drop-in note that applies to every conversation. */
+const BUILT_IN_NOTES = new Set(Object.keys(instructionSeeds).map(name => `${name}.md`))
 export const isBuiltInInstructionNote = (fileName: string): boolean => BUILT_IN_NOTES.has(fileName)
 /** Drop-in instruction notes, sorted by name; notes a Settings link already uses keep only that role. */
 export async function dropInInstructionNotes(root: string, settings: MarkdownSettings, api: ConfigurationApi = backendApi()): Promise<string[]> {
@@ -50,6 +50,36 @@ export async function compileInstructionRoots(roots: string[], read: (path: stri
   return { text, bytes: utf8Size(text), hash: contentHash(JSON.stringify({ text, sources })), sources }
 }
 
+/** The last content hash written per note copy, so an unchanged note is not read or written again on every turn. */
+const remembered = new WeakMap<object, Map<string, string>>()
+async function rememberValid(root: string, sources: Map<string, string>, api: ConfigurationApi): Promise<void> {
+  const owner = backendApi(), known = remembered.get(owner) ?? new Map<string, string>()
+  remembered.set(owner, known)
+  for (const [file, source] of sources) {
+    const copy = lastValidCopy(root, path.join(root, file)), hash = contentHash(source)
+    if (known.get(copy) === hash) continue
+    await writeSnapshot(copy, { source }, api)
+    known.set(copy, hash)
+  }
+}
+async function lastValid(root: string, file: string, api: ConfigurationApi): Promise<string | null> {
+  try {
+    const text = await readOptional(lastValidCopy(root, path.join(root, file)), api), parsed = text ? JSON.parse(text) as { source?: unknown } : undefined
+    return typeof parsed?.source === 'string' ? parsed.source : null
+  } catch { return null }
+}
+async function noteExists(root: string, reference: string, api: ConfigurationApi): Promise<boolean> {
+  const { stat } = await import('../filesystem')
+  try { return (await stat(path.join(root, noteReference(reference)), api)).isFile() }
+  catch (error) { if ((error as { code?: string }).code === 'ENOENT') return false; throw error }
+}
+
+/**
+ * Compiles the instructions of a conversation scope from its notes. After each successful compile every note's text is
+ * kept as its last valid copy (`state/instructions-last-valid/`, one per note). While a note is invalid, missing, or the
+ * bundle breaks a limit, the bundle is compiled again from those copies (the current Guards still apply) and marked
+ * retained; without a copy the error stands. A chat's own `instructions.md` takes part only once it exists.
+ */
 export async function compileInstructions(root: string, input: InstructionScope, api: ConfigurationApi = backendApi()): Promise<InstructionBundle> {
   const scope = scopeSchema.parse(input), settings = await effectiveSettings(root, api)
   const roots = [settings.instructions.global]
@@ -64,33 +94,36 @@ export async function compileInstructions(root: string, input: InstructionScope,
   if (scope.source) roots.push(settings.instructions[scope.source])
   if (scope.channelInstruction) roots.push(scope.channelInstruction)
   if (scope.projectInstruction) roots.push(scope.projectInstruction)
-  if (scope.conversationInstruction) roots.push(scope.conversationInstruction)
+  if (scope.conversationInstruction && await noteExists(root, scope.conversationInstruction, api)) roots.push(scope.conversationInstruction)
   roots.push(settings.instructions.tools)
   if (scope.context !== 'EXTERNAL') roots.push(settings.instructions.realm)
   if (scope.context !== 'REALM') roots.push(settings.instructions.external)
   if (scope.mode === 'plan') roots.push(settings.instructions.plan)
   const key = contentHash(JSON.stringify({ root, ...scope, roots }))
-  // The last valid bundle of a conversation is kept beside it and removed with it; one per conversation, for its current scope.
-  const file = configurationPath(root, scope.conversationId && isChatId(scope.conversationId) ? `chats/${scope.conversationId}/instructions.last-valid.json` : `state/instructions-last-valid/bundle-${key}.json`)
+  const read = new Map<string, string>()
   try {
     const invalidSource = configurationDiagnostics().find(diagnostic => roots.some(reference => diagnostic.path === path.join(root, noteReference(reference))))
     if (invalidSource) throw new Error(invalidSource.message)
-    const compiled = await compileInstructionRoots(roots, reference => readInstructionNote(root, reference, api))
-    const bundle = { ...compiled, scope: key, retained: false }
-    await writeSnapshot(file, bundle, api)
+    const compiled = await compileInstructionRoots(roots, async file => { const text = await readInstructionNote(root, file, api); read.set(file, text); return text })
+    await rememberValid(root, read, api)
     clearConfigurationError(key)
-    return bundle
+    return { ...compiled, scope: key, retained: false }
   } catch (error) {
-    let previous: InstructionBundle | undefined
+    let previous: Omit<InstructionBundle, 'scope' | 'retained'> | undefined, denied: unknown
     try {
-      const source = await readOptional(file, api), parsed = source ? JSON.parse(source) as InstructionBundle : undefined
-      if (parsed && parsed.scope === key && typeof parsed.text === 'string' && utf8Size(parsed.text) <= INSTRUCTION_LIMIT && Array.isArray(parsed.sources) && parsed.sources.every(item => typeof item.path === 'string' && typeof item.hash === 'string') && parsed.hash === contentHash(JSON.stringify({ text: parsed.text, sources: parsed.sources }))) previous = parsed
-    } catch { /* invalid derived snapshots cannot activate */ }
+      previous = await compileInstructionRoots(roots, async file => {
+        try { await checkInstructionAccess(file, api) } catch (guard) { denied = guard; throw guard }
+        const copy = await lastValid(root, file, api)
+        if (copy === null) throw new Error(`${file}: no last valid copy`)
+        return copy
+      })
+    } catch { previous = undefined }
+    // A retained copy never bypasses the current Guards.
+    if (denied) { reportConfigurationError(key, denied, false, api); throw denied }
     reportConfigurationError(key, error, Boolean(previous), api)
     if (!previous) throw error
-    for (const source of previous.sources) await checkInstructionAccess(source.path, api)
-    return { ...previous, retained: true, error: error instanceof Error ? error.message : String(error) }
+    return { ...previous, scope: key, retained: true, error: error instanceof Error ? error.message : String(error) }
   }
 }
 
-export function instructionPathForConversation(root: string, directory: string): string { return path.relative(root, path.join(directory, 'settings.md')) }
+
