@@ -4,6 +4,8 @@ import type { ContextUsage } from './context'
 export const sessionStates = ['IDLE', 'QUEUED', 'PREPARING', 'INFERRING', 'AWAITING_TOOLS', 'AWAITING_APPROVAL', 'EXECUTING_TOOLS', 'AWAITING_QUESTION', 'COMPACTING', 'INTERRUPTED', 'FAILED'] as const
 export type SessionState = typeof sessionStates[number]
 export interface QueuedTurn {
+  /** A compaction of the conversation (the `compact now` operation): no user message, no model reply. */
+  compact?: boolean
   admissionPending?: boolean
   targetReference?: string
   targetFallback?: 'sole-window'
@@ -41,6 +43,7 @@ export interface SessionEvent {
   payload: unknown
 }
 export interface TurnSubmission {
+  compact?: boolean
   admissionPending?: boolean
   targetReference?: string
   targetFallback?: 'sole-window'

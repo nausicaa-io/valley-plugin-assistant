@@ -31,6 +31,10 @@ export interface RuntimeHooks {
   /** Provider output that counts as progress: text deltas and new tool calls. */
   progress?(event: AiStreamEvent): void
   prepare?(request: AiChatRequest): Promise<AiChatRequest>
+  /** The provider's input tokens for the request a step sent. */
+  usage?(request: AiChatRequest, inputTokens: number | undefined): void
+  /** Turns an oversized tool result into the preview the model sees, storing the whole result (see context/spill.ts). */
+  spill?(call: AiToolCall, content: string): Promise<{ content: string; spill?: AiMessage['spill'] }>
   trajectory?: TrajectoryRecorder
 }
 
@@ -79,6 +83,7 @@ export async function runTurn(input: TurnInput, context: PluginBackendOperationC
         onText: text => hooks.event({ type: 'text', text }),
         onProgress: hooks.progress,
         prepare: hooks.prepare,
+        onUsage: hooks.usage,
         trace: hooks.trajectory
       }).catch(error => { throw stopReason ?? error })
       const settled: AiMessage = { ...message, activityRunId: input.runId }
@@ -87,8 +92,9 @@ export async function runTurn(input: TurnInput, context: PluginBackendOperationC
       if (!settled.toolCalls?.length) break
       for (const call of settled.toolCalls) {
         if (stopReason) throw stopReason
-        const content = steering.has(input.runId) ? 'Skipped because the conversation was redirected.' : await runTool(call, hooks, stopReason, cancellation).catch(error => { throw stopReason ?? error })
-        const result: AiMessage = { role: 'tool', toolCallId: call.id, name: call.name, content, ts: Date.now(), activityRunId: input.runId }
+        const full = steering.has(input.runId) ? 'Skipped because the conversation was redirected.' : await runTool(call, hooks, stopReason, cancellation).catch(error => { throw stopReason ?? error })
+        const { content, spill } = hooks.spill ? await hooks.spill(call, full) : { content: full }
+        const result: AiMessage = { role: 'tool', toolCallId: call.id, name: call.name, content, ts: Date.now(), activityRunId: input.runId, ...(spill ? { spill } : {}) }
         turn.push(result)
         hooks.event({ type: 'message', message: result })
       }

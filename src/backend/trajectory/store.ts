@@ -113,7 +113,9 @@ export async function trajectoryDetail(conversationId: string, id: string, messa
   if (record.kind === 'tool' && record.callId && !record.derived) {
     const call = messages.flatMap(message => message.toolCalls ?? []).find(value => value.id === record.callId)
     const result = messages.find(message => message.role === 'tool' && message.toolCallId === record.callId)
-    if (call || result) detail = detailOf({ input: call?.arguments ?? record.detail?.input, output: result?.content ?? record.detail?.output }, DETAIL_TRANSPORT_LIMIT) ?? {}
+    // A spilled result shows in full: its whole text is in the chat's outputs/ folder, the message holds the model's preview.
+    const output = result?.spill ? await store.files.read(`${store.outputsDir(conversationId)}/${result.spill.file}`).catch(() => null) ?? result.content : result?.content
+    if (call || result) detail = detailOf({ input: call?.arguments ?? record.detail?.input, output: output ?? record.detail?.output }, DETAIL_TRANSPORT_LIMIT) ?? {}
   }
   if (!detail) {
     const stored = record.detail

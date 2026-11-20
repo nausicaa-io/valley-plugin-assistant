@@ -235,8 +235,11 @@ export async function clearChat(realmRoot: string, id: string, api: OwnerApi = b
     const meta = await store.meta(id)
     if (!meta) return
     const run = await store.run(id)
-    await store.commit(id, { messages: [], events: [{ type: 'context', usage: null }], ...(run ? { run: { revision: run.revision, state: 'IDLE', runId: null, queue: [], paused: false, error: null } } : {}) })
+    const spilled = (await store.log(id)).messages.flatMap(message => message.spill ? [message.spill.file] : [])
+    await store.commit(id, { messages: [], events: [{ type: 'context', usage: null }, { type: 'anchor', anchor: null }, { type: 'compaction', compaction: { id: crypto.randomUUID(), stage: 'reset' } }], ...(run ? { run: { revision: run.revision, state: 'IDLE', runId: null, queue: [], paused: false, error: null } } : {}) })
     for (const name of ['trajectory.jsonl', 'tool-schemas.json'] as const) await store.files.remove(store.file(id, name))
+    // The cleared messages' full tool results go with them.
+    for (const file of spilled) await store.files.remove(`${store.outputsDir(id)}/${file}`)
     clearTrajectoryCache(id, store)
     const cleared = { ...meta, preview: '', messageCount: 0, ratings: undefined, updatedAt: Date.now() }
     await store.writeMeta(id, cleared)

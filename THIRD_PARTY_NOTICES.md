@@ -14,6 +14,9 @@ used.
 | --- | --- |
 | `src/backend/runtimes/index.ts` | `packages/core/agent-loop/src/agent.ts` |
 | `src/backend/runtimes/retry.ts` | `packages/llm/llm/src/retry-policy.ts` |
+| `src/backend/context/spill.ts` | `packages/spill/spill-policy/src/{index,notice,retention}.ts` |
+| `src/backend/context/pruner.ts` | `packages/compaction/compaction-tool-result-pruner/src/{index,config}.ts` |
+| `src/backend/context/compaction.ts` | `packages/compaction/compaction-basic/src/{config,summarizer,region}.ts` |
 
 ## PDF.js
 

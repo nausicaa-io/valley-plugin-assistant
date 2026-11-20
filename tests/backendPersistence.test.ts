@@ -245,6 +245,18 @@ describe('Assistant package persistence', () => {
     await deleteChat('/realm', thread.id)
     expect(await search.get({ id: thread.id })).toBeNull()
   })
+  it('clears the spilled full results and the compaction of the cleared messages with /clear and keeps the chat', async () => {
+    const id = 'clear-spill', outputs = `.valley/plugins/data/assistant/chats/${id}/outputs`
+    await saveChat('/realm', { id, title: 'Rows', createdAt: 1, updatedAt: 1, messages: [{ id: 'u1', role: 'user', content: 'Count rows' }, { id: 'a1', role: 'assistant', content: '', toolCalls: [{ id: 'k1', name: 'files_read', arguments: {} }] }, { id: 't1', role: 'tool', toolCallId: 'k1', content: 'preview', spill: { file: 'k1.txt', bytes: 20000, chars: 20000 } }] })
+    files.set(`${outputs}/k1.txt`, encoder.encode('row\n'.repeat(5000)))
+    await chatStore().append(id, [{ type: 'compaction', compaction: { id: 'c1', stage: 'trim', messageIds: ['t1'], charsBefore: 20000, charsAfter: 5000 } }])
+    await clearChat('/realm', id)
+    expect(files.has(`${outputs}/k1.txt`)).toBe(false)
+    const log = await chatStore().log(id)
+    expect(log.messages).toEqual([])
+    expect(log.compaction.trimmed.size).toBe(0)
+    expect(await readChat('/realm', id)).toMatchObject({ id, title: 'Rows' })
+  })
   it('rebuilds a 3,000-row search index in selected pages without reading the indexed text', async () => {
     const search = api.data.dataset('chat_search')
     for (const id of ['moss-chat', 'fern-chat', 'reed-chat']) await saveChat('/realm', { id, title: `Survey ${id}`, createdAt: 1, updatedAt: 2, messages: [{ role: 'user' as const, content: `Count the ${id}.` }, { role: 'assistant' as const, content: 'Forty patches.' }] })

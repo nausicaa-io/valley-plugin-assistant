@@ -115,6 +115,10 @@ export interface AiMessage {
     /** Set on the plain reply that ends a failed turn: the raw error it explains. */
     failure?: string
     ts?: number
+    /** A tool result stored whole in the chat's `outputs/` folder; `content` holds the preview the model saw. */
+    spill?: { file: string; bytes: number; chars: number }
+    /** The runtime context a request carries after the history; never stored. */
+    runtimeContext?: boolean
 }
 
 export interface QuestionChoice {

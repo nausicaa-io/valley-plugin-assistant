@@ -2,7 +2,7 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { ProjectActivity } from '@valley/plugin-sdk/pluginExecution'
 import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
 import type { AiChatSource, AiChatThread, AiMessage, InboundAttachment } from '../../types'
-import type { ContextCheckpoint, ContextUsage } from '../../contracts/context'
+import type { ContextAnchor, ContextUsage } from '../../contracts/context'
 import type { QueuedTurn, SessionState, TurnSubmission } from '../../contracts/execution'
 import type { ToolResult } from '../../contracts/tools'
 import type { Question } from '../channels/questionManager'
@@ -81,11 +81,28 @@ export interface Extraction { id: string; state: 'RUNNING' | 'COMPLETED' | 'UNKN
 /** A file the chat owns: in its `attachments/` folder, or in its folder of the configured attachment folder. */
 export interface ChatAttachment { id: string; path: string; fileName: string; mime: string; kind: InboundAttachment['kind']; sha256: string; createdAt: number; state: 'ready' | 'removed' }
 
+/**
+ * One step of a compaction, bracketed by `start` and `end` (see context/compaction.ts): `trim` names tool results (by
+ * message id) the request shows trimmed from then on, `summary` replaces every message before `keepFromId` with its text.
+ * The messages themselves stay in the history; `reset` (the `/clear` command) drops all of it.
+ */
+export type CompactionEvent =
+  | { id: string; stage: 'start'; reason: 'threshold' | 'manual'; contextTokens: number | null; window: number | null }
+  | { id: string; stage: 'trim'; messageIds: string[]; charsBefore: number; charsAfter: number }
+  | { id: string; stage: 'summary'; keepFromId: string; summarized: number; summary: string; model: string; inputTokens?: number; outputTokens?: number }
+  | { id: string; stage: 'end'; outcome: 'completed' | 'failed' | 'cancelled'; contextTokens: number | null; userTurns: number; error?: string }
+  | { id: string; stage: 'reset' }
+/** What the UI's compaction marker needs about one compaction, folded from its events. */
+export interface CompactionRecord { id: string; reason: 'threshold' | 'manual'; startedAt: number; endedAt?: number; outcome?: 'completed' | 'failed' | 'cancelled'; contextBefore: number | null; contextAfter?: number | null; trimmed: number; summarized: number; keepFromId?: string; error?: string }
+export interface ChatError { source: 'compaction'; id: string; message: string }
+
 export type ChatEvent =
   | { type: 'message'; at: number; index: number; message: AiMessage }
   | { type: 'truncate'; at: number; length: number }
   | { type: 'context'; at: number; usage: ContextUsage | null }
-  | { type: 'checkpoint'; at: number; checkpoint: ContextCheckpoint }
+  | { type: 'anchor'; at: number; anchor: ContextAnchor | null }
+  | { type: 'compaction'; at: number; compaction: CompactionEvent }
+  | { type: 'error'; at: number; error: ChatError }
   | { type: 'turn'; at: number; record: TurnRecord }
   | { type: 'tool'; at: number; execution: ToolExecution }
   | { type: 'question'; at: number; question: Question }
@@ -156,7 +173,11 @@ export class ChatLog {
   messages: AiMessage[] = []
   fingerprints: string[] = []
   context: ContextUsage | null = null
-  checkpoint: ContextCheckpoint | null = null
+  /** The provider report the conversation's context is metered from (see context/tokenMeter.ts). */
+  contextAnchor: ContextAnchor | null = null
+  /** The compaction in force: the newest summary, the trimmed tool results and the user-turn count of the last failure. */
+  readonly compaction = { summary: null as { id: string; keepFromId: string; text: string } | null, trimmed: new Set<string>(), failedAtTurns: null as number | null, records: [] as CompactionRecord[] }
+  readonly errors: Array<ChatError & { at: number }> = []
   readonly turns = new Map<string, TurnRecord>()
   readonly tools = new Map<string, ToolExecution>()
   readonly questions = new Map<string, Question>()
@@ -176,7 +197,9 @@ export class ChatLog {
         return
       case 'truncate': this.messages.length = Math.min(this.messages.length, event.length); this.fingerprints.length = this.messages.length; return
       case 'context': this.context = event.usage; return
-      case 'checkpoint': this.checkpoint = event.checkpoint; return
+      case 'anchor': this.contextAnchor = event.anchor; return
+      case 'compaction': this.applyCompaction(event.compaction, event.at); return
+      case 'error': this.errors.push({ ...event.error, at: event.at }); if (this.errors.length > 50) this.errors.shift(); return
       case 'turn': this.turns.set(event.record.turn.id, event.record); return
       case 'tool': this.tools.set(event.execution.id, event.execution); return
       case 'question': this.questions.set(event.question.id, event.question); return
@@ -185,6 +208,19 @@ export class ChatLog {
       case 'extraction': this.extractions.set(event.extraction.id, event.extraction); return
       case 'attachment': if (event.attachment.state === 'removed') this.attachments.delete(event.attachment.id); else this.attachments.set(event.attachment.id, event.attachment); return
       case 'activity': this.activity.push(event.activity)
+    }
+  }
+  private applyCompaction(event: CompactionEvent, at: number): void {
+    const state = this.compaction, record = state.records.find(value => value.id === event.id)
+    switch (event.stage) {
+      case 'start': state.records.push({ id: event.id, reason: event.reason, startedAt: at, contextBefore: event.contextTokens, trimmed: 0, summarized: 0 }); if (state.records.length > 100) state.records.shift(); return
+      case 'trim': for (const id of event.messageIds) state.trimmed.add(id); if (record) record.trimmed += event.messageIds.length; return
+      case 'summary': state.summary = { id: event.id, keepFromId: event.keepFromId, text: event.summary }; if (record) Object.assign(record, { summarized: event.summarized, keepFromId: event.keepFromId }); return
+      case 'end':
+        state.failedAtTurns = event.outcome === 'failed' ? event.userTurns : null
+        if (record) Object.assign(record, { endedAt: at, outcome: event.outcome, contextAfter: event.contextTokens, ...(event.error ? { error: event.error } : {}) })
+        return
+      case 'reset': state.summary = null; state.trimmed.clear(); state.failedAtTurns = null
     }
   }
   /** The events that make the stored messages equal `messages`: changed positions and a truncation. */

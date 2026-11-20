@@ -1588,6 +1588,60 @@
         }
       },
       {
+        "id": "command.session.compact",
+        "version": "1.0.0",
+        "method": "command.session.compact",
+        "operation": true,
+        "request": {
+          "type": "unknown"
+        },
+        "response": {
+          "type": "unknown"
+        },
+        "metadata": {
+          "command": {
+            "id": "session.compact",
+            "description": "Compact the conversation now: trim older tool results and summarise older history; the history itself is kept",
+            "effect": "write",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "conversationId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "conversationId"
+              ],
+              "additionalProperties": false
+            },
+            "outputSchema": {
+              "type": "object",
+              "properties": {
+                "outcome": {
+                  "enum": [
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "nothing"
+                  ]
+                },
+                "compaction": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "outcome"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      {
         "id": "command.session.plan",
         "version": "1.0.0",
         "method": "command.session.plan",

@@ -151,3 +151,27 @@ describe('in-backend turn loop', () => {
     await expect(runTurn({ runId: crypto.randomUUID(), chatId: 'fern', request: request(), timeoutMs: 20 }, context(), hooks().value)).rejects.toMatchObject({ code: 'TURN_TIMEOUT' })
   })
 })
+
+describe('long tool output and metered context in the loop', () => {
+  it('gives the model the spilled preview, records the full result in the trajectory step and settles the message with its spill reference', async () => {
+    const full = 'plot '.repeat(10_000)
+    const turn = hooks(async () => full), recorded: string[] = []
+    turn.value.spill = vi.fn(async (_call, content) => ({ content: `preview of ${content.length}`, spill: { file: 'read-one.txt', bytes: content.length, chars: content.length } }))
+    turn.value.trajectory = { tool: () => ({ finish: (text: string) => { recorded.push(text) }, fail: () => {} }), model: () => ({ firstToken: () => {}, finish: () => {}, fail: () => {} }) } as never
+    await runTurn({ runId: crypto.randomUUID(), chatId: 'fern', request: request() }, context(), turn.value)
+    expect(turn.value.spill).toHaveBeenCalledWith(call(), full)
+    expect(recorded).toEqual([full])
+    expect(turn.messages()[1]).toMatchObject({ role: 'tool', content: 'preview of 50000', spill: { file: 'read-one.txt', bytes: 50000, chars: 50000 } })
+    expect(requests[1].messages.at(-1)).toMatchObject({ role: 'tool', content: 'preview of 50000' })
+  })
+
+  it('reports the provider input tokens of each request that was sent, after preparation', async () => {
+    const turn = hooks(), sent: Array<[number, number | undefined]> = []
+    turn.value.prepare = async value => ({ ...value, messages: [...value.messages, { role: 'user', content: 'runtime', runtimeContext: true }] })
+    turn.value.usage = (value, tokens) => { sent.push([value.messages.length, tokens]) }
+    await runTurn({ runId: crypto.randomUUID(), chatId: 'fern', request: request() }, context(), turn.value)
+    // Each step's prepared request (history plus the runtime context) with the input tokens the provider returned for it.
+    expect(sent).toEqual([[5, 10], [7, 10]])
+    expect(requests.every(value => value.messages.at(-1)?.runtimeContext)).toBe(true)
+  })
+})

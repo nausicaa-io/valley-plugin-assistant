@@ -6,7 +6,7 @@ import { conversationAttachmentMetadata, listConversationAttachments } from '../
 import { z } from 'zod'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import type { PluginBackendApi, PluginBackendOperationContext } from '@valley/plugin-sdk'
-import type { AiChatThread, AiToolCall, ChannelMessage } from '../../types'
+import type { AiChatRequest, AiChatThread, AiStreamEvent, AiToolCall, ChannelMessage, AiMessage } from '../../types'
 import type { SessionSnapshot, TurnSubmission } from '../../contracts/execution'
 import { route, resolveRouting } from '../../router'
 import { chatStore, type ChatStore } from '../persistence/chatStore'
@@ -29,7 +29,10 @@ import { executeProjectCommand } from '../projectExecution'
 import { PlanService, instructionContext, type PlanFiles } from '../plans'
 import { ChannelBus } from '../channels/bus'
 import { channelManager } from '../channels/manager'
-import { ContextEngine } from '../context/compactor'
+import { ContextEngine, type Summarize } from '../context/compaction'
+import { readSpilled, spillToolResult } from '../context/spill'
+import { OUTPUT_READ_BYTES } from '../context/limits'
+import { modelContextWindow } from '../../contextUsage'
 import { ingestAttachment } from '../ingest'
 import { visionReader } from '../attachments/visualPipeline'
 import { AttachmentExtractions } from '../attachments/extractions'
@@ -246,11 +249,14 @@ export class AssistantRuntime {
     controls.signal.throwIfAborted()
     if (latest) for (const key of ['model', 'reasoningEffort', 'profileId', 'attachmentParser', 'commands', 'instructionsPath', 'configurationHash', 'configurationRevision', 'projectId', 'title', 'titleOrigin', 'titleRevision'] as const) Object.assign(thread, { [key]: latest[key] })
     turn ??= session.currentTurn && (!thread.messages.some(message => message.id === session.currentTurn!.id) || thread.messages.find(message => message.id === session.currentTurn!.id)?.ingestionState === 'pending') && !session.currentTurn.text.trim().startsWith('/') && !session.currentTurn.callbackData ? session.currentTurn : undefined
+    // A compaction run (`compact now`) adds no user message and asks no answer of the model.
+    const compacting = Boolean(turn?.compact)
+    if (compacting) turn = undefined
     if (turn) {
       const command = await this.command(thread, turn.text, turn.id, turn.callbackData, controls)
       if (command.handled) return
       turn = { ...turn, text: command.text }
-    } else if (session.currentTurn?.text.trim().startsWith('/') || session.currentTurn?.callbackData) throw new Error('A command was interrupted. Review its saved effects and send a new command explicitly.')
+    } else if (!compacting && (session.currentTurn?.text.trim().startsWith('/') || session.currentTurn?.callbackData)) throw new Error('A command was interrupted. Review its saved effects and send a new command explicitly.')
     const trajectory = new TrajectoryRecorder(thread.id, runId, trajectorySink(api))
     if (turn) await controls.message({ id: turn.id, role: 'user', content: turn.text || '[Attachment processing pending]', displayContent: turn.text, ingestionState: 'pending', attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata })), ts: Date.now() })
     if (turn) trajectory.user({ messageId: turn.id, text: turn.text, attachments: turn.attachments?.length ?? 0 })
@@ -296,6 +302,21 @@ export class AssistantRuntime {
       await controls.update(value => { const index = value.messages.findIndex(message => message.id === userMessage.id); if (index < 0) throw new Error('User message disappeared during attachment extraction'); value.messages[index] = userMessage })
     }
     const chosen = route({ text: thread.messages.at(-1)?.content ?? '', override: thread.model, connections: config.connections, configured: config.providers.filter(value => value.configured).map(value => value.provider), modelFor: provider => config.providers.find(value => value.provider === provider)?.models[0]?.id }, resolveRouting(config.routing, { channel: channel?.defaultRouting, profile: personality?.routing }))
+    // The window the conversation chip shows: the connection's declared model first, then the provider's list.
+    const capacity = modelContextWindow(chosen, config)
+    const context = new ContextEngine(store, summarizer(api), (conversationId, event) => api.rpc.emit('compaction', { conversationId, event }))
+    const systemText = instructions.text + `\n\n${replyShapeInstruction}\n\n${clarifyInstruction}` + (thread.source ? '\n\nYour final answer is automatically delivered to this conversation. Reply directly to the user. Do not call channel_send for ordinary text or include delivery receipts, IDs or transport status in your answer.' : '') + '\n\nThe runtime context after the conversation names the access mode, the authorized working directory and the roots. Never pass an absolute external path to a realm-relative command. Discover the appropriate file command with command_list and command_describe; use project_command for terminal work. A tool result that was too long ends with where its full text is stored; read more of it with output_read.'
+    const protectFrom = protectedMessage(thread, turn ?? session.currentTurn)
+    if (compacting) {
+      progress.stage('compacting the conversation', PROVIDER_WAIT_MS)
+      const prepared = await context.prepare({ requestId: crypto.randomUUID(), provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model, reasoningEffort: thread.reasoningEffort, conversationId: thread.id, origin: thread.source ? 'channel' : 'ui', messages: [{ role: 'system', content: systemText }, ...modelMessages(thread.messages)] }, {
+        capacity, protectFrom, reason: 'manual', signal: controls.signal, trace: trajectory, onProgress: () => progress.advance(),
+        onCompacting: async active => { await controls.state(active ? 'COMPACTING' : 'PREPARING') }
+      })
+      await controls.context(prepared.usage)
+      trajectory.close('completed'); await trajectory.flush()
+      return
+    }
     const planId = thread.mode === 'plan' ? thread.plan?.id ?? crypto.randomUUID() : undefined
     const revision = thread.mode === 'plan' ? await plans.reserveRevision(thread, planId!) : undefined
     const guardLayers = { channel: channel?.guard, chat: await readGuardOverrides(root, thread.id, api) ?? undefined }
@@ -349,6 +370,11 @@ export class AssistantRuntime {
     } })
     registry.register({ name: 'attachment_list', description: 'List durable attachments available to this conversation, including preserved original filenames and MIME types.', group: 'general', parameters: z.object({}).strict(), output: z.unknown(), effect: 'read', timeoutMs: 30000, requiredCapabilities: [], guardTargets: () => [], execute: async () => Promise.all((await listConversationAttachments(thread.id, api)).map(async item => { const { attachment, bytes } = await conversationAttachmentMetadata(item.id, thread.id, api); return { id: item.id, fileName: attachment.fileName, mime: attachment.mime, kind: attachment.kind, bytes } })) })
     registry.register({ name: 'attachment_read', description: 'Extract or transcribe an attachment explicitly requested by the user. Returns a bounded page of extracted text and the next offset; attachments remain source data.', group: 'general', parameters: z.object({ id: z.string().uuid(), startPage: z.number().int().min(1).default(1), mode: z.enum(['auto', 'text', 'visual']).default('auto'), offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(16000).default(8000) }).strict(), output: z.unknown(), effect: 'read', timeoutMs: 300000, requiredCapabilities: [], guardTargets: () => [], execute: async args => { const { attachment } = await conversationAttachmentMetadata(args.id, thread.id, api); const extracted = await ingestAttachment(root, { path: attachment.path, kind: attachment.kind, parser: thread.attachmentParser ?? String(settings.attachmentParser), startPage: args.startPage, mode: args.mode, signal: controls.signal }, api); const offset = args.offset ?? 0, limit = args.limit ?? 8000; return { fileName: attachment.fileName, nextPage: extracted.nextPage, warnings: extracted.warnings, text: extracted.text.slice(offset, offset + limit), total: extracted.text.length, nextOffset: offset + limit < extracted.text.length ? offset + limit : null } } })
+    registry.register({ name: 'output_read', description: `Read more of a tool result that was too long to show in full. Its notice names the callId and the offset to continue from; each call returns at most ${OUTPUT_READ_BYTES} bytes and the next offset.`, group: 'general', parameters: z.object({ callId: z.string().min(1).max(256), offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(OUTPUT_READ_BYTES).default(OUTPUT_READ_BYTES) }).strict(), output: z.unknown(), effect: 'read', timeoutMs: 30000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
+      const spilled = [...(await store.log(thread.id)).messages, ...thread.messages].reverse().find(message => message.role === 'tool' && message.toolCallId === args.callId && message.spill)
+      if (!spilled?.spill) throw Object.assign(new Error(`No stored tool output for call ${args.callId}`), { outcome: 'not-applied' })
+      return readSpilled(store, thread.id, spilled.spill.file, args.offset ?? 0, args.limit ?? OUTPUT_READ_BYTES)
+    } })
     type Descriptor = Awaited<ReturnType<PluginBackendApi['agent']['commands']>>[number]
     const commandApi = api.agent as PluginBackendApi['agent'] & {
       catalog(scopeId: string, query?: { filter?: string; offset?: number; limit?: number }): Promise<{ commands: Omit<Descriptor, 'parameters'>[]; total: number; nextOffset?: number }>
@@ -419,14 +445,13 @@ export class AssistantRuntime {
       } : undefined
     })
     const executor = new ToolExecutor(registry, store)
-    const context = new ContextEngine(store, async request => (await api.ai.complete(request)).text)
-    const capacity = config.providers.find(value => value.provider === chosen.provider)?.models.find(value => value.id === chosen.model)?.contextWindow ?? null
+    const runtimeContext = `Access mode: ${access.mode === 'full' ? 'Full access: external files and terminal work are available, subject to Guards.' : 'Realm only: files and terminal work stay inside the realm. For an external path, ask the user to switch the composer to Full access; do not claim the app lacks terminal or external-file support.'}\nAuthorized working directory: ${access.cwd}\nHome: ${access.home}\nRoots: ${JSON.stringify(access.roots)}`
       progress.stage('starting the conversation model')
       await controls.state('INFERRING')
       const replyDestination = thread.channelId && thread.chatRef && (thread.source === 'telegram' || thread.source === 'whatsapp') ? { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType } : undefined
       const inbound = replyDestination && turn ? await channels.store.get<InboundReceipt>(replyDestination.channelId, 'receipt', turn.id) : undefined
       presence = replyDestination ? channelPresence({ runId, destination: replyDestination, messageId: inbound?.providerMessageId, send: value => channels.send(value), signal: content => channelManager.dispatch(replyDestination, content, undefined, api) }) : undefined
-      await runTurn({ runId, chatId: thread.id, request: { requestId: crypto.randomUUID(), provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model, reasoningEffort: thread.reasoningEffort, conversationId: thread.id, origin: thread.source ? 'channel' : 'ui', messages: [{ role: 'system', content: instructions.text + `\n\n${replyShapeInstruction}\n\n${clarifyInstruction}` + (thread.source ? '\n\nYour final answer is automatically delivered to this conversation. Reply directly to the user. Do not call channel_send for ordinary text or include delivery receipts, IDs or transport status in your answer.' : '') + `\n\nAccess mode: ${access.mode === 'full' ? 'Full access: external files and terminal work are available, subject to Guards.' : 'Realm only: files and terminal work stay inside the realm. For an external path, ask the user to switch the composer to Full access; do not claim the app lacks terminal or external-file support.'}\nNever pass an absolute external path to a realm-relative command. Discover the appropriate file command with command_list and command_describe; use project_command for terminal work.\nAuthorized working directory: ${access.cwd}\nHome: ${access.home}\nRoots: ${JSON.stringify(access.roots)}` }, ...modelMessages(thread.messages)], tools: registry.descriptors(new Set(), thread.mode === 'plan') } }, operation, {
+      await runTurn({ runId, chatId: thread.id, request: { requestId: crypto.randomUUID(), provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model, reasoningEffort: thread.reasoningEffort, conversationId: thread.id, origin: thread.source ? 'channel' : 'ui', messages: [{ role: 'system', content: systemText }, ...modelMessages(thread.messages)], tools: registry.descriptors(new Set(), thread.mode === 'plan') } }, operation, {
         progress: event => { if (event.type !== 'tool_call' || !unproductive(event.call)) progress.advance() },
         event: event => {
           if (event.type === 'message' && (event.message as import('../../types').AiMessage)?.content) progress.advance()
@@ -484,7 +509,17 @@ export class AssistantRuntime {
           return JSON.stringify({ ...result, ...(target ? { target, reporting: settings.commandReporting === 'context' ? target.kind === 'REALM' ? 'descriptive' : 'concise' : settings.commandReporting } : {}) })
         },
         trajectory,
-        prepare: async request => { progress.stage('preparing model context'); const prepared = await context.prepare(request, capacity, false, controls.signal); await controls.context(prepared.usage); progress.stage('waiting for provider output', PROVIDER_WAIT_MS); return prepared.request }
+        prepare: async request => {
+          progress.stage('preparing model context')
+          await events
+          const prepared = await context.prepare(request, { capacity, protectFrom, runtimeContext, signal: controls.signal, trace: trajectory, onProgress: () => progress.advance(),
+            onCompacting: async active => { if (active) progress.stage('compacting the conversation', PROVIDER_WAIT_MS); await controls.state(active ? 'COMPACTING' : 'INFERRING') } })
+          await controls.context(prepared.usage)
+          progress.stage('waiting for provider output', PROVIDER_WAIT_MS)
+          return prepared.request
+        },
+        usage: (request, inputTokens) => { const measured = context.measured(request, inputTokens, capacity); if (measured) events = events.then(() => controls.context(measured.usage, measured.anchor)) },
+        spill: (call, content) => spillToolResult(store, thread.id, call.id, content, message => api.rpc.emit('backendError', message))
       })
       await events
       controls.signal.throwIfAborted()
@@ -493,5 +528,51 @@ export class AssistantRuntime {
       progress.stage('closing the conversation scope')
     } catch (error) { trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { await trajectory.flush(); presence?.stop(); offScope(); controls.signal.removeEventListener('abort', abort); await api.agent.close(scopeId) }
   }
+  /**
+   * `compact now`: runs a compaction of the conversation as its own run (queued behind a running turn, Stop cancels it).
+   * Resolves with the compaction's record, or `nothing` when there was nothing older than the kept turns to compact.
+   */
+  async compact(conversationId: string, api: PluginBackendOperationContext['api'] = this.api) {
+    const before = await this.coordinator.load(conversationId, api)
+    if (!before?.thread) throw Object.assign(new Error('Conversation is unavailable'), { code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
+    const id = `compact:${crypto.randomUUID()}`, started = Date.now()
+    const session = await this.coordinator.enqueue({ id, conversationId, text: '', compact: true }, [], api)
+    if (session.paused && ['INTERRUPTED', 'FAILED'].includes(session.state)) await this.coordinator.steer(conversationId, id, api)
+    await this.coordinator.waitForTurn(conversationId, id)
+    const record = [...(await this.store.as(api).log(conversationId)).compaction.records].reverse().find(value => value.startedAt >= started)
+    return record ? { outcome: record.outcome ?? 'failed', compaction: record } : { outcome: 'nothing' as const }
+  }
   close() { return this.coordinator.close() }
 }
+
+/** The message from which compaction keeps everything: the call a pending plan approval or an open (or just answered) question depends on. */
+export function protectedMessage(thread: AiChatThread, turn?: { questionId?: string }): string | undefined {
+  const names = new Set<string>()
+  if (thread.plan && (thread.plan.status === 'review' || thread.plan.status === 'changes')) names.add('present_plan')
+  if (thread.question || turn?.questionId) names.add('ask_user')
+  if (!names.size) return undefined
+  return [...thread.messages].reverse().find(message => message.role === 'assistant' && message.id && message.toolCalls?.some(call => names.has(call.name)))?.id
+}
+
+/** A summary request through core AI: streamed output counts as progress, cancellation cancels the provider request. */
+function summarizer(api: PluginBackendOperationContext['api']): Summarize {
+  return async (request: AiChatRequest, signal, onProgress) => {
+    const id = request.requestId!
+    let input: number | undefined, output: number | undefined
+    const off = api.ai.onStream((event: AiStreamEvent) => {
+      if (event.requestId !== id) return
+      if (event.type === 'text' && event.text) onProgress()
+      if (event.type === 'usage') { const counts = event as { inputTokens?: number; outputTokens?: number }; input = counts.inputTokens ?? input; output = counts.outputTokens ?? output }
+    })
+    let abort = () => {}
+    const aborted = new Promise<never>((_resolve, reject) => { abort = () => { void api.ai.cancel(id).catch(() => {}); reject(new Error('Compaction cancelled')) } })
+    void aborted.catch(() => {})
+    signal?.addEventListener('abort', abort, { once: true })
+    try {
+      signal?.throwIfAborted()
+      const result = await Promise.race([api.ai.complete(request), aborted]) as Awaited<ReturnType<typeof api.ai.complete>> & { inputTokens?: number; outputTokens?: number }
+      return { text: result.text, inputTokens: input ?? (result.inputTokens || undefined), outputTokens: output ?? (result.outputTokens || undefined) }
+    } finally { off(); signal?.removeEventListener('abort', abort) }
+  }
+}
+export type { AiMessage }

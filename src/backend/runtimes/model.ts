@@ -45,6 +45,8 @@ export interface ModelStepInput {
   /** Called when the provider request starts or is retried under a new identity. */
   onRequest?(requestId: string): void
   prepare?(request: AiChatRequest): Promise<AiChatRequest>
+  /** The provider's input tokens for the request that was sent (the whole prompt), when it reported them. */
+  onUsage?(request: AiChatRequest, inputTokens: number | undefined): void
   trace?: ModelTrace
 }
 
@@ -62,6 +64,7 @@ export async function modelStep(input: ModelStepInput): Promise<AiMessage> {
     input.onRequest?.(id)
     try {
       const result = await attemptModel(input, { ...prepared, requestId: id }, empties > 0)
+      input.onUsage?.(prepared, result.inputTokens)
       if (!result.content.trim() && !result.toolCalls.length) { empties++; continue }
       return { role: 'assistant', content: result.content, ts: Date.now(), ...(result.toolCalls.length ? { toolCalls: result.toolCalls } : {}), ...(result.continuation ? { continuation: result.continuation } : {}) }
     } catch (error) {
@@ -75,7 +78,7 @@ export async function modelStep(input: ModelStepInput): Promise<AiMessage> {
 /** Transient provider failures that streamed nothing are retried at most this many times. */
 export const MODEL_RETRIES = 2
 
-async function attemptModel(input: ModelStepInput, request: AiChatRequest, emptyIsFailure: boolean): Promise<{ content: string; toolCalls: AiToolCall[]; continuation?: AiMessage['continuation']; finishReason?: string }> {
+async function attemptModel(input: ModelStepInput, request: AiChatRequest, emptyIsFailure: boolean): Promise<{ content: string; toolCalls: AiToolCall[]; continuation?: AiMessage['continuation']; finishReason?: string; inputTokens?: number }> {
   const { context } = input, id = request.requestId!
   let content = '', chain = Promise.resolve(), failure: unknown, step: ModelStep | undefined, usage: StreamedUsage | undefined
   const calls = new Map<string, AiToolCall>()
@@ -103,7 +106,8 @@ async function attemptModel(input: ModelStepInput, request: AiChatRequest, empty
   const abort = () => { off(); interrupt(new Error('Model request cancelled')) }
   context.cancellation.addEventListener('abort', abort, { once: true })
   if (context.cancellation.aborted) abort()
-  step = input.trace?.model(request.model, { messages: request.messages, tools: request.tools?.length ?? 0, definitions: request.tools, options: { provider: request.provider, reasoningEffort: request.reasoningEffort, temperature: request.temperature, maxTokens: request.maxTokens } })
+  // The trailing runtime context is not what the step answers: the trajectory shows the conversation's own messages.
+  step = input.trace?.model(request.model, { messages: request.messages.filter(message => !message.runtimeContext), tools: request.tools?.length ?? 0, definitions: request.tools, options: { provider: request.provider, reasoningEffort: request.reasoningEffort, temperature: request.temperature, maxTokens: request.maxTokens } })
   try {
     context.cancellation.throwIfAborted()
     const completion = await Promise.race([context.api.ai.complete(request), interrupted])
@@ -116,7 +120,7 @@ async function attemptModel(input: ModelStepInput, request: AiChatRequest, empty
     const totals = completion as StreamedUsage
     const value = (key: keyof StreamedUsage) => reported?.[key] ?? (totals[key] ? totals[key] : undefined)
     step?.finish({ inputTokens: value('inputTokens'), outputTokens: value('outputTokens'), cachedInputTokens: value('cachedInputTokens'), cacheWriteTokens: value('cacheWriteTokens'), reasoningTokens: value('reasoningTokens'), text: completion.text || content, callIds: [...calls.keys()], reasoning: completion.continuation?.reasoningContent })
-    return { content: content || completion.text, toolCalls: [...calls.values()], continuation: completion.continuation, finishReason: completion.finishReason }
+    return { content: content || completion.text, toolCalls: [...calls.values()], continuation: completion.continuation, finishReason: completion.finishReason, inputTokens: value('inputTokens') }
   } catch (error) {
     step?.fail(error, context.cancellation.aborted)
     if (content || calls.size) throw Object.assign(error instanceof Error ? error : new Error(String(error)), { streamed: true })

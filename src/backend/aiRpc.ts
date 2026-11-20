@@ -38,6 +38,7 @@ const aiMessage = z.object({
   toolCallId: z.string().optional(),
   name: z.string().optional(),
   ts: z.number().optional(),
+  spill: z.object({ file: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.txt$/), bytes: z.number().int().nonnegative(), chars: z.number().int().nonnegative() }).strict().optional(),
   attachments: z.array(z.object({ mime: z.string(), dataBase64: z.string() })).optional()
 })
 

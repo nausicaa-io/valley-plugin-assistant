@@ -30,11 +30,13 @@ assistant/
 │   ├── chat.json                  title, source, project, settings (model, effort, personality, parser, commands and
 │   │                              their revision), pinned, guard overrides, ratings: the only copy of each value
 │   ├── instructions.md            only once the user writes instructions for this chat (Conversation tab); removed when emptied
-│   ├── events.jsonl               append-only history: messages by position, context usage, turns, tool executions,
-│   │                              questions, plans and approvals, compaction checkpoints, extractions, attachments, activity
+│   ├── events.jsonl               append-only history: messages by position, context usage and its metering anchor, turns,
+│   │                              tool executions, questions, plans and approvals, compaction steps, errors, extractions,
+│   │                              attachments, activity
 │   ├── run.json                   the live run: queue, state, current turn (written on state changes, never per token)
 │   ├── trajectory.jsonl           trajectory records (latest line of a record wins) and tool-schemas.json
-│   ├── outputs/<ref>.txt          long tool arguments, results and command output
+│   ├── outputs/<call id>.txt      tool results above 16 KiB, stored whole (the history keeps the model's preview)
+│   ├── outputs/<ref>.txt          long activity arguments, results and command output
 │   ├── plans/<plan id>/r<n>/      the instruction snapshot a plan review is bound to
 │   └── attachments/<file name>    the chat's own files under their original names
 ├── plans/<chat id>/               plan artifacts Valley core writes for a plan scope (core-owned path)
@@ -46,6 +48,15 @@ assistant/
 ```
 
 A conversation is read only when it is used: the chat list comes from the `chat.json` files, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
+
+## Long conversations
+
+What the model sees of a conversation is rebuilt for every request from `events.jsonl`; nothing is removed from the history, so the chat, Trajectory and the Properties tabs always show all of it. The numbers live in `src/backend/context/limits.ts`.
+
+- **Long tool output.** A tool result above 16 KiB is written whole to `chats/<id>/outputs/<call id>.txt`. The model gets its first 4 KiB and last 2 KiB with a notice naming the file and the `output_read` tool, which reads on from a byte offset (16 KiB per call). Trajectory and the Step tab read the stored file, so they show the full result and its real size. The files go with the chat (deletion) and with the cleared messages (`/clear`).
+- **Context metering.** After every model step the provider's input tokens become the conversation's context (the chip, its popover and the Usage tab); the next request is metered from that report, scaled by how its estimate differs. A model without a declared window shows no ring and is never compacted on its own; unknown values stay "—".
+- **Compaction.** When the metered context reaches 80 % of the model's window, older tool results (not those of the two newest turns) are trimmed to their first 4,096 and last 1,024 characters. If that is not enough, the older history is summarised by the conversation's own model with a fixed checkpoint template, sent after the conversation's unchanged prefix so the provider's cache is reused; the newest turns, about 16 % of the request budget, stay verbatim. Nothing a pending plan approval or an open question depends on is trimmed or summarised. Each compaction is recorded as `compaction` events (start, trim, summary, end); a failed or empty summary is an `error` event, leaves the conversation as it was and is not tried again before the next user turn. The backend operation `session.compact` (and the `session.compact` RPC) compacts now, queued like a turn; `session.compactions` lists the recorded compactions.
+- **Request order.** System prompt, tool definitions, the history (with the summary in place of what it covers), then the runtime context (access mode, working directory, roots), so changing context never invalidates the cached prefix.
 
 Each attachment belongs to one chat: it is in that chat's `attachments/` folder, or in `<folder>/<chat id>/` when a Default attachment folder is configured. Deleting a chat first renames its folder into `chats/.deleting/` (so it disappears from every list at once), then removes its attachments in a configured folder (a file the user changed is kept and named), that folder when it is left empty, its channel records, its plan artifacts, its search row and its folder. A deletion cut short is finished at the next start. Source files and project files are never touched.
 

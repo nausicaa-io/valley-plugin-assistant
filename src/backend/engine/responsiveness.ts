@@ -74,7 +74,7 @@ export async function runResponsiveTurn(controls: RunControls, work: (controls: 
     state: async (state, tool) => { current(); await controls.state(state, tool) },
     message: async message => { current(); await controls.message(message) },
     stream: async text => { current(); await controls.stream(text) },
-    context: async usage => { current(); await controls.context(usage) },
+    context: async (usage, anchor) => { current(); await controls.context(usage, anchor) },
     update: async change => { current(); await controls.update(thread => { current(); change(thread) }) }
   }
   const progress: TurnProgress = {

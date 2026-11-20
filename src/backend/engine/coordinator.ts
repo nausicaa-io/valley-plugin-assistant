@@ -1,7 +1,7 @@
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 type OwnerApi = PluginBackendOperationContext['api']
 import type { AiChatThread, AiMessage } from '../../types'
-import type { ContextUsage } from '../../contracts/context'
+import type { ContextAnchor, ContextUsage } from '../../contracts/context'
 import type { QueuedTurn, SessionEvent, SessionSnapshot, SessionState, TurnSubmission } from '../../contracts/execution'
 import { chatFileOf, threadOf, type ChatEvent, type ChatRun, type ChatStore } from '../persistence/chatStore'
 import { assertTransition } from './stateMachine'
@@ -17,7 +17,8 @@ export interface RunControls {
   state(state: SessionState, tool?: string): Promise<void>
   message(message: AiMessage): Promise<void>
   stream(text: string): Promise<void>
-  context(usage: ContextUsage): Promise<void>
+  /** Publishes and saves the context usage; `anchor` is the provider report later requests are metered from. */
+  context(usage: ContextUsage, anchor?: ContextAnchor): Promise<void>
   update(change: (thread: AiChatThread) => void): Promise<void>
 }
 type EventBody = ChatEvent extends infer E ? E extends ChatEvent ? Omit<E, 'at'> : never : never
@@ -258,7 +259,7 @@ export class SessionCoordinator {
         this.sessions.set(input.conversationId, session)
       }
       if (session) await this.hydrate(session, api)
-      const turn: QueuedTurn = { admissionPending: input.admissionPending, targetReference: input.targetReference, targetFallback: input.targetFallback, inputFingerprint: input.inputFingerprint, questionId: input.questionId, callbackData: input.callbackData, channelActor: input.channelActor, id: input.id, conversationId: input.conversationId, text: input.text, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
+      const turn: QueuedTurn = { ...(input.compact ? { compact: true } : {}), admissionPending: input.admissionPending, targetReference: input.targetReference, targetFallback: input.targetFallback, inputFingerprint: input.inputFingerprint, questionId: input.questionId, callbackData: input.callbackData, channelActor: input.channelActor, id: input.id, conversationId: input.conversationId, text: input.text, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
       session.queue.push(turn)
       if (session.state === 'IDLE') session.state = 'QUEUED'
       await this.commit(session, 'enqueued', turn, [turnEvent(turn, 'PENDING'), ...effects], api)
@@ -460,7 +461,7 @@ export class SessionCoordinator {
           return change('message', value, () => { if (!session.thread!.messages.some(item => item.id === value.id)) session.thread!.messages.push(value); session.streamingText = '' })
         },
         stream: text => change('stream', {}, () => { session.streamingText = text }),
-        context: usage => change('context', usage, () => { session.context = usage }),
+        context: (usage, anchor) => this.serial(id, async () => { session.context = usage; await this.commit(session, 'context', usage, anchor ? [{ type: 'anchor', anchor }] : [], api) }),
         update: update => change('conversation.updated', {}, () => update(session.thread!))
       })
       await this.bounded(this.serial(id, async () => {
