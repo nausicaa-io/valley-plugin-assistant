@@ -25,6 +25,11 @@ export function recoverInterruptedTools(messages: AiMessage[]): AiMessage[] {
   return history
 }
 
+/** Tool definitions as core AI accepts them: name, description and parameters only (registry metadata such as group or effect is refused). */
+export function providerRequest(request: AiChatRequest): AiChatRequest {
+  return request.tools ? { ...request, tools: request.tools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters })) } : request
+}
+
 type StreamedUsage = { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number }
 const USAGE_KEYS = ['inputTokens', 'outputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'reasoningTokens'] as const
 /** Usage events may each carry only some counts (input with the first event, output with the last): keep every count reported so far. */
@@ -110,7 +115,7 @@ async function attemptModel(input: ModelStepInput, request: AiChatRequest, empty
   step = input.trace?.model(request.model, { messages: request.messages.filter(message => !message.runtimeContext), tools: request.tools?.length ?? 0, definitions: request.tools, options: { provider: request.provider, reasoningEffort: request.reasoningEffort, temperature: request.temperature, maxTokens: request.maxTokens } })
   try {
     context.cancellation.throwIfAborted()
-    const completion = await Promise.race([context.api.ai.complete(request), interrupted])
+    const completion = await Promise.race([context.api.ai.complete(providerRequest(request)), interrupted])
     await chain
     if (failure) throw failure
     if (completion.text.startsWith(content) && completion.text.length > content.length) dispatch({ requestId: id, type: 'text', text: completion.text.slice(content.length) })

@@ -38,6 +38,7 @@ import { visionReader } from '../attachments/visualPipeline'
 import { AttachmentExtractions } from '../attachments/extractions'
 import { sendChannelChoices } from '../channels/actions'
 import { runTurn, steerRuntime } from '../runtimes'
+import { providerRequest } from '../runtimes/model'
 import { scheduleChatNaming } from '../chatNaming'
 import { referenceAttachments } from '../attachments'
 import { QuestionManager, type Question } from '../channels/questionManager'
@@ -570,7 +571,7 @@ function summarizer(api: PluginBackendOperationContext['api']): Summarize {
     signal?.addEventListener('abort', abort, { once: true })
     try {
       signal?.throwIfAborted()
-      const result = await Promise.race([api.ai.complete(request), aborted]) as Awaited<ReturnType<typeof api.ai.complete>> & { inputTokens?: number; outputTokens?: number }
+      const result = await Promise.race([api.ai.complete(providerRequest(request)), aborted]) as Awaited<ReturnType<typeof api.ai.complete>> & { inputTokens?: number; outputTokens?: number }
       return { text: result.text, inputTokens: input ?? (result.inputTokens || undefined), outputTokens: output ?? (result.outputTokens || undefined) }
     } finally { off(); signal?.removeEventListener('abort', abort) }
   }

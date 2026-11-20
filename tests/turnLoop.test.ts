@@ -165,6 +165,13 @@ describe('long tool output and metered context in the loop', () => {
     expect(requests[1].messages.at(-1)).toMatchObject({ role: 'tool', content: 'preview of 50000' })
   })
 
+  it('sends core AI only name, description and parameters of each tool, never registry metadata', async () => {
+    const turn = hooks(), value = request()
+    value.tools = [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' }, group: 'general', effect: 'read' } as never]
+    await runTurn({ runId: crypto.randomUUID(), chatId: 'fern', request: value }, context(), turn.value)
+    expect(requests.every(sent => JSON.stringify(sent.tools) === JSON.stringify([{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }]))).toBe(true)
+  })
+
   it('reports the provider input tokens of each request that was sent, after preparation', async () => {
     const turn = hooks(), sent: Array<[number, number | undefined]> = []
     turn.value.prepare = async value => ({ ...value, messages: [...value.messages, { role: 'user', content: 'runtime', runtimeContext: true }] })
