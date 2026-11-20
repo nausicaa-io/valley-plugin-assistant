@@ -1,6 +1,7 @@
 import type { SessionSnapshot } from '../../contracts/execution'
 import type { DeliveryReceipt, MessageContent, MessageDestination } from '../../contracts/channel'
-import { AssistantRepository, record } from '../persistence/repositories'
+import type { ChannelStore } from '../persistence/channelStore'
+import { chatStore, type ChatStore } from '../persistence/chatStore'
 import { runExclusive } from '../fileQueue'
 import { ChannelActions, ChannelChoices, sendChannelChoices } from './actions'
 import type { Question } from './questionManager'
@@ -24,16 +25,16 @@ export interface ReplyDeliveryResult { receipts: DeliveryReceipt[]; errors: stri
 
 export class ChannelReplyService {
   private actions: ChannelActions
-  constructor(private repository: AssistantRepository, private bus: Pick<ChannelBus, 'send'>) {
-    this.actions = new ChannelActions(repository)
+  constructor(private channels: ChannelStore, private bus: Pick<ChannelBus, 'send'>, private chats: () => ChatStore = () => chatStore()) {
+    this.actions = new ChannelActions(channels, chats)
   }
 
   private persist(value: ReplyProjection | ReviewProjection) {
-    return this.repository.data.transaction([{ dataset: 'channel_replies', operation: 'upsert', values: record(value.id, value.conversationId, value.state, value) }])
+    return this.channels.put(value.destination.channelId!, 'reply', value)
   }
 
   async recover(): Promise<void> {
-    await new ChannelChoices(this.repository).recover()
+    await new ChannelChoices(this.channels, this.chats).recover()
   }
 
   async deliver(session: SessionSnapshot): Promise<ReplyDeliveryResult> {
@@ -47,7 +48,7 @@ export class ChannelReplyService {
     if (message.channelDeliveryId) return result
     const destination: MessageDestination = { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, ...(thread.channelChatType ? { chatType: thread.channelChatType } : {}), ...(thread.channelTopicId ? { topicId: thread.channelTopicId } : {}) }
     await runExclusive(`reply:${id}`, async () => {
-      let reply = await this.repository.get<ReplyProjection>('channel_replies', id)
+      let reply = await this.channels.get<ReplyProjection>(thread.channelId!, 'reply', id)
       if (!reply) {
         reply = { id, conversationId: thread.id, destination, text: message.content, state: 'READY' }
         await this.persist(reply)
@@ -58,9 +59,9 @@ export class ChannelReplyService {
       if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(text.state)) return
     })
     if (thread.question && thread.channelSenderId && result.receipts.some(receipt => receipt.id === id && ['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state))) {
-      const question = await this.repository.get<Question>('questions', thread.question.id)
+      const question: Question | undefined = (await this.chats().log(thread.id)).questions.get(thread.question.id)
       if (question?.state === 'OPEN' && question.choices.length && question.choices.length <= (destination.kind === 'whatsapp' ? 10 : 20)) {
-        const receipt = await sendChannelChoices(this.repository, this.bus, { id: `question:${question.id}`, destination, senderId: question.recipientId, text: 'Choose your answer:', choices: question.choices, questionId: question.id })
+        const receipt = await sendChannelChoices(this.channels, this.bus, { id: `question:${question.id}`, destination, senderId: question.recipientId, text: 'Choose your answer:', choices: question.choices, questionId: question.id }, this.chats)
         result.receipts.push(receipt)
         if (receipt.error) result.errors.push(receipt.error)
       }
@@ -69,7 +70,7 @@ export class ChannelReplyService {
     if (result.receipts.some(receipt => receipt.id === id && ['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state)) && plan?.status === 'review' && plan.revision && plan.artifactHash && plan.instructionSnapshotId && thread.channelSenderId) {
       const reviewId = `plan-review:${thread.id}:${plan.id}:${plan.revision}`
       await runExclusive(`reply:${reviewId}`, async () => {
-        let review = await this.repository.get<ReviewProjection>('channel_replies', reviewId)
+        let review = await this.channels.get<ReviewProjection>(thread.channelId!, 'reply', reviewId)
         if (!review) {
           const actor = { channelId: thread.channelId!, chatRef: thread.chatRef!, senderId: thread.channelSenderId! }
           const binding = { conversationId: thread.id, planId: plan.id, revision: plan.revision!, artifactHash: plan.artifactHash!, instructionSnapshotId: plan.instructionSnapshotId! }
@@ -82,7 +83,7 @@ export class ChannelReplyService {
         result.receipts.push(receipt)
         if (receipt.error) result.errors.push(receipt.error)
         if (review.state === 'WAITING' && ['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state) && receipt.providerMessageIds.length === 1) {
-          for (const choice of review.content.choices) await this.actions.bindMessage(choice.value, receipt.providerMessageIds[0])
+          for (const choice of review.content.choices) await this.actions.bindMessage(thread.channelId!, choice.value, receipt.providerMessageIds[0])
           review.state = 'BOUND'; await this.persist(review)
         }
       })

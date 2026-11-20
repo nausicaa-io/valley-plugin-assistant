@@ -29,7 +29,7 @@ describe('backend-owned manual channel replies', () => {
     channelFixture.dispatch.mockRejectedValueOnce(new DeliveryRejected('Chat not found'))
     await expect(runtime.sendAsChannel({ id: 'failed', conversationId: thread.id, text: 'Canopy update' })).rejects.toThrow('Chat not found')
     expect(channelFixture.threads.get(thread.id)?.messages).toHaveLength(1)
-    expect(await runtime.repository.get('outbound_deliveries', 'manual:tg-telegram-123:failed')).toMatchObject({ state: 'FAILED', error: expect.stringContaining('Chat not found') })
+    expect(await runtime.channels.store.get('telegram', 'delivery', 'manual:tg-telegram-123:failed')).toMatchObject({ state: 'FAILED', error: expect.stringContaining('Chat not found') })
     expect(channelFixture.infer).not.toHaveBeenCalled()
   })
 
@@ -43,7 +43,7 @@ describe('backend-owned manual channel replies', () => {
     await expect(runtime.sendAsChannel(input)).rejects.toThrow('Connection lost')
     expect(channelFixture.dispatch).toHaveBeenCalledOnce()
     expect(channelFixture.threads.get(thread.id)?.messages).toHaveLength(1)
-    expect((await runtime.repository.get<OutboundDelivery>('outbound_deliveries', 'manual:tg-telegram-123:uncertain'))?.state).toBe('UNKNOWN')
+    expect((await runtime.channels.store.get<OutboundDelivery>('telegram', 'delivery', 'manual:tg-telegram-123:uncertain'))?.state).toBe('UNKNOWN')
   })
 
   it('recovers an accepted send after a crash before its transcript append without resending', async () => {

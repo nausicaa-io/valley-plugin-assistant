@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { initBackend } from '../../src/backend/runtime'
 import { InboundMediaQueue, type InboundMediaJob } from '../../src/backend/channels/ingestionQueue'
-import { AssistantRepository, record } from '../../src/backend/persistence/repositories'
-import { datasetFixture } from '../backendDatasetFixture'
+import { memoryChannels } from '../memoryFiles'
 import type { ChannelInboundMessage } from '../../src/backend/channels/types'
 
 const imported = vi.hoisted(() => vi.fn(async (input: { fileName: string; fileHandle: string }) => ({ id: crypto.randomUUID(), path: `attachment/${input.fileHandle}`, fileName: input.fileName, kind: 'image' as const, mime: 'image/webp' })))
@@ -29,25 +28,25 @@ const downloaded = () => ({ response: new Response(new Uint8Array(200000).fill(1
 
 describe('durable eager channel ingestion', () => {
   it('commits before slow download and deduplicates the event, with bounded spool writes', async () => {
-    const repository = new AssistantRepository(datasetFixture())
+    const repository = memoryChannels()
     let release!: (value: ReturnType<typeof downloaded>) => void
     const download = vi.fn(() => new Promise<ReturnType<typeof downloaded>>(resolve => { release = resolve }))
     const receive = vi.fn(async (_channelId: string, _message: ChannelInboundMessage) => {}), error = vi.fn()
     const queue = new InboundMediaQueue(repository, { download, receive, error })
     await queue.accept('bot', message('1')); await queue.accept('bot', message('1'))
     await vi.waitFor(() => expect(download).toHaveBeenCalledOnce())
-    expect(await repository.rows('inbound_media_jobs')).toHaveLength(1)
+    expect(await repository.all('bot', 'media')).toHaveLength(1)
     expect(receive).not.toHaveBeenCalled()
     release(downloaded())
     await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce())
-    await vi.waitFor(async () => expect((await repository.rows<InboundMediaJob>('inbound_media_jobs'))[0].state).toBe('COMPLETE'))
+    await vi.waitFor(async () => expect((await repository.all<InboundMediaJob>('bot', 'media'))[0].state).toBe('COMPLETE'))
     expect(Math.max(...writes)).toBeLessThanOrEqual(65536)
     expect(receive.mock.calls[0][1]).toMatchObject({ attachments: [{ fileName: 'fern.webp', metadata: { media: 'sticker' } }] })
     expect(files.size).toBe(0)
     await queue.stop()
   })
   it('records download failure without an empty turn and retries the original event', async () => {
-    const repository = new AssistantRepository(datasetFixture())
+    const repository = memoryChannels()
     const download = vi.fn().mockRejectedValueOnce(new Error('expired media')).mockImplementationOnce(async () => downloaded())
     const receive = vi.fn(async () => {}), error = vi.fn()
     const queue = new InboundMediaQueue(repository, { download, receive, error })
@@ -60,7 +59,7 @@ describe('durable eager channel ingestion', () => {
     await queue.stop()
   })
   it('reports a failed message to its sender once per attempt, and not when the queue stops', async () => {
-    const repository = new AssistantRepository(datasetFixture())
+    const repository = memoryChannels()
     const receive = vi.fn(async () => { throw new Error('Assistant is stopping') }), error = vi.fn(), failed = vi.fn(async () => {})
     const queue = new InboundMediaQueue(repository, { download: async () => downloaded(), receive, error, failed })
     await queue.accept('bot', message('1'))
@@ -75,9 +74,9 @@ describe('durable eager channel ingestion', () => {
     await queue.stop()
   })
   it('recovers a promoted attachment without re-downloading after dispatch interruption', async () => {
-    const repository = new AssistantRepository(datasetFixture()), id = JSON.stringify(['bot', '1'])
+    const repository = memoryChannels(), id = JSON.stringify(['bot', '1'])
     const job: InboundMediaJob = { id, channelId: 'bot', message: { ...message('1'), attachments: [{ id: 'attachment', path: 'attachment/fern', fileName: 'fern.webp', kind: 'image', metadata: { media: 'sticker' } }] }, state: 'DISPATCHING', attempts: 1, spool: {} }
-    await repository.data.transaction([{ dataset: 'inbound_media_jobs', operation: 'insert', values: record(id, 'fern', job.state, job) }])
+    await repository.put('bot', 'media', job)
     const download = vi.fn(async () => downloaded()), receive = vi.fn(async () => {})
     const queue = new InboundMediaQueue(repository, { download, receive, error: vi.fn() })
     await queue.recover(); await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce())
@@ -85,7 +84,7 @@ describe('durable eager channel ingestion', () => {
     await queue.stop()
   })
   it('rejects oversized streams before attachment promotion', async () => {
-    const repository = new AssistantRepository(datasetFixture()), receive = vi.fn(async () => {}), error = vi.fn()
+    const repository = memoryChannels(), receive = vi.fn(async () => {}), error = vi.fn()
     const queue = new InboundMediaQueue(repository, { download: async () => ({ ...downloaded(), maxBytes: 10 }), receive, error })
     await queue.accept('bot', message('large'))
     await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())

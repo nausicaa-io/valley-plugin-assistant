@@ -7,8 +7,7 @@ import { formatChannelParts, formatTextParts, simplifyLatex } from '../../src/ba
 import { validateContent } from '../../src/backend/channels/capabilities'
 import { DeliveryQueue, DeliveryRejected } from '../../src/backend/channels/deliveryQueue'
 import { ChannelActions } from '../../src/backend/channels/actions'
-import { AssistantRepository } from '../../src/backend/persistence/repositories'
-import { datasetFixture } from '../backendDatasetFixture'
+import { memoryChannels, memoryStore } from '../memoryFiles'
 import { stickerCapabilities, registerChannelTools } from '../../src/backend/channels/tools'
 import { ToolRegistry } from '../../src/backend/tools/registry'
 import type { ChannelBus } from '../../src/backend/channels/bus'
@@ -105,8 +104,8 @@ describe('mobile formatting', () => {
 
 describe('durable delivery parts and action handles', () => {
   it('retries only failed parts with exact persisted formatting', async () => {
-    const queue = new DeliveryQueue(new AssistantRepository(datasetFixture()))
-    const input = { id: 'reply', destination: { kind: 'telegram' as const, conversationId: 'moss' }, content: { type: 'text' as const, text: 'original' } }
+    const queue = new DeliveryQueue(memoryChannels())
+    const input = { id: 'reply', destination: { kind: 'telegram' as const, conversationId: 'moss', channelId: 'bot' }, content: { type: 'text' as const, text: 'original' } }
     const parts = [{ type: 'text' as const, text: '<b>fern</b>', format: 'telegramHtml' as const }, { type: 'text' as const, text: 'moss' }]
     const first = vi.fn().mockResolvedValueOnce(['a']).mockRejectedValueOnce(new DeliveryRejected('rejected'))
     expect((await queue.sendParts(input, parts, first)).state).toBe('FAILED')
@@ -116,7 +115,7 @@ describe('durable delivery parts and action handles', () => {
     expect(result.providerMessageIds).toEqual(['a', 'b'])
   })
   it('does not replay unknown sends and does not downgrade read receipts', async () => {
-    const repository = new AssistantRepository(datasetFixture()), queue = new DeliveryQueue(repository)
+    const repository = memoryChannels(), queue = new DeliveryQueue(repository)
     const input = { id: 'reply', destination: { kind: 'whatsapp' as const, conversationId: 'moss', channelId: 'bot' }, content: { type: 'text' as const, text: 'fern' } }
     await queue.send(input, async () => { throw new Error('connection lost') })
     const retry = vi.fn(async () => ['b'])
@@ -124,10 +123,12 @@ describe('durable delivery parts and action handles', () => {
     expect(retry).not.toHaveBeenCalled()
     await queue.send({ ...input, id: 'read' }, async () => ['c'])
     await queue.providerReceipt('bot', 'c', 'READ'); await queue.providerReceipt('bot', 'c', 'DELIVERED')
-    expect((await repository.get<{ state: string }>('outbound_deliveries', 'read'))?.state).toBe('READ')
+    expect((await repository.get<{ id: string; state: string }>('bot', 'delivery', 'read'))?.state).toBe('READ')
   })
   it('binds action callbacks to the authorized actor and consumes once', async () => {
-    const actions = new ChannelActions(new AssistantRepository(datasetFixture()))
+    const chats = memoryStore()
+    await chats.writeMeta('moss', { id: 'moss', title: 'Moss', createdAt: 1, updatedAt: 1 })
+    const actions = new ChannelActions(memoryChannels(), () => chats)
     const actor = { channelId: 'bot', chatRef: 'moss', senderId: 'fern', messageId: 'm1' }
     const id = await actions.issue({ kind: 'plan.approve', conversationId: 'moss', planId: 'plan', revision: 1, artifactHash: 'hash', instructionSnapshotId: 'snapshot' }, actor)
     const run = vi.fn(async () => {})
@@ -137,13 +138,13 @@ describe('durable delivery parts and action handles', () => {
     expect(run).toHaveBeenCalledOnce()
   })
   it('does not downgrade a partly read response when a stale failure arrives', async () => {
-    const repository = new AssistantRepository(datasetFixture()), queue = new DeliveryQueue(repository)
+    const repository = memoryChannels(), queue = new DeliveryQueue(repository)
     const input = { id: 'reply', destination: { kind: 'whatsapp' as const, conversationId: 'moss', channelId: 'bot' }, content: { type: 'text' as const, text: 'fern' } }
     await queue.sendParts(input, [input.content, { type: 'text', text: 'moss' }], vi.fn().mockResolvedValueOnce(['a']).mockResolvedValueOnce(['b']))
     await queue.providerReceipt('bot', 'a', 'READ')
     await queue.providerReceipt('bot', 'a', 'FAILED', 'stale failure')
-    expect((await repository.get<{ state: string }>('outbound_deliveries', 'reply'))?.state).toBe('ACCEPTED')
+    expect((await repository.get<{ id: string; state: string }>('bot', 'delivery', 'reply'))?.state).toBe('ACCEPTED')
     await queue.providerReceipt('bot', 'b', 'DELIVERED')
-    expect((await repository.get<{ state: string }>('outbound_deliveries', 'reply'))?.state).toBe('DELIVERED')
+    expect((await repository.get<{ id: string; state: string }>('bot', 'delivery', 'reply'))?.state).toBe('DELIVERED')
   })
 })

@@ -12,7 +12,7 @@ import { channelKey, channelSecretKey, setSecret } from '../src/backend/secrets'
 import { DEFAULT_WHATSAPP_GRAPH_VERSION, DEFAULT_WHATSAPP_WEBHOOK_PORT } from '../src/backend/channels/whatsapp'
 import type { MessagingChannel } from '../src/backend/channels/types'
 import { channelConfigurationRevisions, readChannelConfigurations, writeChannelConfigurations } from '../src/backend/configuration/channels'
-import { AssistantRepository, record } from '../src/backend/persistence/repositories'
+import { channelStore } from '../src/backend/persistence/channelStore'
 import { datasetFixture } from './backendDatasetFixture'
 
 describe('telegram adapter (pure)', () => {
@@ -102,13 +102,12 @@ describe('channel manager (multi-instance, pluggable)', () => {
   it('reports the WhatsApp support window from durable receipts and retains templates when closed', async () => {
     await writeChannelConfigurations(root, { wa: { type: 'whatsapp', name: 'Field phone', allowFrom: ['123'], enabled: true, phoneNumberId: 'phone' } }, await revisions())
     await setSecret(root, channelKey('wa'), 'TOKEN', [{ host: 'graph.facebook.com', port: 443, security: 'tls' }])
-    const repository = new AssistantRepository(datasetFixture())
-    channelManager.bindRuntime({ repository, onInbound: async () => {}, onLifecycle: async () => {} })
+    channelManager.bindRuntime({ onInbound: async () => {}, onLifecycle: async () => {} })
     const destination = { kind: 'whatsapp' as const, conversationId: 'chat', channelId: 'wa', chatRef: '123' }
     const before = await channelManager.operationDescriptors(root, destination)
     expect(before.operations.find(operation => operation.type === 'text')).toMatchObject({ available: false, reason: expect.stringContaining('support window is closed') })
     expect(before.operations.find(operation => operation.type === 'template')).toMatchObject({ available: true })
-    await repository.data.transaction([{ dataset: 'inbound_receipts', operation: 'insert', values: record('incoming', 'chat', 'ACCEPTED', { receivedAt: Date.now() }) }])
+    await channelStore().put('wa', 'receipt', { id: 'incoming', conversationId: 'chat', channelId: 'wa', chatRef: '123', receivedAt: Date.now() })
     expect((await channelManager.operationDescriptors(root, destination)).operations.find(operation => operation.type === 'text')).toMatchObject({ available: true })
   })
 

@@ -70,6 +70,28 @@ export async function readFile(file: string, _encoding: 'utf8' = 'utf8', api: St
     }
   } finally { decoder.decode() }
 }
+/** The file's bytes from `offset` to its current end, decoded as UTF-8, and the end offset; null when the file is missing. */
+export async function readFrom(file: string, offset: number, api: StorageApi = backendApi()): Promise<{ text: string; end: number } | null> {
+  const location = await storageLocation(file, 'read', api)
+  const entry = await api.storage.stat(location)
+  if (!entry) return null
+  if (entry.size <= offset) return { text: '', end: entry.size }
+  const chunks: Uint8Array[] = []
+  let position = offset, length = 0
+  for (;;) {
+    const chunk = await api.storage.readBytes(location, { offset: position, maxBytes: 1024 * 1024 })
+    const bytes = base64Bytes(chunk.base64)
+    chunks.push(bytes); length += bytes.length
+    if (length > 128 * 1024 * 1024) throw new Error(t('assistant.backend.textLimit'))
+    if (chunk.done) break
+    if (chunk.nextOffset <= position) throw new Error(t('assistant.backend.readStalled'))
+    position = chunk.nextOffset
+  }
+  const bytes = new Uint8Array(length)
+  let at = 0
+  for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length }
+  return { text: new TextDecoder().decode(bytes), end: offset + length }
+}
 /** The exact bytes of a file as base64, or null when it is larger than maxBytes (at most 1 MiB). */
 export async function readBoundedBase64(file: string, maxBytes: number, api: StorageApi = backendApi()): Promise<{ base64: string; bytes: number } | null> {
   const chunk = await api.storage.readBytes(await storageLocation(file, 'read', api), { offset: 0, maxBytes: Math.min(maxBytes + 1, 1024 * 1024) })

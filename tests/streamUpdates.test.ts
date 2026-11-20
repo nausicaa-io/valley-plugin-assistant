@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { DatasetTransactionOperation } from '@valley/plugin-sdk/datasets'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
+import { memoryStore } from './memoryFiles'
 import type { AiChatThread } from '../src/types'
 import type { SessionEvent, SessionSnapshot } from '../src/contracts/execution'
 
@@ -8,24 +8,16 @@ import type { SessionEvent, SessionSnapshot } from '../src/contracts/execution'
 const large = (id: string): AiChatThread => ({ id, title: 'Moss transect', createdAt: 1, updatedAt: 1, messages: Array.from({ length: 40 }, (_, index) => ({ id: `${id}-${index}`, role: index % 2 ? 'assistant' as const : 'user' as const, content: `Moss transect note ${index} `.padEnd(24000, 'lichen ') })) })
 
 describe('streaming updates of a large conversation', () => {
-  it('publishes streaming text without the unchanged messages and saves one waiting update while a slow save runs', async () => {
-    const { runtime, emit, data } = createBackendChannelFixture()
+  it('publishes streaming text without the unchanged messages and never writes it, while saves are slow', async () => {
+    const { runtime, emit } = createBackendChannelFixture()
     for (let index = 0; index < 149; index++) channelFixture.threads.set(`fern-${index}`, { id: `fern-${index}`, title: `Fern ${index}`, createdAt: 1, updatedAt: 1, messages: [] })
     const thread = large('moss')
     channelFixture.threads.set(thread.id, structuredClone(thread))
-    // Each save of the whole conversation takes 300 ms, as on a busy host; streaming text arrives every 110 ms.
-    const transaction = data.transaction.bind(data), saves: Array<{ type: string; row: SessionSnapshot & { messageRows?: number }; messages: number; bytes: number }> = []
-    const values = (operation: DatasetTransactionOperation | undefined) => (operation as { values?: Record<string, unknown> } | undefined)?.values
-    data.transaction = (async (operations: DatasetTransactionOperation[]) => {
-      const row = values(operations.find(operation => operation.dataset === 'sessions' && operation.operation === 'upsert'))
-      const event = values(operations.find(operation => operation.dataset === 'session_events'))
-      if (row && event) {
-        const messages = operations.filter(operation => operation.dataset === 'session_messages')
-        saves.push({ type: String(event.state), row: structuredClone(row.payload) as SessionSnapshot, messages: messages.length, bytes: JSON.stringify(operations).length })
-        await new Promise(resolve => setTimeout(resolve, 300))
-      }
-      return transaction(operations)
-    }) as typeof data.transaction
+    // Every file write takes 300 ms, as on a busy host; streaming text arrives every 110 ms.
+    const files = channelFixture.files, writes: Array<{ file: string; text: string }> = []
+    const append = files.append, write = files.write
+    vi.spyOn(files, 'append').mockImplementation(async (file, text) => { writes.push({ file, text }); await new Promise(resolve => setTimeout(resolve, 300)); return append(file, text) })
+    vi.spyOn(files, 'write').mockImplementation(async (file, text) => { writes.push({ file, text }); await new Promise(resolve => setTimeout(resolve, 300)); return write(file, text) })
     const texts = Array.from({ length: 30 }, (_, index) => `Moss covers ${index + 1} plots`)
     channelFixture.infer.mockImplementationOnce(async (_input: unknown, _context: unknown, hooks: { event(value: unknown): void }) => {
       for (const text of texts) { hooks.event({ type: 'text', text }); await new Promise(resolve => setTimeout(resolve, 110)) }
@@ -47,21 +39,18 @@ describe('streaming updates of a large conversation', () => {
     expect(published.at(-1)!.session).toMatchObject({ state: 'IDLE', streamingText: '' })
     expect(published.at(-1)!.session.thread!.messages.slice(-2).map(message => message.content)).toEqual(['Count the moss plots', `${texts.at(-1)}.`])
 
-    // Streaming updates that waited behind a slow save were merged into one.
-    const streamSaves = saves.filter(save => save.type === 'stream')
-    expect(streamSaves.length).toBeGreaterThan(1)
-    expect(streamSaves.length).toBeLessThanOrEqual(14)
-    expect(streamSaves.map(save => save.row.streamingText)).toEqual([...new Set(streamSaves.map(save => save.row.streamingText))])
-    expect(streamSaves.at(-1)!.row.streamingText).toBe(texts.at(-1))
-    // The session row never carries the messages: the first save writes the 40 stored ones once, a streaming update none and a new or changed message only itself.
-    for (const save of saves) expect(save.row.thread!.messages).toEqual([])
-    expect(saves[0]).toMatchObject({ type: 'enqueued', messages: 40 })
-    for (const save of saves.slice(1)) expect({ type: save.type, messages: save.messages <= 1, small: save.bytes < 4096 }).toEqual({ type: save.type, messages: true, small: true })
-    for (const save of streamSaves) expect(save.messages).toBe(0)
-    expect(saves.filter(save => save.type === 'message').map(save => save.messages)).toEqual([1, 1])
-    expect(saves.at(-1)!.row.messageRows).toBe(42)
-    const stored = (await runtime.repository.session(thread.id))!.session, live = runtime.coordinator.snapshot(thread.id)!
-    expect(stored).toMatchObject({ state: 'IDLE', streamingText: '', queue: [], revision: live.revision })
-    expect(stored.thread!.messages).toEqual(live.thread!.messages)
+    // Streamed text is never written: not in the run, not in the history, only the settled reply.
+    const history = writes.filter(entry => entry.file.endsWith('/moss/events.jsonl')).map(entry => entry.text.trim().split('\n').map(line => JSON.parse(line) as { type: string; index?: number; message?: { content: string } }))
+    for (const streamedOnly of texts.slice(0, -1)) expect(writes.some(entry => entry.text.includes(`${streamedOnly}"`) || entry.text.includes(`${streamedOnly}.`))).toBe(false)
+    expect(writes.filter(entry => entry.file.endsWith('/run.json')).some(entry => entry.text.includes('Moss covers'))).toBe(false)
+    expect(history.flat().filter(event => event.message?.content.includes('Moss covers')).map(event => event.message!.content)).toEqual([`${texts.at(-1)}.`])
+    // The first save appends the 40 stored messages once; later saves append only the message that is new or changed:
+    // the user message, the same message once its attachments are read, the reply.
+    expect(history[0].filter(event => event.type === 'message')).toHaveLength(40)
+    expect(history.slice(1).map(events => events.filter(event => event.type === 'message').map(event => event.index)).filter(indexes => indexes.length)).toEqual([[40], [40], [41]])
+    for (const events of history.slice(1)) expect(JSON.stringify(events).length).toBeLessThan(4096)
+    const store = runtime.store, live = runtime.coordinator.snapshot(thread.id)!
+    expect(await store.run(thread.id)).toMatchObject({ state: 'IDLE', queue: [], revision: live.revision })
+    expect((await memoryStore(files).log(thread.id)).messages).toEqual(live.thread!.messages)
   }, 40000)
 })

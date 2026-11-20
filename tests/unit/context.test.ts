@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { memoryStore } from '../memoryFiles'
 import { ContextEngine } from '../../src/backend/context/compactor'
 import { contextBreakdown, contextUsage, estimateTokens } from '../../src/backend/context/tokenMeter'
-import { AssistantRepository } from '../../src/backend/persistence/repositories'
 import { datasetFixture } from '../backendDatasetFixture'
 import type { AiChatRequest } from '../../src/types'
 
@@ -25,23 +25,23 @@ describe('context compaction', () => {
     expect(contextUsage(tooled, 10000).breakdown).toEqual(withTools)
   })
   it('compacts only older complete turns without changing visible messages', async () => {
-    const repository = new AssistantRepository(datasetFixture()), original = request(), before = structuredClone(original)
+    const repository = memoryStore(), original = request(), before = structuredClone(original)
     const summary = vi.fn(async () => 'Keep the specimen inventory and inspect the remaining ferns.')
     const engine = new ContextEngine(repository, summary)
     const result = await engine.prepare(original, 10000, true)
     expect(original).toEqual(before)
     expect(result.request.messages.slice(-8)).toEqual(before.messages.slice(-8))
     expect(result.request.messages[0]).toEqual(before.messages[0])
-    expect(await repository.get('context_checkpoints', 'moss')).toMatchObject({ messageCount: 8 })
+    expect((await repository.log('moss')).checkpoint).toMatchObject({ messageCount: 8 })
     await engine.prepare(original, 10000)
     expect(summary).toHaveBeenCalledTimes(1)
   })
   it('preserves the previous checkpoint when summarization fails or is cancelled', async () => {
-    const repository = new AssistantRepository(datasetFixture()), engine = new ContextEngine(repository, async () => { throw new Error('Provider unavailable') })
+    const repository = memoryStore(), engine = new ContextEngine(repository, async () => { throw new Error('Provider unavailable') })
     await expect(engine.prepare(request(), 10000, true)).rejects.toThrow('Provider unavailable')
-    expect(await repository.get('context_checkpoints', 'moss')).toBeNull()
+    expect((await repository.log('moss')).checkpoint).toBeNull()
     const cancellation = new AbortController(); cancellation.abort()
     await expect(engine.prepare(request(), 10000, true, cancellation.signal)).rejects.toThrow()
-    expect(await repository.get('context_checkpoints', 'moss')).toBeNull()
+    expect((await repository.log('moss')).checkpoint).toBeNull()
   })
 })

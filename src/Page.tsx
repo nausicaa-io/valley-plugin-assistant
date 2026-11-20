@@ -1022,7 +1022,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
               {attachments.map((a, i) => (
                 <div className={`assistant-attach-card${a.kind === 'image' ? ' is-image' : ''}`} role="listitem" key={a.path} title={a.fileName}>
                   {a.kind === 'image' ? <img src={assetUrlForRelPath(a.path)} alt={a.fileName} /> : <span className="assistant-attach-card-file"><Folder /><span>{a.fileName}</span></span>}
-                  <button type="button" className="assistant-attach-card-remove" title={uiText('auto.e963907dac5c')} aria-label={`${uiText('auto.e963907dac5c')}: ${a.fileName}`} onClick={() => { if (a.id) void api.backend.call('attachments.discard', { id: a.id }).catch(error => setAttachmentError(String(error))); setAttachments((list) => list.filter((_, j) => j !== i)) }}>
+                  <button type="button" className="assistant-attach-card-remove" title={uiText('auto.e963907dac5c')} aria-label={`${uiText('auto.e963907dac5c')}: ${a.fileName}`} onClick={() => { if (a.id) void api.backend.call('attachments.discard', { id: a.id, ...(draftId ? { chatId: draftId } : {}) }).catch(error => setAttachmentError(String(error))); setAttachments((list) => list.filter((_, j) => j !== i)) }}>
                     <X className="" />
                   </button>
                 </div>

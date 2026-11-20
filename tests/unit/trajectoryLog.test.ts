@@ -5,12 +5,10 @@ import { cacheHit, conversationStatistics, messageTurnFor, recordTotal, turnTota
 import { laneOf, projectTimeline, turnNumbers } from '../../src/trajectory/timeline'
 import { formatCacheHit, formatCompactDuration, formatRecordTime, messageUsageText } from '../../src/trajectory/format'
 import { countsText, modelRows, sessionRows, tokenRows } from '../../src/trajectory/ConversationStats'
-import { readTrajectory, trajectoryDetail, trajectoryDeletes, trajectorySink, trajectoryStatistics } from '../../src/backend/trajectory/store'
+import { clearTrajectory, readTrajectory, trajectoryDetail, trajectorySink, trajectoryStatistics } from '../../src/backend/trajectory/store'
 import { TrajectoryRecorder } from '../../src/backend/trajectory/recorder'
-import { SessionCoordinator } from '../../src/backend/engine/coordinator'
-import { AssistantRepository } from '../../src/backend/persistence/repositories'
-import type { TrajectoryRecord } from '../../src/trajectory/types'
-import { datasetFixture } from '../backendDatasetFixture'
+import type { StoredTrajectoryRecord, TrajectoryRecord } from '../../src/trajectory/types'
+import { memoryStore } from '../memoryFiles'
 
 const t = (key: string, params?: Record<string, string | number>) => `${key}${params ? JSON.stringify(params) : ''}`
 
@@ -202,9 +200,9 @@ describe('timeline projection', () => {
 
 describe('trajectory storage', () => {
   it('reads windows of the merged log, statistics and full details, and deletes with the conversation', async () => {
-    const data = datasetFixture(), events: unknown[] = []
+    const store = memoryStore(), events: unknown[] = []
     let now = 300
-    const recorder = new TrajectoryRecorder('fern-chat', 'run-a', trajectorySink({ data, rpc: { emit: (_event, payload) => { events.push(payload) } } }), () => now)
+    const recorder = new TrajectoryRecorder('fern-chat', 'run-a', trajectorySink({ storage: {} as never, rpc: { emit: (_event, payload) => { events.push(payload) } } }, store), () => now)
     recorder.user({ text: 'List the shade plants', attachments: 0, messageId: 'u3' })
     const step = recorder.model('fixture-model', { messages: [], tools: 1 })
     now += 10; step.firstToken(); now += 1000
@@ -213,24 +211,48 @@ describe('trajectory storage', () => {
     recorder.close('completed')
     await recorder.flush()
     const messages: AiMessage[] = [...legacy, { id: 'u3', role: 'user', content: 'List the shade plants', ts: 300 }, { role: 'assistant', content: '', toolCalls: [{ id: 'c9', name: 'command_execute', arguments: { command: 'files.search' } }], ts: 310 }, { role: 'tool', toolCallId: 'c9', content: 'y'.repeat(9000), ts: 320 }]
-    const first = await readTrajectory(data, 'fern-chat', messages, { limit: 4 })
+    const first = await readTrajectory('fern-chat', messages, { limit: 4 }, store)
     expect(first).toMatchObject({ total: 10, nextOffset: 4 })
-    const rest = await readTrajectory(data, 'fern-chat', messages, { offset: 4 })
+    const rest = await readTrajectory('fern-chat', messages, { offset: 4 }, store)
     const all = [...first.records, ...rest.records]
     expect(all.map(record => record.kind)).toEqual(['user', 'model', 'tool', 'tool', 'model', 'user', 'model', 'user', 'model', 'tool'])
     expect(all.every(record => !('detail' in record))).toBe(true)
     expect(rest.nextOffset).toBeUndefined()
     const tool = all.at(-1)!
-    expect((await trajectoryDetail(data, 'fern-chat', tool.id, messages))?.output).toHaveLength(9000)
-    expect((await trajectoryDetail(data, 'fern-chat', all[2].id, messages))?.output).toContain('Moss grows in shade.')
-    expect(await trajectoryDetail(data, 'fern-chat', 'missing', messages)).toBeNull()
-    expect(await trajectoryStatistics(data, 'fern-chat', messages)).toMatchObject({ turns: 3, steps: 7, messages: 5, totalTokens: 840, tokensPerSecond: 40, messageUsage: { u3: 840 } })
-    expect(await trajectoryDetail(data, 'fern-chat', tool.id, messages)).toMatchObject({ inputChars: 31, outputChars: 9000 })
+    expect((await trajectoryDetail('fern-chat', tool.id, messages, store))?.output).toHaveLength(9000)
+    expect((await trajectoryDetail('fern-chat', all[2].id, messages, store))?.output).toContain('Moss grows in shade.')
+    expect(await trajectoryDetail('fern-chat', 'missing', messages, store)).toBeNull()
+    expect(await trajectoryStatistics('fern-chat', messages, store)).toMatchObject({ turns: 3, steps: 7, messages: 5, totalTokens: 840, tokensPerSecond: 40, messageUsage: { u3: 840 } })
+    expect(await trajectoryDetail('fern-chat', tool.id, messages, store)).toMatchObject({ inputChars: 31, outputChars: 9000 })
     expect(events.length).toBeGreaterThan(0)
-    expect(await trajectoryDeletes(data, 'fern-chat')).toHaveLength(3)
+    await clearTrajectory('fern-chat', undefined, store)
+    expect(store.memory.tree(store.dir('fern-chat'))).toEqual([])
+    expect((await readTrajectory('fern-chat', [], {}, store)).total).toBe(0)
+  })
 
-    const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish: () => {}, project: async () => {}, run: async () => {} })
-    await coordinator.remove('fern-chat')
-    expect((await data.dataset('trajectory_records').query({ where: { conversationId: 'fern-chat' } })).rows).toEqual([])
+  it('reads only the lines appended since the last refresh of a 5,000-record trajectory', async () => {
+    const store = memoryStore(), file = store.file('fern-chat', 'trajectory.jsonl')
+    const record = (index: number): StoredTrajectoryRecord => ({ id: `fern-chat:run:${index}`, conversationId: 'fern-chat', turnId: 'run', turnStartedAt: 1000, position: index, kind: index % 2 ? 'tool' : 'model', state: 'completed', text: '', startedAt: 1000 + index, completedAt: 1001 + index, ...(index % 2 ? { name: 'files_read', callId: `c${index}` } : { model: 'fixture-model', inputTokens: 10, outputTokens: 2 }) } as StoredTrajectoryRecord)
+    await store.memory.write(file, Array.from({ length: 5000 }, (_, index) => JSON.stringify(record(index))).join('\n') + '\n')
+    const size = store.memory.files.get(file)!.length
+    store.memory.reads.count = 0; store.memory.reads.bytes = 0
+    const first = await trajectoryStatistics('fern-chat', [], store)
+    expect(first.steps).toBe(5000)
+    expect(store.memory.reads).toEqual({ count: 1, bytes: size })
+    const sink = trajectorySink({ storage: {} as never, rpc: { emit: () => {} } as never }, store)
+    // A throttled refresh after one more record reads that line only; a refresh with nothing new reads nothing.
+    store.memory.reads.count = 0; store.memory.reads.bytes = 0
+    await sink.write(record(5000))
+    const second = await trajectoryStatistics('fern-chat', [], store)
+    expect(second.steps).toBe(5001)
+    expect(store.memory.reads.bytes).toBe(0)
+    await store.memory.append(file, JSON.stringify(record(5001)) + '\n')
+    const appended = store.memory.files.get(file)!.length - size - JSON.stringify(record(5000)).length - 1
+    const third = await trajectoryStatistics('fern-chat', [], store)
+    expect(third.steps).toBe(5002)
+    expect(store.memory.reads.bytes).toBe(appended)
+    store.memory.reads.count = 0
+    await trajectoryStatistics('fern-chat', [], store)
+    expect(store.memory.reads.bytes).toBe(appended)
   })
 })

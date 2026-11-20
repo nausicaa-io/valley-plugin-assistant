@@ -1,19 +1,22 @@
 import '../backendFileFixture'
+import { memoryStore } from '../memoryFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { AttachmentExtractions } from '../../src/backend/attachments/extractions'
-import { AssistantRepository, record } from '../../src/backend/persistence/repositories'
-import { datasetFixture } from '../backendDatasetFixture'
 import { detectType } from '../../src/backend/attachments/detectType'
 describe('durable attachment extraction', () => {
   it('reuses a committed transcription on retry without calling its provider again', async () => {
-    const repository = new AssistantRepository(datasetFixture()), extract = vi.fn(async () => ({ text: 'Describe fern spores' }))
+    const repository = memoryStore(), extract = vi.fn(async () => ({ text: 'Describe fern spores' }))
     await new AttachmentExtractions(repository).read('turn:audio', 'fern', extract)
     expect(await new AttachmentExtractions(repository).read('turn:audio', 'fern', extract)).toEqual({ text: 'Describe fern spores' })
     expect(extract).toHaveBeenCalledOnce()
+    // The text is a cache: when it is gone, the finished extraction is read again rather than refused.
+    await repository.memory.remove(`${repository.base}/cache`)
+    expect(await new AttachmentExtractions(repository).read('turn:audio', 'fern', extract)).toEqual({ text: 'Describe fern spores' })
+    expect(extract).toHaveBeenCalledTimes(2)
   })
   it('refuses a blind repeat when shutdown or a persistence failure leaves the provider outcome unknown', async () => {
-    const repository = new AssistantRepository(datasetFixture()), extract = vi.fn(async () => ({ text: 'Already billed' }))
-    await repository.data.transaction([{ dataset: 'attachment_extractions', operation: 'insert', values: record('turn:audio', 'fern', 'RUNNING', { id: 'turn:audio', state: 'RUNNING' }) }])
+    const repository = memoryStore(), extract = vi.fn(async () => ({ text: 'Already billed' }))
+    await repository.append('fern', [{ type: 'extraction', extraction: { id: 'turn:audio', state: 'RUNNING' } }])
     await expect(new AttachmentExtractions(repository).read('turn:audio', 'fern', extract)).rejects.toThrow('unknown')
     expect(extract).not.toHaveBeenCalled()
   })

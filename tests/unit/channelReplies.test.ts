@@ -5,9 +5,8 @@ import { ChannelReplyService } from '../../src/backend/channels/replies'
 import { ChannelActions } from '../../src/backend/channels/actions'
 import { ChannelBus } from '../../src/backend/channels/bus'
 import { DeliveryQueue } from '../../src/backend/channels/deliveryQueue'
-import { AssistantRepository } from '../../src/backend/persistence/repositories'
 import { initBackend } from '../../src/backend/runtime'
-import { datasetFixture } from '../backendDatasetFixture'
+import { memoryChannels, memoryStore } from '../memoryFiles'
 
 beforeEach(() => initBackend({} as PluginBackendApi))
 function session(): SessionSnapshot {
@@ -16,16 +15,18 @@ function session(): SessionSnapshot {
     messages: [{ id: 'input', role: 'user', content: 'Moss' }, { id: 'output', role: 'assistant', content: 'A fern grows here.' }]
   } }
 }
-function fixture() {
-  const repository = new AssistantRepository(datasetFixture()), queue = new DeliveryQueue(repository)
+/** The conversation exists: its chat file is saved (a deleted conversation's buttons do nothing). */
+async function chats() { const store = memoryStore(); await store.writeMeta('fern', { id: 'fern', title: 'Fern', createdAt: 1, updatedAt: 1 }); return store }
+async function fixture() {
+  const repository = memoryChannels(), queue = new DeliveryQueue(repository), store = await chats()
   const dispatch = vi.fn(async (input: Parameters<ChannelBus['send']>[0]) => [`remote:${input.id}`])
   const bus = { send: (input: Parameters<ChannelBus['send']>[0]) => queue.send(input, () => dispatch(input)) }
-  return { repository, dispatch, service: new ChannelReplyService(repository, bus), bus }
+  return { repository, store, dispatch, service: new ChannelReplyService(repository, bus, () => store), bus }
 }
 
 describe('durable automatic channel replies', () => {
   it('delivers the reply that ends a turn once, as text, with its own delivery identity', async () => {
-    const { service, dispatch } = fixture(), value = session()
+    const { service, dispatch } = await fixture(), value = session()
     value.thread!.messages[0].attachmentFiles = [{ fileName: 'note.ogg', path: 'note', kind: 'audio', metadata: { media: 'voice' } }]
     const first = await service.deliver(value)
     expect(first.errors).toEqual([])
@@ -34,7 +35,7 @@ describe('durable automatic channel replies', () => {
     expect(dispatch.mock.calls[0][0]).toMatchObject({ id: 'reply:fern:output', content: { type: 'text', text: 'A fern grows here.' } })
   })
   it('binds persisted plan choices to the source sender and delivered message across repeated projections', async () => {
-    const { service, repository, dispatch } = fixture(), value = session()
+    const { service, repository, store, dispatch } = await fixture(), value = session()
     value.thread!.plan = { id: 'plan', revision: 2, artifactHash: 'artifact', instructionSnapshotId: 'instructions', status: 'review', text: 'Plan' }
     await service.deliver(value)
     await service.deliver(value)
@@ -42,7 +43,7 @@ describe('durable automatic channel replies', () => {
     const buttons = dispatch.mock.calls[1][0]
     expect(buttons.content.type).toBe('buttons')
     if (buttons.content.type !== 'buttons') throw new Error('Missing plan buttons')
-    const actions = new ChannelActions(repository), run = vi.fn(async () => {})
+    const actions = new ChannelActions(repository, () => store), run = vi.fn(async () => {})
     const actor = { channelId: 'bot', chatRef: '123', senderId: 'sender', messageId: `remote:${buttons.id}` }
     const choice = buttons.content.choices[0].value
     expect(await actions.consume(choice, { ...actor, messageId: 'another message' }, run)).toBe(false)
@@ -51,12 +52,12 @@ describe('durable automatic channel replies', () => {
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ kind: 'plan.approve', revision: 2, artifactHash: 'artifact', instructionSnapshotId: 'instructions' }), actor)
   })
   it('does not activate callbacks until their provider receipt is bound', async () => {
-    const actions = new ChannelActions(new AssistantRepository(datasetFixture()))
+    const store = await chats(), actions = new ChannelActions(memoryChannels(), () => store)
     const actor = { channelId: 'bot', chatRef: '123', senderId: 'sender' }
     const handle = await actions.issue({ kind: 'plan.refine', conversationId: 'fern', planId: 'plan', revision: 1, artifactHash: 'a', instructionSnapshotId: 'i' }, actor, true)
     const run = vi.fn(async () => {})
     expect(await actions.consume(handle, { ...actor, messageId: 'm' }, run)).toBe(false)
-    await actions.bindMessage(handle, 'm')
+    await actions.bindMessage('bot', handle, 'm')
     expect(await actions.consume(handle, { ...actor, messageId: 'm' }, run)).toBe(true)
   })
 })

@@ -3,7 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import type { ChannelMediaMetadata, MessageDestination, ChannelMediaKind } from '../../contracts/channel'
 import { openOwnedAttachment } from '../attachments'
 import { backendApi } from '../runtime'
-import type { AssistantRepository } from '../persistence/repositories'
+import type { ChannelStore } from '../persistence/channelStore'
 import type { InboundMediaJob } from './ingestionQueue'
 import { DeliveryRejected } from './deliveryQueue'
 
@@ -40,11 +40,11 @@ export async function probeLocalSticker(relativePath: string, mime: string, api:
   } finally { await api.files.release([file.handle]) }
 }
 
-export async function trustedProviderReference(repository: AssistantRepository, destination: MessageDestination, attachmentId: string, media: ChannelMediaKind): Promise<ChannelDispatchAttachment['providerReference']> {
+/** The provider's own media id for an attachment that arrived through the same connection and chat, so it is resent by reference. */
+export async function trustedProviderReference(store: ChannelStore, destination: MessageDestination, attachmentId: string, media: ChannelMediaKind): Promise<ChannelDispatchAttachment['providerReference']> {
   if (!destination.channelId || !destination.chatRef) return undefined
-  const jobs = await repository.rows<InboundMediaJob>('inbound_media_jobs', { conversationId: `channel:${destination.channelId}:${destination.chatRef}` })
-  for (const job of jobs) {
-    if (job.channelId !== destination.channelId || !['READY', 'DISPATCHING', 'COMPLETE'].includes(job.state)) continue
+  for (const job of await store.all<InboundMediaJob>(destination.channelId, 'media')) {
+    if (job.channelId !== destination.channelId || job.message.chatRef !== destination.chatRef || !['READY', 'DISPATCHING', 'COMPLETE'].includes(job.state)) continue
     const index = job.message.attachments?.findIndex(attachment => attachment.id === attachmentId) ?? -1
     const spec = index >= 0 ? job.message.media?.[index] : undefined
     if (spec?.provider === destination.kind && spec.metadata.media === media && spec.mediaId) return { channelId: job.channelId, media, id: spec.mediaId, metadata: spec.metadata }

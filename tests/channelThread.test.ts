@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
+import { channelConversationId } from '../src/backend/channels/conversation'
 import { DeliveryRejected, type OutboundDelivery } from '../src/backend/channels/deliveryQueue'
 import type { AiChatThread, ChannelMessage } from '../src/types'
 
@@ -108,7 +109,7 @@ describe('backend-owned remote conversations', () => {
     await settled(runtime, accepted.conversationId)
     await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledOnce())
     expect(channelFixture.threads.get(accepted.conversationId)).toMatchObject({ source: 'whatsapp', channelId: 'whatsapp-1', chatRef: '15550100001', channelName: 'Fungi channel' })
-    expect(await runtime.repository.get('inbound_receipts', 'inbound:whatsapp-1:wa1')).toMatchObject({ receivedAt: message.ts, providerMessageId: 'message-1' })
+    expect(await runtime.channels.store.get('whatsapp-1', 'receipt', 'inbound:whatsapp-1:wa1')).toMatchObject({ conversationId: accepted.conversationId, receivedAt: message.ts, providerMessageId: 'message-1' })
     expect(channelFixture.dispatch.mock.calls[0][0]).toMatchObject({ kind: 'whatsapp', chatRef: '15550100001' })
   })
 
@@ -128,13 +129,16 @@ describe('backend-owned remote conversations', () => {
     expect(restored.coordinator.snapshot(accepted.conversationId)?.thread?.messages).toHaveLength(2)
   })
 
-  it('keeps existing remote conversation identity and history when upgrading', async () => {
-    channelFixture.threads.set('tg-telegram-123', { id: 'tg-telegram-123', title: 'Renamed history', createdAt: 1, updatedAt: 1, source: 'telegram', channelId: 'telegram', chatRef: '123', messages: [{ id: 'old', role: 'user', content: 'Earlier context' }] })
+  it('keeps one conversation per connection and chat, with its history and renamed title, across messages', async () => {
     const { runtime } = createBackendChannelFixture()
-    const accepted = await runtime.inbound('telegram', incoming())
-    await settled(runtime, accepted.conversationId)
-    expect(accepted.conversationId).toBe('tg-telegram-123')
-    expect(channelFixture.threads.get(accepted.conversationId)).toMatchObject({ title: 'Renamed history', messages: [{ id: 'old', content: 'Earlier context' }, { content: 'hi' }, { content: 'Reply from agent.' }] })
+    const first = await runtime.inbound('telegram', incoming())
+    await settled(runtime, first.conversationId)
+    expect(first.conversationId).toBe(channelConversationId('telegram', '123'))
+    channelFixture.threads.set(first.conversationId, { ...channelFixture.threads.get(first.conversationId)!, title: 'Renamed history', titleOrigin: 'manual' })
+    const second = await runtime.inbound('telegram', incoming({ providerEventId: 'event-2', text: 'again' }))
+    await settled(runtime, second.conversationId)
+    expect(second.conversationId).toBe(first.conversationId)
+    expect(channelFixture.threads.get(first.conversationId)).toMatchObject({ title: 'Renamed history', messages: [{ content: 'hi' }, { content: 'Reply from agent.' }, { content: 'again' }, { content: 'Reply from agent.' }] })
   })
 
   it('isolates forum topics even when their chat IDs match', async () => {
@@ -153,12 +157,12 @@ describe('backend-owned remote conversations', () => {
     const accepted = await runtime.inbound('telegram', incoming())
     await settled(runtime, accepted.conversationId)
     await vi.waitFor(() => expect(emit).toHaveBeenCalledWith('delivery.error', expect.objectContaining({ conversationId: accepted.conversationId, error: expect.stringContaining('Transport unavailable') })))
-    const deliveries = await runtime.repository.rows<OutboundDelivery>('outbound_deliveries')
+    const deliveries = await runtime.channels.store.all<OutboundDelivery>('telegram', 'delivery')
     expect(deliveries).toHaveLength(1)
     expect(deliveries[0]).toMatchObject({ state: 'FAILED', content: { text: 'Reply from agent.' } })
     expect(channelFixture.threads.get(accepted.conversationId)?.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Reply from agent.' })
     expect(channelFixture.threads.get(accepted.conversationId)?.messages.at(-1)?.error).toBeUndefined()
-    await runtime.channels.retry(deliveries[0].id, accepted.conversationId)
+    await runtime.channels.retry('telegram', deliveries[0].id, accepted.conversationId)
     expect(channelFixture.infer).toHaveBeenCalledOnce()
     expect(channelFixture.dispatch).toHaveBeenCalledTimes(2)
   })

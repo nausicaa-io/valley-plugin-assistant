@@ -2,51 +2,54 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import { assertCommandOutput } from '../commandContracts'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionCoordinator, type CoordinatorPorts } from '../../src/backend/engine/coordinator'
-import { AssistantRepository } from '../../src/backend/persistence/repositories'
-import { datasetFixture } from '../backendDatasetFixture'
+import { guarded, memoryStore } from '../memoryFiles'
 import type { TurnSubmission } from '../../src/contracts/execution'
 
 const submission = (conversationId: string, id = crypto.randomUUID()): TurnSubmission => ({ id, conversationId, text: 'Inspect moss', thread: { id: conversationId, title: 'Moss', createdAt: 1, updatedAt: 1, messages: [] } })
 const until = async (test: () => boolean) => vi.waitFor(() => expect(test()).toBe(true))
-// Holds the first durable write of one session event type until released, like storage that stops answering.
-const stallSave = (data: ReturnType<typeof datasetFixture>, type: string) => {
+type Store = ReturnType<typeof memoryStore>
+// Holds the first run.json write with the given state until released, like storage that stops answering.
+const stallSave = (store: Store, state: string) => {
   let release!: () => void, hit = false
   const opened = new Promise<void>(resolve => { release = resolve })
-  const original = data.transaction.bind(data)
-  vi.spyOn(data, 'transaction').mockImplementation(async operations => {
-    if (!hit && operations.some(operation => operation.dataset === 'session_events' && !Array.isArray(operation.values) && operation.values?.state === type)) { hit = true; await opened }
-    return original(operations)
+  const original = store.memory.write
+  vi.spyOn(store.memory, 'write').mockImplementation(async (file, text) => {
+    if (!hit && file.endsWith('/run.json') && JSON.parse(text).state === state) { hit = true; await opened }
+    return original(file, text)
   })
   return { release, hit: () => hit }
 }
-const durable = async (data: ReturnType<typeof datasetFixture>, id: string) => ((await data.dataset('sessions').get({ id })) as { payload: { state: string; paused: boolean; error: string | null } } | null)?.payload
+/** The run as saved in the chat folder. */
+const durable = async (store: Store, id: string) => { const text = store.memory.text(store.file(id, 'run.json')); return text ? JSON.parse(text) as { state: string; paused: boolean; error: string | null } : null }
+/** What a restarted backend reads: a store over the same files without loaded state. */
+const reopened = (store: Store) => memoryStore(store.memory)
 
 describe('durable session coordinator', () => {
   it('retains cancelled admission identity after restart and does not resume an unadmitted turn', async () => {
-    const data = datasetFixture(), repository = new AssistantRepository(data), run = vi.fn<CoordinatorPorts['run']>(async () => {})
+    const repository = memoryStore(), run = vi.fn<CoordinatorPorts['run']>(async () => {})
     const ports = { publish: vi.fn(), project: async () => {}, run }
     const first = new SessionCoordinator(repository, ports)
     const input = { ...submission('pending-admission'), admissionPending: true }
     await first.enqueue(input)
     expect(run).not.toHaveBeenCalled()
     await first.close()
-    const restored = new SessionCoordinator(repository, ports)
+    const restored = new SessionCoordinator(reopened(repository), ports)
     try {
       await restored.restore()
       expect(restored.snapshot(input.conversationId)).toMatchObject({ state: 'FAILED', queue: [], paused: true })
-      expect((await data.dataset('turn_queue').get({ id: input.id }))?.state).toBe('REMOVED')
+      expect((await reopened(repository).log(input.conversationId)).turns.get(input.id)?.state).toBe('REMOVED')
       await restored.enqueue(input)
       expect(run).not.toHaveBeenCalled()
     } finally { await restored.close() }
   })
   it('holds recovered admitted queue entries for review instead of draining them after a fresh message', async () => {
-    const repository = new AssistantRepository(datasetFixture()), run = vi.fn<CoordinatorPorts['run']>(async () => {})
+    const repository = memoryStore(), run = vi.fn<CoordinatorPorts['run']>(async () => {})
     const ports = { publish: vi.fn(), project: async () => {}, run }
     const first = new SessionCoordinator(repository, ports), input = { ...submission('held-admission'), admissionPending: true }
     await first.enqueue(input); await first.stop(input.conversationId)
     await first.acceptAdmission(input.conversationId, input.id, { check: () => {}, step: (_stage, work) => work() })
     await first.close()
-    const restored = new SessionCoordinator(repository, ports)
+    const restored = new SessionCoordinator(reopened(repository), ports)
     try {
       await restored.restore()
       expect(restored.snapshot(input.conversationId)?.queue[0]).toMatchObject({ id: input.id, editing: true, admissionPending: false })
@@ -61,7 +64,7 @@ describe('durable session coordinator', () => {
   it('streams separate conversations simultaneously and stops only the selected conversation', async () => {
     const controlsByChat = new Map<string, Parameters<CoordinatorPorts['run']>[2]>()
     let finishFern!: () => void
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
+    const coordinator = new SessionCoordinator(memoryStore(), { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
       controlsByChat.set(session.conversationId, controls)
       await controls.state('INFERRING')
       await controls.stream(session.conversationId)
@@ -92,7 +95,7 @@ describe('durable session coordinator', () => {
     run.mockRejectedValueOnce(new Error('Provider unavailable'))
     const project = vi.fn<CoordinatorPorts['project']>(async () => {})
     project.mockImplementationOnce(async () => saved)
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), { publish: vi.fn(), project, run })
+    const coordinator = new SessionCoordinator(memoryStore(), { publish: vi.fn(), project, run })
     try {
       await coordinator.enqueue(submission('moss'))
       await until(() => project.mock.calls.length === 1)
@@ -112,7 +115,7 @@ describe('durable session coordinator', () => {
   it('releases capacity for a question and reacquires it before continuing', async () => {
     let answer!: () => void, finishOther!: () => void
     const events: string[] = []
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
+    const coordinator = new SessionCoordinator(memoryStore(), { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
       await controls.state('INFERRING')
       if (session.conversationId === 'question') {
         await controls.state('AWAITING_QUESTION')
@@ -139,7 +142,7 @@ describe('durable session coordinator', () => {
       await new Promise<void>(resolve => releases.push(resolve))
       active.delete(session.conversationId)
     } }
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), ports, 2)
+    const coordinator = new SessionCoordinator(memoryStore(), ports, 2)
     await coordinator.enqueue(submission('moss')); await coordinator.enqueue(submission('moss')); await coordinator.enqueue(submission('fern')); await coordinator.enqueue(submission('oak'))
     await until(() => releases.length === 2)
     expect(active.size).toBe(2)
@@ -149,7 +152,7 @@ describe('durable session coordinator', () => {
     await coordinator.close()
   })
   it('deduplicates submissions durably and restores interruption without replay', async () => {
-    const repository = new AssistantRepository(datasetFixture())
+    const repository = memoryStore()
     const ports: CoordinatorPorts = { publish: vi.fn(), project: async () => {}, run: async (_session, _turn, controls) => {
       await controls.state('INFERRING')
       await controls.message({ id: 'reply', role: 'assistant', content: 'Moss identified' })
@@ -162,7 +165,7 @@ describe('durable session coordinator', () => {
     await coordinator.enqueue(submission('moss'))
     await coordinator.close()
     const run = vi.fn(async () => {})
-    const restored = new SessionCoordinator(repository, { ...ports, run })
+    const restored = new SessionCoordinator(reopened(repository), { ...ports, run })
     await restored.restore()
     expect(run).not.toHaveBeenCalled()
     expect(restored.snapshot('moss')).toMatchObject({ state: 'INTERRUPTED', paused: true, queue: [{ text: 'Inspect moss' }] })
@@ -170,42 +173,46 @@ describe('durable session coordinator', () => {
     await restored.close()
   })
   it('does not dispatch a turn when its transaction fails', async () => {
-    const data = datasetFixture(), run = vi.fn(async () => {})
-    vi.spyOn(data, 'transaction').mockRejectedValueOnce(new Error('Storage unavailable'))
-    const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish: vi.fn(), project: async () => {}, run })
+    const data = memoryStore(), run = vi.fn(async () => {})
+    vi.spyOn(data.memory, 'append').mockRejectedValueOnce(new Error('Storage unavailable'))
+    const coordinator = new SessionCoordinator(data, { publish: vi.fn(), project: async () => {}, run })
     await expect(coordinator.enqueue(submission('moss'))).rejects.toThrow('Storage unavailable')
     expect(run).not.toHaveBeenCalled()
     expect(coordinator.snapshot('moss')).toBeNull()
     await coordinator.close()
   })
-  it('restores sessions in small pages', async () => {
-    const data = datasetFixture()
-    const first = new SessionCoordinator(new AssistantRepository(data), { publish: vi.fn(), project: async () => {}, run: async () => {} })
+  it('reads only the chats whose run was not settled when it starts', async () => {
+    const store = memoryStore()
+    const first = new SessionCoordinator(store, { publish: vi.fn(), project: async () => {}, run: async () => {} })
     for (let index = 0; index < 45; index++) { const input = submission(`moss-${index}`); await first.enqueue(input); await first.waitForTurn(input.conversationId, input.id) }
+    const busy = submission('busy'); await first.enqueue({ ...busy, admissionPending: true })
     await first.close()
-    const limits: Array<number | undefined> = []
-    const counted = { ...data, dataset: ((name: string) => { const dataset = data.dataset(name); return name === 'sessions' ? { ...dataset, query: (options?: Parameters<typeof dataset.query>[0]) => { limits.push(options?.limit); return dataset.query(options) } } : dataset }) as typeof data.dataset }
-    const restored = new SessionCoordinator(new AssistantRepository(counted), { publish: vi.fn(), project: async () => {}, run: async () => {} })
+    const files = reopened(store), read = vi.spyOn(files.memory, 'read'), readFrom = vi.spyOn(files.memory, 'readFrom')
+    const restored = new SessionCoordinator(files, { publish: vi.fn(), project: async () => {}, run: async () => {} })
     await restored.restore()
-    expect(limits).toEqual([20, 20, 20])
-    expect(restored.snapshot('moss-44')).toMatchObject({ state: 'IDLE' })
+    // Only the chat that was not settled is read; nothing of the 45 settled ones.
+    const chats = new Set([...read.mock.calls, ...readFrom.mock.calls].map(([file]) => file.split('/chats/')[1]?.split('/')[0]))
+    expect(chats).toEqual(new Set(['busy']))
+    expect(restored.snapshot('busy')).toMatchObject({ state: 'FAILED' })
+    expect(restored.snapshot('moss-44')).toBeNull()
+    expect(await restored.load('moss-44')).toMatchObject({ state: 'IDLE' })
     await restored.close()
   })
   it('restores settled conversations without their messages and reads them back before any use or write', async () => {
-    const data = datasetFixture()
+    const data = memoryStore()
     const ports = { publish: vi.fn(), project: vi.fn<CoordinatorPorts['project']>(async () => {}), run: async (_session: unknown, _turn: unknown, controls: { message(message: { role: 'assistant'; content: string }): Promise<void> }) => { await controls.message({ role: 'assistant', content: 'Moss reply' }) } }
-    const first = new SessionCoordinator(new AssistantRepository(data), ports)
+    const first = new SessionCoordinator(data, ports)
     for (const id of ['moss', 'lichen', 'fern', 'reed']) { const input = submission(id); await first.enqueue(input); await first.waitForTurn(id, input.id) }
     await first.close()
     ports.project.mockClear()
-    const restored = new SessionCoordinator(new AssistantRepository(data), ports)
+    const restored = new SessionCoordinator(reopened(data), ports)
     await restored.restore()
-    expect(ports.project).toHaveBeenCalledTimes(4)
-    expect(restored.snapshot('moss')).toMatchObject({ state: 'IDLE' })
-    expect(restored.snapshot('moss')?.thread).toBeUndefined()
+    // Settled chats have nothing to recover: none is read or projected at start, each is read on first use.
+    expect(ports.project).not.toHaveBeenCalled()
+    expect(restored.snapshot('moss')).toBeNull()
     expect((await restored.load('moss'))?.thread?.messages).toMatchObject([{ content: 'Moss reply' }])
-    await restored.stop('lichen')
-    expect((await new AssistantRepository(data).session('lichen'))?.session.thread?.messages).toHaveLength(1)
+    await restored.load('lichen'); await restored.stop('lichen')
+    expect((await reopened(data).log('lichen')).messages).toHaveLength(1)
     await restored.change('fern', async thread => { thread.title = 'Fern'; return {} })
     expect(restored.snapshot('fern')?.thread).toMatchObject({ title: 'Fern', messages: [{ content: 'Moss reply' }] })
     const next = submission('reed')
@@ -213,48 +220,44 @@ describe('durable session coordinator', () => {
     expect((await restored.waitForTurn('reed', next.id)).thread?.messages).toHaveLength(2)
     await restored.close()
   })
-  it('keeps a conversation stored before the message split and moves its messages to rows on its next save', async () => {
-    const data = datasetFixture()
+  it('appends only the messages that changed and replays the history the same way', async () => {
+    const store = memoryStore()
     const messages = Array.from({ length: 300 }, (_, index) => ({ id: `moss-${index}`, role: index % 2 ? 'assistant' as const : 'user' as const, content: `Moss plot ${index} `.padEnd(2000, 'lichen ') }))
-    const legacy = { conversationId: 'moss', revision: 7, state: 'IDLE', runId: null, streamingText: '', queue: [], paused: false, error: null, context: null, thread: { id: 'moss', title: 'Moss', createdAt: 1, updatedAt: 1, messages } }
-    await data.dataset('sessions').insert({ id: 'moss', conversationId: 'moss', state: 'IDLE', revision: 7, payload: structuredClone(legacy), updatedAt: 1 })
-    const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish: vi.fn(), project: async () => {}, run: async () => {} })
-    await coordinator.restore()
-    expect((await coordinator.load('moss'))?.thread?.messages).toEqual(messages)
-    const writes: Array<{ dataset: string; operation: string }> = []
-    const transaction = data.transaction.bind(data)
-    vi.spyOn(data, 'transaction').mockImplementation(async operations => { writes.push(...operations); return transaction(operations) })
+    const coordinator = new SessionCoordinator(store, { publish: vi.fn(), project: async () => {}, run: async () => {} })
+    await coordinator.initialize({ id: 'moss', title: 'Moss', createdAt: 1, updatedAt: 1, messages })
+    const appends: string[] = []
+    const append = store.memory.append
+    vi.spyOn(store.memory, 'append').mockImplementation(async (file, text) => { appends.push(text); return append(file, text) })
     await coordinator.change('moss', async thread => { thread.messages[299].content = 'Moss plot 299 revised'; return {} })
-    expect(writes.filter(write => write.dataset === 'session_messages')).toHaveLength(300)
-    expect((await data.dataset('sessions').get({ id: 'moss' }))!.payload).toMatchObject({ messageRows: 300, thread: { messages: [] } })
-    writes.length = 0
+    const events = () => appends.flatMap(text => text.trim().split('\n').map(line => JSON.parse(line) as { type: string; index?: number; length?: number }))
+    expect(events().map(event => [event.type, event.index])).toEqual([['message', 299]])
+    appends.length = 0
     await coordinator.change('moss', async thread => { thread.messages.splice(298, 2); thread.messages.push({ id: 'fern', role: 'user', content: 'Fern' }); return {} })
-    expect(writes.filter(write => write.dataset === 'session_messages').map(write => write.operation)).toEqual(['upsert', 'delete'])
-    const stored = await new AssistantRepository(data).session('moss')
-    expect(stored!.session.thread!.messages).toEqual([...messages.slice(0, 298), { id: 'fern', role: 'user', content: 'Fern' }])
-    expect(stored!.session).toEqual(coordinator.snapshot('moss'))
-    await coordinator.remove('moss')
-    expect(await data.dataset('session_messages').count({ conversationId: 'moss' })).toBe(0)
+    expect(events().map(event => [event.type, event.index ?? event.length])).toEqual([['truncate', 299], ['message', 298]])
+    const replayed = await reopened(store).log('moss')
+    expect(replayed.messages).toEqual([...messages.slice(0, 298), { id: 'fern', role: 'user', content: 'Fern' }])
+    expect((await reopened(store).run('moss'))?.revision).toBe(coordinator.snapshot('moss')?.revision)
     await coordinator.close()
   })
   it('rolls a failed change back to the stored session', async () => {
-    const data = datasetFixture()
-    const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish: vi.fn(), project: async () => {}, run: async (_session, _turn, controls) => { await controls.message({ role: 'assistant', content: 'Moss reply' }) } })
+    const data = memoryStore()
+    const coordinator = new SessionCoordinator(data, { publish: vi.fn(), project: async () => {}, run: async (_session, _turn, controls) => { await controls.message({ role: 'assistant', content: 'Moss reply' }) } })
     const input = submission('moss')
     await coordinator.enqueue(input)
     await coordinator.waitForTurn(input.conversationId, input.id)
-    vi.spyOn(data, 'transaction').mockRejectedValueOnce(new Error('Storage unavailable'))
+    vi.spyOn(data.memory, 'write').mockRejectedValueOnce(new Error('Storage unavailable'))
     await expect(coordinator.change('moss', async thread => { thread.title = 'Lichen'; return {} })).rejects.toThrow('Storage unavailable')
     expect(coordinator.snapshot('moss')).toMatchObject({ state: 'IDLE', thread: { title: 'Moss', messages: [{ content: 'Moss reply' }] } })
-    expect(coordinator.snapshot('moss')).toEqual((await durable(data, 'moss')) && (await new AssistantRepository(data).session('moss'))!.session)
+    expect((await reopened(data).meta('moss'))?.title).toBe('Moss')
+    expect(coordinator.snapshot('moss')?.revision).toBe((await durable(data, 'moss')) && (await reopened(data).run('moss'))!.revision)
     await coordinator.close()
   })
   it('keeps each submitted owner until its final projection and reports committed completion after a late cancel', async () => {
-    const data = datasetFixture(), background = datasetFixture()
-    const backgroundWrite = vi.spyOn(background, 'transaction')
-    const owner = { data } as PluginBackendOperationContext['api']
+    const background = memoryStore()
+    const owner = { files: background.memory } as unknown as PluginBackendOperationContext['api']
+    const backgroundWrite = vi.spyOn(background, 'commit')
     let finish!: () => void, publish!: () => void
-    const coordinator = new SessionCoordinator(new AssistantRepository(background), { publish: vi.fn(), run: async (_session, _turn, controls) => {
+    const coordinator = new SessionCoordinator(background, { publish: vi.fn(), run: async (_session, _turn, controls) => {
       expect(controls.api).toBe(owner)
       await new Promise<void>(resolve => { finish = resolve })
       await controls.message({ role: 'assistant', content: 'Committed reply' })
@@ -273,13 +276,12 @@ describe('durable session coordinator', () => {
   })
 
   it('rejects revoked late commits without ambient fallback while another operation completes', async () => {
-    const data = datasetFixture(), background = datasetFixture()
-    const backgroundWrite = vi.spyOn(background, 'transaction')
+    const background = memoryStore()
+    const backgroundWrite = vi.spyOn(background, 'commit')
     let revoked = false, release!: () => void
-    const scopedWrite = vi.fn<typeof data.transaction>(async operations => { if (revoked) throw new Error('Operation revoked'); return data.transaction(operations) })
-    const owner = { data: { ...data, transaction: scopedWrite } } as unknown as PluginBackendOperationContext['api']
-    const other = { data } as PluginBackendOperationContext['api']
-    const coordinator = new SessionCoordinator(new AssistantRepository(background), { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
+    const owner = { files: guarded(background.memory, () => revoked ? new Error('Operation revoked') : undefined) } as unknown as PluginBackendOperationContext['api']
+    const other = { files: background.memory } as unknown as PluginBackendOperationContext['api']
+    const coordinator = new SessionCoordinator(background, { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
       if (session.conversationId === 'revoked') {
         expect(controls.api).toBe(owner)
         await new Promise<void>(resolve => { release = resolve })
@@ -299,11 +301,11 @@ describe('durable session coordinator', () => {
   })
 
   it('joins a cancelled run before rejecting, records it interrupted and never commits its late message', async () => {
-    const controller = new AbortController(), data = datasetFixture(), background = datasetFixture()
-    const fallback = vi.spyOn(background, 'transaction')
-    const owner = { data: { ...data, transaction: async (...args: Parameters<typeof data.transaction>) => { controller.signal.throwIfAborted(); return data.transaction(...args) } } } as unknown as PluginBackendOperationContext['api']
+    const controller = new AbortController(), background = memoryStore()
+    const fallback = vi.spyOn(background.memory, 'append')
+    const owner = { files: guarded(background.memory, () => controller.signal.aborted ? new Error('Operation cancelled') : undefined) } as unknown as PluginBackendOperationContext['api']
     let started = false, joined = false
-    const coordinator = new SessionCoordinator(new AssistantRepository(background), { publish: vi.fn(), project: async () => { joined = true }, run: async (_session, _turn, controls) => {
+    const coordinator = new SessionCoordinator(background, { publish: vi.fn(), project: async () => { joined = true }, run: async (_session, _turn, controls) => {
       started = true
       await new Promise<void>(resolve => controls.signal.addEventListener('abort', () => resolve(), { once: true }))
       await controls.message({ role: 'assistant', content: 'Rejected after cancellation' })
@@ -315,7 +317,7 @@ describe('durable session coordinator', () => {
     await expect(result).rejects.toThrow('Caller cancelled')
     expect(joined).toBe(true)
     expect(coordinator.snapshot(input.conversationId)?.thread?.messages).toEqual([])
-    // The caller's operation is closed, so only the background repository can record the interruption; otherwise the chat stays PREPARING with a current turn nothing runs.
+    // The caller's operation is closed, so only the backend's own store can record the interruption; otherwise the chat stays PREPARING with a current turn nothing runs.
     expect(coordinator.snapshot(input.conversationId)).toMatchObject({ state: 'INTERRUPTED', error: null })
     expect(await durable(background, input.conversationId)).toMatchObject({ state: 'INTERRUPTED' })
     expect(JSON.stringify(fallback.mock.calls)).not.toContain('Rejected after cancellation')
@@ -331,7 +333,7 @@ describe('durable session coordinator', () => {
   ])('$name', async ({ tool, rewrite, calls }) => {
     const controller = new AbortController()
     let streaming = false
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), { publish: vi.fn(), project: async () => {}, run: async (_session, turn, controls) => {
+    const coordinator = new SessionCoordinator(memoryStore(), { publish: vi.fn(), project: async () => {}, run: async (_session, turn, controls) => {
       await controls.message({ id: turn!.id, role: 'user', content: turn!.text })
       if (rewrite) await controls.update(thread => { thread.messages[0] = { ...thread.messages[0], content: `${turn!.text}\n` } })
       await controls.state('INFERRING')
@@ -362,7 +364,7 @@ describe('durable session coordinator', () => {
 
   it('resumes a stopped turn and steers a running one to known completed snapshots instead of interrupted failures', async () => {
     let calls = 0, settle: (() => void) | undefined
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), { publish: vi.fn(), project: async (session) => { if (session.state === 'INTERRUPTED' || session.state === 'QUEUED') await new Promise<void>(resolve => { settle = resolve }) }, run: async (_session, turn, controls) => {
+    const coordinator = new SessionCoordinator(memoryStore(), { publish: vi.fn(), project: async (session) => { if (session.state === 'INTERRUPTED' || session.state === 'QUEUED') await new Promise<void>(resolve => { settle = resolve }) }, run: async (_session, turn, controls) => {
       const call = ++calls
       if (call === 1 || call === 3) await new Promise<void>((_resolve, reject) => controls.signal.addEventListener('abort', () => reject(new Error('Execution interrupted')), { once: true }))
       await controls.message({ role: 'assistant', content: `Reply ${call} ${turn?.text ?? 'continued'}` })
@@ -387,9 +389,9 @@ describe('durable session coordinator', () => {
 
   describe('stop, failure and queue recovery (4.8)', () => {
     it('a stalled start save never holds the chat, sends nothing, and Continue runs the turn once', async () => {
-      const data = datasetFixture(), run = vi.fn<CoordinatorPorts['run']>(async () => {}), publish = vi.fn()
-      const stalled = stallSave(data, 'started')
-      const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish, project: async () => {}, run }, 4, 50)
+      const data = memoryStore(), run = vi.fn<CoordinatorPorts['run']>(async () => {}), publish = vi.fn()
+      const stalled = stallSave(data, 'PREPARING')
+      const coordinator = new SessionCoordinator(data, { publish, project: async () => {}, run }, 4, 50)
       const input = submission('stalled-start')
       try {
         await coordinator.enqueue(input)
@@ -405,9 +407,9 @@ describe('durable session coordinator', () => {
       } finally { await coordinator.close() }
     })
     it('a stalled final save keeps the reply, frees the chat, and the late save stands as done', async () => {
-      const data = datasetFixture(), publish = vi.fn()
-      const stalled = stallSave(data, 'finished')
-      const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish, project: async () => {}, run: async (_session, _turn, controls) => {
+      const data = memoryStore(), publish = vi.fn()
+      const stalled = stallSave(data, 'IDLE')
+      const coordinator = new SessionCoordinator(data, { publish, project: async () => {}, run: async (_session, _turn, controls) => {
         await controls.state('INFERRING')
         await controls.message({ id: 'reply', role: 'assistant', content: 'Moss identified' })
       } }, 4, 50)
@@ -422,8 +424,8 @@ describe('durable session coordinator', () => {
       } finally { await coordinator.close() }
     })
     it('Stop answers within the bound while a save is stalled, and the next message runs exactly once', async () => {
-      const data = datasetFixture(), publish = vi.fn(), calls: string[] = []
-      const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish, project: async () => {}, run: async (session, turn, controls) => {
+      const data = memoryStore(), publish = vi.fn(), calls: string[] = []
+      const coordinator = new SessionCoordinator(data, { publish, project: async () => {}, run: async (session, turn, controls) => {
         calls.push((turn ?? session.currentTurn)!.text)
         await controls.state('INFERRING')
         if (calls.length === 1) await controls.stream('Looking at the moss')
@@ -431,7 +433,8 @@ describe('durable session coordinator', () => {
         await controls.message({ role: 'assistant', content: `Reply to ${(turn ?? session.currentTurn)!.text}` })
       } }, 4, 50)
       const input = submission('stalled-stop')
-      const stalled = stallSave(data, 'stream')
+      // Streamed text is never saved; the save that stalls is the state change before it.
+      const stalled = stallSave(data, 'INFERRING')
       try {
         await coordinator.enqueue(input)
         await until(stalled.hit)
@@ -449,8 +452,8 @@ describe('durable session coordinator', () => {
       } finally { await coordinator.close() }
     })
     it('Stop before admission dispatches nothing, and the next message after a provider failure runs exactly once', async () => {
-      const data = datasetFixture(), calls: string[] = []
-      const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish: vi.fn(), project: async () => {}, run: async (session, turn) => {
+      const data = memoryStore(), calls: string[] = []
+      const coordinator = new SessionCoordinator(data, { publish: vi.fn(), project: async () => {}, run: async (session, turn) => {
         const text = (turn ?? session.currentTurn)!.text
         calls.push(text)
         if (text === 'Inspect moss') throw new Error('Provider returned HTTP 500')
@@ -471,7 +474,7 @@ describe('durable session coordinator', () => {
       } finally { await coordinator.close() }
     })
     it('a restored queue holds earlier and expired answers instead of replaying them', async () => {
-      const repository = new AssistantRepository(datasetFixture())
+      const repository = memoryStore()
       const first = new SessionCoordinator(repository, { publish: vi.fn(), project: async () => {}, run: async (_session, _turn, controls) => {
         await controls.state('INFERRING')
         await new Promise<void>(resolve => controls.signal.addEventListener('abort', () => resolve(), { once: true }))
@@ -482,7 +485,7 @@ describe('durable session coordinator', () => {
       await first.enqueue(answer)
       await first.close()
       const run = vi.fn<CoordinatorPorts['run']>(async () => {})
-      const restored = new SessionCoordinator(repository, { publish: vi.fn(), project: async () => {}, run })
+      const restored = new SessionCoordinator(reopened(repository), { publish: vi.fn(), project: async () => {}, run })
       try {
         await restored.restore()
         await new Promise(resolve => setTimeout(resolve, 20))
@@ -494,9 +497,9 @@ describe('durable session coordinator', () => {
 
   describe('terminal-waiting callers (4.10)', () => {
     it("withdraws a cancelled caller's queued turn at once, so it never runs later", async () => {
-      const data = datasetFixture(), calls: string[] = []
+      const data = memoryStore(), calls: string[] = []
       let release: (() => void) | undefined
-      const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish: vi.fn(), project: async () => {}, run: async (session, turn) => {
+      const coordinator = new SessionCoordinator(data, { publish: vi.fn(), project: async () => {}, run: async (session, turn) => {
         const text = (turn ?? session.currentTurn)!.text
         calls.push(text)
         if (text === 'First') await new Promise<void>(resolve => { release = resolve })
@@ -510,7 +513,7 @@ describe('durable session coordinator', () => {
         controller.abort(new Error('Caller cancelled'))
         await expect(waiting).rejects.toThrow('Caller cancelled')
         expect(coordinator.snapshot('withdraw')?.queue).toEqual([])
-        expect((await data.dataset('turn_queue').get({ id: second.id }))?.state).toBe('REMOVED')
+        expect((await data.log('withdraw')).turns.get(second.id)?.state).toBe('REMOVED')
         release!()
         await coordinator.waitForTurn('withdraw', first.id)
         expect(calls).toEqual(['First'])

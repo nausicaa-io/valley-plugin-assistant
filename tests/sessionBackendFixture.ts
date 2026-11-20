@@ -1,8 +1,7 @@
 import { vi } from 'vitest'
 import { SessionCoordinator, type CoordinatorPorts } from '../src/backend/engine/coordinator'
-import { AssistantRepository } from '../src/backend/persistence/repositories'
 import type { SessionSnapshot, TurnSubmission } from '../src/contracts/execution'
-import { datasetFixture } from './backendDatasetFixture'
+import { memoryStore } from './memoryFiles'
 import { createMockValleyApi, type MockOptions } from './mock'
 import { encodePluginBackendOperationValue } from '@valley/plugin-sdk/pluginBackendOperations'
 
@@ -14,7 +13,7 @@ export function deferred() {
 
 export function sessionBackendFixture(options: MockOptions = {}) {
   const mock = createMockValleyApi(options)
-  const data = datasetFixture(), repository = new AssistantRepository(data)
+  const store = memoryStore()
   const listeners = new Set<(value: unknown) => void>()
   const gates: Array<ReturnType<typeof deferred>> = []
   const model = vi.fn<CoordinatorPorts['run']>(async () => {})
@@ -32,7 +31,7 @@ export function sessionBackendFixture(options: MockOptions = {}) {
       await model(session, turn, controls)
     }
   }
-  let coordinator = new SessionCoordinator(repository, ports)
+  let coordinator = new SessionCoordinator(store, ports)
   const originalCall = mock.api.backend.call, originalOn = mock.api.backend.on
   const approval = vi.fn(async (_input: unknown) => {})
   const call = vi.fn(async (method: string, raw: unknown) => {
@@ -65,11 +64,13 @@ export function sessionBackendFixture(options: MockOptions = {}) {
     mock.api.assistant[method] = async id => { await coordinator.remove(id); return original(id) }
   }
   return {
-    ...mock, data, repository, model, project, persist, call, approval,
+    ...mock, store, model, project, persist, call, approval,
     get coordinator() { return coordinator },
     get listenerCount() { return listeners.size },
     gate() { const gate = deferred(); gates.push(gate); return gate },
-    async restore() { coordinator = new SessionCoordinator(repository, ports); await coordinator.restore() },
+    /** What the chat folder holds: its run, its messages and its records. */
+    async durable(id: string) { const log = await store.log(id); return { run: await store.run(id), meta: await store.meta(id), messages: log.messages, turns: log.turns } },
+    async restore() { store.cache.logs.clear(); store.cache.metas.clear(); store.cache.runs.clear(); coordinator = new SessionCoordinator(store, ports); await coordinator.restore() },
     async cleanup() { gates.forEach(gate => gate.resolve()); await coordinator.close() }
   }
 }

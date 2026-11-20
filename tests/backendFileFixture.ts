@@ -1,6 +1,7 @@
 import { beforeEach, vi } from 'vitest'
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { datasetFixture } from './backendDatasetFixture'
+import { memoryFiles } from './memoryFiles'
 import { initBackend } from '../src/backend/runtime'
 import { promises as files } from 'node:fs'
 import { dirname } from 'node:path'
@@ -42,6 +43,11 @@ vi.mock('../src/backend/filesystem', async (original) => {
     stat: (file: string) => fs.stat(file),
     lstat: (file: string) => fs.lstat(file),
     storageLocation: async (file: string) => ({ handle: 'fixture-storage', path: file }),
+    readFrom: async (file: string, offset: number) => {
+      const bytes = await fs.readFile(file).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error })
+      if (!bytes) return null
+      return { text: offset < bytes.length ? bytes.subarray(offset).toString('utf8') : '', end: bytes.length }
+    },
     documentLocation: async (file: string) => ({ handle: 'fixture-document', path: file }),
     atomicWriteFile: async (file: string, content: string) => {
       await fs.mkdir(path.dirname(file), { recursive: true })
@@ -52,6 +58,18 @@ vi.mock('../src/backend/filesystem', async (original) => {
   }
 })
 
+// The managed realm `/realm` of the backend lives in memory files; a test's own temporary root is a real folder.
+const realmFiles = vi.hoisted(() => ({ current: undefined as unknown as import('../src/backend/persistence/files').StoreFiles }))
+vi.mock('../src/backend/persistence/files', async original => {
+  const actual = await original<typeof import('../src/backend/persistence/files')>()
+  const routed = (api: Parameters<typeof actual.hostFiles>[0]): import('../src/backend/persistence/files').StoreFiles => {
+    const disk = actual.hostFiles(api), pick = (file: string) => file === '/realm' || file.startsWith('/realm/') ? realmFiles.current : disk
+    return { read: file => pick(file).read(file), readFrom: (file, offset) => pick(file).readFrom(file, offset), write: (file, text) => pick(file).write(file, text), append: (file, text) => pick(file).append(file, text), list: dir => pick(dir).list(dir), stat: file => pick(file).stat(file), move: (from, to) => pick(from).move(from, to), remove: target => pick(target).remove(target) }
+  }
+  return { ...actual, hostFiles: routed }
+})
+export const realm = () => realmFiles.current as ReturnType<typeof memoryFiles>
+
 vi.mock('../src/backend/channels/network', () => ({ telegramFetch: (...args: Parameters<typeof fetch>) => fetch(...args), uploadFile: vi.fn() }))
 
 
@@ -61,6 +79,7 @@ export const discoveredModels = vi.fn()
 export const cancelDiscovery = vi.fn()
 
 beforeEach(() => {
+  realmFiles.current = memoryFiles()
   discoveredModels.mockResolvedValue([])
   cancelDiscovery.mockResolvedValue(true)
   sharedConnections.mockResolvedValue([

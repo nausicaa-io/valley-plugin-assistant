@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { TrajectoryRecorder, schemaId, type TrajectorySink } from '../../src/backend/trajectory/recorder'
-import { trajectoryDeletes, trajectoryDetail, trajectorySink } from '../../src/backend/trajectory/store'
+import { clearTrajectory, trajectoryDetail, trajectorySink } from '../../src/backend/trajectory/store'
+import { memoryStore } from '../memoryFiles'
 import type { AiMessage, AiToolDef } from '../../src/types'
 import type { StoredTrajectoryRecord, TrajectoryToolSchema } from '../../src/trajectory/types'
 
@@ -52,15 +53,8 @@ describe('trajectory tool schemas', () => {
   })
 
   it('serves a tool call its definition and a model step its tool names, and deletes both with the conversation', async () => {
-    const datasets = new Map<string, Map<string, Record<string, unknown>>>()
-    const table = (name: string) => { if (!datasets.has(name)) datasets.set(name, new Map()); return datasets.get(name)! }
-    const data = {
-      dataset: (name: string) => ({
-        upsert: async (values: Record<string, unknown> | Record<string, unknown>[]) => { for (const value of [values].flat()) table(name).set(String(value.id), value); return {} },
-        query: async (query: { where?: Record<string, unknown>; select?: string[] }) => ({ rows: [...table(name).values()].filter(row => Object.entries(query.where ?? {}).every(([key, value]) => row[key] === value)) })
-      })
-    } as unknown as Parameters<typeof trajectorySink>[0]['data']
-    const sink = trajectorySink({ data, rpc: { emit: () => {} } as unknown as Parameters<typeof trajectorySink>[0]['rpc'] })
+    const store = memoryStore()
+    const sink = trajectorySink({ storage: {} as never, rpc: { emit: () => {} } as unknown as Parameters<typeof trajectorySink>[0]['rpc'] }, store)
     const recorder = new TrajectoryRecorder('fern-chat', 'run-1', sink, () => 1000)
     recorder.user({ text: 'Read the fern note', attachments: 0, messageId: 'u1' })
     recorder.model('fixture-model', { messages: [], tools: 2, definitions: [write, read] }).finish({ text: '', callIds: ['k1'] })
@@ -68,17 +62,19 @@ describe('trajectory tool schemas', () => {
     recorder.close('completed')
     await recorder.flush()
     const messages: AiMessage[] = [{ role: 'user', content: 'Read the fern note', id: 'u1', ts: 1000 }, { role: 'assistant', content: '', toolCalls: [{ id: 'k1', name: 'files_read', arguments: { path: 'fern.md' } }] }, { role: 'tool', toolCallId: 'k1', name: 'files_read', content: 'fern text' }]
-    const tool = await trajectoryDetail(data, 'fern-chat', 'fern-chat:run-1:2', messages)
+    const tool = await trajectoryDetail('fern-chat', 'fern-chat:run-1:2', messages, store)
     expect(JSON.parse(tool?.schema ?? '{}')).toEqual({ name: 'files_read', description: 'Read a realm file.', parameters: read.parameters })
     expect(tool?.output).toBe('fern text')
-    const model = await trajectoryDetail(data, 'fern-chat', 'fern-chat:run-1:1', messages)
+    const model = await trajectoryDetail('fern-chat', 'fern-chat:run-1:1', messages, store)
     expect(model?.tools).toEqual(['files_read', 'files_write'])
     expect(model).not.toHaveProperty('schema')
-    const user = await trajectoryDetail(data, 'fern-chat', 'fern-chat:run-1:0', messages)
+    const user = await trajectoryDetail('fern-chat', 'fern-chat:run-1:0', messages, store)
     expect(user).not.toHaveProperty('schema')
     expect(user).not.toHaveProperty('tools')
-    const deletes = await trajectoryDeletes(data, 'fern-chat')
-    expect(deletes.filter(operation => operation.dataset === 'trajectory_schemas')).toHaveLength(2)
-    expect(deletes.filter(operation => operation.dataset === 'trajectory_records')).toHaveLength(3)
+    // Each definition is stored once, in the chat's tool-schemas.json; the records are lines of its trajectory.jsonl.
+    expect(Object.keys(JSON.parse(store.memory.text(store.file('fern-chat', 'tool-schemas.json'))!))).toHaveLength(2)
+    expect(new Set(store.memory.text(store.file('fern-chat', 'trajectory.jsonl'))!.trim().split('\n').map(line => JSON.parse(line).id)).size).toBe(3)
+    await clearTrajectory('fern-chat', undefined, store)
+    expect(store.memory.tree(store.dir('fern-chat'))).toEqual([])
   })
 })

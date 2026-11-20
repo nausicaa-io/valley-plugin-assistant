@@ -9377,30 +9377,21 @@
   },
   "storageInventory": [
     {
-      "id": "chats",
-      "kind": "directory",
+      "id": "settings.md",
+      "kind": "files",
       "store": "durable",
       "location": {
         "area": "metadata",
-        "path": "plugins/data/assistant/chats"
+        "path": "plugins/data/assistant/settings.md"
       }
     },
     {
-      "id": "channels",
+      "id": "instructions",
       "kind": "directory",
       "store": "durable",
       "location": {
         "area": "metadata",
-        "path": "plugins/data/assistant/channels"
-      }
-    },
-    {
-      "id": "attachment",
-      "kind": "directory",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/attachment"
+        "path": "plugins/data/assistant/instructions"
       }
     },
     {
@@ -9413,39 +9404,57 @@
       }
     },
     {
-      "id": "rules",
+      "id": "projects",
       "kind": "directory",
       "store": "durable",
       "location": {
         "area": "metadata",
-        "path": "plugins/data/assistant/rules"
+        "path": "plugins/data/assistant/projects"
       }
     },
     {
-      "id": "toolbox",
+      "id": "config",
       "kind": "directory",
       "store": "durable",
       "location": {
         "area": "metadata",
-        "path": "plugins/data/assistant/toolbox"
+        "path": "plugins/data/assistant/config"
       }
     },
     {
-      "id": "commands.json",
-      "kind": "files",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/commands.json"
-      }
-    },
-    {
-      "id": "harnesses",
+      "id": "channels",
       "kind": "directory",
       "store": "durable",
       "location": {
         "area": "metadata",
-        "path": "plugins/data/assistant/harnesses"
+        "path": "plugins/data/assistant/channels"
+      }
+    },
+    {
+      "id": "chats",
+      "kind": "directory",
+      "store": "durable",
+      "location": {
+        "area": "metadata",
+        "path": "plugins/data/assistant/chats"
+      }
+    },
+    {
+      "id": "plans",
+      "kind": "directory",
+      "store": "durable",
+      "location": {
+        "area": "metadata",
+        "path": "plugins/data/assistant/plans"
+      }
+    },
+    {
+      "id": "state",
+      "kind": "directory",
+      "store": "durable",
+      "location": {
+        "area": "metadata",
+        "path": "plugins/data/assistant/state"
       }
     },
     {
@@ -9458,130 +9467,26 @@
       }
     },
     {
-      "id": "README.md",
-      "kind": "files",
+      "id": "harnesses",
+      "kind": "directory",
       "store": "durable",
       "location": {
         "area": "metadata",
-        "path": "plugins/data/assistant/README.md"
+        "path": "plugins/data/assistant/harnesses"
+      }
+    },
+    {
+      "id": "cache",
+      "kind": "directory",
+      "store": "cache",
+      "backup": false,
+      "location": {
+        "area": "metadata",
+        "path": "plugins/data/assistant/cache"
       }
     }
   ],
   "datasets": [
-    {
-      "id": "attachments",
-      "store": "durable",
-      "version": 1,
-      "title": "Attachments",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "path": {
-          "type": "text"
-        },
-        "fileName": {
-          "type": "text"
-        },
-        "mime": {
-          "type": "text"
-        },
-        "kind": {
-          "type": "text"
-        },
-        "owned": {
-          "type": "boolean"
-        },
-        "sha256": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "createdAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "attachment_refs",
-      "store": "durable",
-      "version": 1,
-      "title": "Attachment Refs",
-      "primaryKey": [
-        "attachmentId",
-        "chatId"
-      ],
-      "columns": {
-        "attachmentId": {
-          "type": "text"
-        },
-        "chatId": {
-          "type": "text"
-        }
-      }
-    },
-    {
-      "id": "chat_cleanup",
-      "store": "durable",
-      "version": 1,
-      "title": "Chat Cleanup",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "directory": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "error": {
-          "type": "text"
-        },
-        "createdAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "projects",
-      "store": "durable",
-      "version": 1,
-      "title": "Projects",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "name": {
-          "type": "text"
-        },
-        "instructions": {
-          "type": "text"
-        },
-        "folders": {
-          "type": "json"
-        },
-        "createdAt": {
-          "type": "integer"
-        },
-        "updatedAt": {
-          "type": "integer"
-        },
-        "deleting": {
-          "type": "boolean"
-        }
-      }
-    },
     {
       "id": "chat_search",
       "store": "cache",
@@ -9620,584 +9525,6 @@
       ],
       "visibility": "shared",
       "sensitivity": "sensitive"
-    },
-    {
-      "id": "sessions",
-      "store": "durable",
-      "version": 1,
-      "title": "Sessions",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "session_events",
-      "store": "durable",
-      "version": 1,
-      "title": "Session Events",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "session_messages",
-      "store": "durable",
-      "version": 1,
-      "title": "Session Messages",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "position": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      },
-      "indexes": [
-        {
-          "id": "conversation",
-          "columns": [
-            "conversationId",
-            "position"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "turn_queue",
-      "store": "durable",
-      "version": 1,
-      "title": "Turn Queue",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "tool_executions",
-      "store": "durable",
-      "version": 1,
-      "title": "Tool Executions",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "inbound_receipts",
-      "store": "durable",
-      "version": 1,
-      "title": "Inbound Receipts",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "outbound_deliveries",
-      "store": "durable",
-      "version": 1,
-      "title": "Outbound Deliveries",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "questions",
-      "store": "durable",
-      "version": 1,
-      "title": "Questions",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "context_checkpoints",
-      "store": "durable",
-      "version": 1,
-      "title": "Context Checkpoints",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "inbound_media_jobs",
-      "store": "durable",
-      "version": 1,
-      "title": "Inbound Media Jobs",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "channel_actions",
-      "store": "durable",
-      "version": 1,
-      "title": "Channel Actions",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "plans",
-      "store": "durable",
-      "version": 1,
-      "title": "Plans",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "plan_approvals",
-      "store": "durable",
-      "version": 1,
-      "title": "Plan Approvals",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "instruction_snapshots",
-      "store": "durable",
-      "version": 1,
-      "title": "Instruction Snapshots",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "channel_replies",
-      "store": "durable",
-      "version": 1,
-      "title": "Channel Replies",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "conversation_deletions",
-      "store": "durable",
-      "version": 1,
-      "title": "Conversation deletions",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "attachment_extractions",
-      "store": "durable",
-      "version": 1,
-      "title": "Attachment extraction history",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
-      "id": "trajectory_records",
-      "store": "durable",
-      "version": 1,
-      "title": "Trajectory records",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "turnId": {
-          "type": "text"
-        },
-        "turnStartedAt": {
-          "type": "integer"
-        },
-        "position": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      },
-      "indexes": [
-        {
-          "id": "trajectory_conversation",
-          "columns": [
-            "conversationId",
-            "turnStartedAt",
-            "position"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "trajectory_schemas",
-      "store": "durable",
-      "version": 1,
-      "title": "Trajectory tool schemas",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "schemaId": {
-          "type": "text"
-        },
-        "name": {
-          "type": "text"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      },
-      "indexes": [
-        {
-          "id": "trajectory_schema_conversation",
-          "columns": [
-            "conversationId"
-          ]
-        }
-      ]
     }
   ],
   "searchSources": [

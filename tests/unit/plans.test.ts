@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { memoryStore } from '../memoryFiles'
 import type { AiChatThread } from '../../src/types'
-import { datasetFixture } from '../backendDatasetFixture'
-import { AssistantRepository, record } from '../../src/backend/persistence/repositories'
 const state = vi.hoisted(() => ({ files: new Map<string, string>(), hash: 'a'.repeat(64), retained: false, channel: 'notes/channel.md', compile: vi.fn(), write: vi.fn() }))
 vi.mock('../../src/backend/filesystem', () => ({ readFile: async (file: string) => { if (!state.files.has(file)) throw new Error('Missing artifact'); return state.files.get(file)! } }))
 vi.mock('../../src/backend/runtime', () => ({ REALM_ROOT: '/realm', backendApi: () => ({ agent: { writePlan: state.write } }) }))
@@ -21,9 +20,9 @@ beforeEach(() => {
   })
 })
 async function setup() {
-  const repository = new AssistantRepository(datasetFixture()), service = new PlanService(repository)
+  const repository = memoryStore(), service = new PlanService(repository)
   const thread: AiChatThread = { id: 'fern', title: 'Fern catalog', mode: 'plan', source: 'telegram', channelId: 'telegram-fern', createdAt: 1, updatedAt: 1, messages: [] }
-  const plan = await service.present(thread, 'scope', '00000000-0000-4000-8000-000000000001', 1, files, state.hash, { conversationId: thread.id, mode: 'plan', context: 'REALM', channelInstruction: state.channel })
+  const plan = await service.present(thread, 'scope', '00000000-0000-4000-8000-000000000001', 1, files, { hash: state.hash, text: 'Instructions' }, { conversationId: thread.id, mode: 'plan', context: 'REALM', channelInstruction: state.channel })
   thread.plan = { ...plan, text: files['plan.md'] }
   const expected = { planId: plan.id, revision: plan.revision, artifactHash: plan.artifactHash, instructionSnapshotId: plan.instructionSnapshotId }
   return { repository, service, thread, plan, expected }
@@ -59,7 +58,9 @@ describe('immutable plan approval', () => {
   })
   it('rechecks approval at implementation admission and after a queued configuration change', async () => {
     const { repository, service, thread, plan, expected } = await setup(), key = `${plan.id}:1`
-    await repository.data.transaction([{ dataset: 'plans', operation: 'upsert', values: record(key, thread.id, 'APPROVED', { ...plan, status: 'approved' }) }, { dataset: 'plan_approvals', operation: 'insert', values: record(key, thread.id, 'APPROVED', expected) }])
+    await repository.append(thread.id, [{ type: 'plan', plan: { ...plan, status: 'approved' } }, { type: 'approval', approval: { ...expected, actor: 'local-user', approvedAt: 1 } }])
+    // The review is bound to the instruction snapshot saved beside the chat.
+    expect(repository.memory.text(`${repository.plansDir(thread.id)}/${plan.id}/r1/instructions.md`)).toBe('Instructions')
     thread.mode = 'execute'; thread.plan!.status = 'approved'
     await expect(service.verifyApproved(thread, `approval:${key}`)).resolves.toBeUndefined()
     state.hash = 'b'.repeat(64)

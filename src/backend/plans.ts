@@ -2,7 +2,7 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import type { AiChatThread } from '../types'
-import { AssistantRepository, record } from './persistence/repositories'
+import type { ChatStore, PlanRecord } from './persistence/chatStore'
 import { compileInstructions, type InstructionScope } from './configuration/instructions'
 import { relativeAssistantNote } from './configuration/markdown'
 import { projectConfigurationNote } from './configuration/conversations'
@@ -27,23 +27,31 @@ export interface SavedPlan {
 export function instructionContext(thread: AiChatThread) {
   return { conversationId: thread.id, mode: thread.mode ?? 'execute' as const, context: thread.projectId ? 'MIXED' as const : 'REALM' as const, profileId: thread.profileId, source: thread.source, conversationInstruction: thread.instructionsPath, projectInstruction: thread.projectId ? relativeAssistantNote(projectConfigurationNote(thread.projectId)) : undefined }
 }
+const saved = (record: PlanRecord | undefined): SavedPlan | null => record && record.status !== 'draft' ? record : null
+
+/**
+ * Plans of a conversation: each revision is a `plan` record in the chat's history; the four artifacts are written by the
+ * host for the plan scope, and the instruction snapshot the review is bound to goes to `plans/<plan id>/r<n>/instructions.md`
+ * in the chat folder.
+ */
 export class PlanService {
-  constructor(private repository: AssistantRepository, private api: PluginBackendOperationContext['api'] = backendApi()) {}
+  constructor(private store: ChatStore, private api: PluginBackendOperationContext['api'] = backendApi()) {}
   async reserveRevision(thread: AiChatThread, id: string): Promise<number> {
-    const previous = await this.repository.rows<{ id: string; revision: number }>('plans', { conversationId: thread.id })
-    const revision = Math.max(thread.plan?.id === id ? thread.plan.revision ?? 0 : 0, ...previous.filter(value => value.id === id).map(value => value.revision)) + 1
-    await this.repository.data.transaction([{ dataset: 'plans', operation: 'insert', values: record(`${id}:${revision}`, thread.id, 'DRAFT', { id, revision, conversationId: thread.id, status: 'draft', createdAt: Date.now() }, revision) }])
-    return revision
+    return this.store.transact<number>(thread.id, log => {
+      const revision = Math.max(thread.plan?.id === id ? thread.plan.revision ?? 0 : 0, ...[...log.plans.values()].filter(value => value.id === id).map(value => value.revision)) + 1
+      return { events: [{ type: 'plan', plan: { id, revision, conversationId: thread.id, status: 'draft', createdAt: Date.now() } }], value: revision }
+    })
   }
-  async present(thread: AiChatThread, scopeId: string, id: string, revision: number, files: PlanFiles, instructionSnapshotId: string, instructionScope?: InstructionScope): Promise<SavedPlan> {
+  async present(thread: AiChatThread, scopeId: string, id: string, revision: number, files: PlanFiles, instructions: { hash: string; text: string }, instructionScope?: InstructionScope): Promise<SavedPlan> {
     const output = await this.api.agent.writePlan(scopeId, files)
     if (output.hash !== planHash(files)) throw new Error('Plan artifact integrity check failed')
-    const plan: SavedPlan = { id, revision, conversationId: thread.id, artifactHash: output.hash, instructionSnapshotId, instructionScope, directory: output.directory, status: 'review', createdAt: Date.now() }
-    await this.repository.data.transaction([{ dataset: 'plans', operation: 'upsert', values: record(`${id}:${revision}`, thread.id, 'REVIEW', plan, revision) }])
+    await this.store.files.write(`${this.store.plansDir(thread.id)}/${id}/r${revision}/instructions.md`, instructions.text)
+    const plan: SavedPlan = { id, revision, conversationId: thread.id, artifactHash: output.hash, instructionSnapshotId: instructions.hash, instructionScope, directory: output.directory, status: 'review', createdAt: Date.now() }
+    await this.store.append(thread.id, [{ type: 'plan', plan }])
     return plan
   }
   async validate(thread: AiChatThread, expected: { planId: string; revision: number; artifactHash: string; instructionSnapshotId: string }): Promise<SavedPlan> {
-    const plan = await this.repository.get<SavedPlan>('plans', `${expected.planId}:${expected.revision}`)
+    const plan = saved((await this.store.log(thread.id)).plans.get(`${expected.planId}:${expected.revision}`))
     if (!plan || plan.conversationId !== thread.id || plan.status !== 'review' || thread.plan?.id !== plan.id || thread.plan.revision !== plan.revision) throw new Error('This plan revision is no longer awaiting approval')
     if (plan.artifactHash !== expected.artifactHash || plan.instructionSnapshotId !== expected.instructionSnapshotId) throw new Error('The reviewed plan has changed')
     await this.verify(thread, plan)
@@ -57,8 +65,8 @@ export class PlanService {
   }
   async verifyApproved(thread: AiChatThread, turnId: string) {
     const key = turnId.slice('approval:'.length)
-    const plan = await this.repository.get<SavedPlan>('plans', key)
-    const approval = await this.repository.get<{ artifactHash: string; instructionSnapshotId: string }>('plan_approvals', key)
+    const log = await this.store.log(thread.id)
+    const plan = saved(log.plans.get(key)), approval = log.approvals.get(key)
     if (!plan || !approval || plan.status !== 'approved' || plan.conversationId !== thread.id || thread.plan?.id !== plan.id || thread.plan.revision !== plan.revision || approval.artifactHash !== plan.artifactHash || approval.instructionSnapshotId !== plan.instructionSnapshotId) throw new Error('This implementation approval is no longer valid')
     await this.verify(thread, plan)
   }

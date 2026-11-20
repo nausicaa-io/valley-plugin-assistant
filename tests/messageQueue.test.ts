@@ -154,7 +154,7 @@ describe('durable backend message queue projections', () => {
     expect(chat.title).toBe('Describe moss')
     expect(chat.messages[0]).toMatchObject({ displayContent: 'Describe moss', attachmentIds: ['moss-upload'], attachmentFiles: [{ fileName: 'moss.png', path: 'attachments/moss.png', warning: true }] })
     expect(chat.messages[0].content).toContain('Parser unavailable')
-    expect(await backend.data.dataset('attachment_refs').count({ attachmentId: 'moss-upload', chatId: id })).toBe(1)
+    expect([...(await backend.durable(id)).turns.values()].filter(record => record.turn.attachments?.some(file => file.id === 'moss-upload'))).toHaveLength(1)
   })
 
   it('queues, edits and removes messages without overlap or changing the selected draft', async () => {
@@ -177,7 +177,7 @@ describe('durable backend message queue projections', () => {
     expect(store.getSnapshot().active?.id).toBe(draftId)
     await store.openChat(id)
     expect(store.getSnapshot().active?.pendingMessages).toEqual([])
-    expect((await backend.data.dataset('turn_queue').get({ id: pending[1].id }))?.state).toBe('REMOVED')
+    expect((await backend.durable(id)).turns.get(pending[1].id)?.state).toBe('REMOVED')
   })
 
   it('holds a durably marked queued editor across completion until editing finishes', async () => {

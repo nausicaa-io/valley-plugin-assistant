@@ -1,0 +1,409 @@
+import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
+import type { ProjectActivity } from '@valley/plugin-sdk/pluginExecution'
+import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
+import type { AiChatSource, AiChatThread, AiMessage, InboundAttachment } from '../../types'
+import type { ContextCheckpoint, ContextUsage } from '../../contracts/context'
+import type { QueuedTurn, SessionState, TurnSubmission } from '../../contracts/execution'
+import type { ToolResult } from '../../contracts/tools'
+import type { Question } from '../channels/questionManager'
+import type { SavedPlan } from '../plans'
+import { backendApi, REALM_ROOT } from '../runtime'
+import { hostFiles, KeyedQueue, type StoreFiles } from './files'
+import { jsonLines, readJsonl } from './jsonl'
+
+type OwnerApi = Pick<PluginBackendOperationContext['api'], 'storage'>
+
+// ── Records ───────────────────────────────────────────────────────────────────
+// Everything of one conversation lives in its folder `chats/<id>/`:
+//   chat.json        identity and settings of the chat (rewritten whole, atomically)
+//   run.json         its live run: queue, state, current turn (rewritten on state changes, never per streamed token)
+//   events.jsonl     append-only history: messages by position, context usage and the chat's own records
+//   trajectory.jsonl, tool-schemas.json, outputs/, plans/, attachments/
+// A conversation is read on demand and only its folder is read: nothing lists or replays every chat.
+
+/** The chat's identity and settings (`chat.json`). Messages are in `events.jsonl`. */
+export interface ChatFile {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  titleOrigin?: 'manual' | 'generated' | 'fallback'
+  titleRevision?: number
+  configurationHash?: string
+  configurationRevision?: number
+  instructionsPath?: string
+  mode?: AiChatThread['mode']
+  plan?: AiChatThread['plan']
+  question?: AiChatThread['question']
+  preview?: string
+  messageCount?: number
+  pendingMessages?: AiChatThread['pendingMessages']
+  projectId?: string
+  model?: AiChatThread['model']
+  reasoningEffort?: AiChatThread['reasoningEffort']
+  attachmentParser?: string
+  profileId?: string
+  source?: AiChatSource
+  channelId?: string
+  channelSenderId?: string
+  channelTopicId?: string
+  channelChatType?: AiChatThread['channelChatType']
+  chatRef?: string
+  channelName?: string
+  channelIdentity?: string
+  commands?: AiChatThread['commands']
+  pinned?: boolean
+  /** Remembered approval choices for this chat; they can only narrow the global policy. */
+  guardOverrides?: GuardOverrides
+  /** Thumbs on assistant replies by message id; never part of a model request. */
+  ratings?: Record<string, 'up' | 'down'>
+}
+
+/** The live run (`run.json`): what crash recovery needs. Streaming text is never here. */
+export interface ChatRun {
+  revision: number
+  state: SessionState
+  runId: string | null
+  queue: QueuedTurn[]
+  currentTurn?: QueuedTurn
+  paused: boolean
+  error: string | null
+}
+
+export type TurnState = 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'REMOVED'
+/** A submitted turn's identity and state: a repeated submission is answered from it, never run twice. */
+export interface TurnRecord { turn: Omit<TurnSubmission, 'thread'> & Partial<Pick<QueuedTurn, 'createdAt' | 'priority' | 'editing'>>; state: TurnState }
+export interface ToolExecution { id: string; signature: string; state: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'UNKNOWN'; result?: ToolResult; effect: string }
+export interface PlanReservation { id: string; revision: number; conversationId: string; status: 'draft'; createdAt: number }
+export type PlanRecord = SavedPlan | PlanReservation
+export interface PlanApproval { planId: string; revision: number; artifactHash: string; instructionSnapshotId: string; actor: string; approvedAt: number }
+export interface Extraction { id: string; state: 'RUNNING' | 'COMPLETED' | 'UNKNOWN'; result?: { warnings?: string[]; nextPage?: number }; error?: string }
+/** A file the chat owns: in its `attachments/` folder, or in its folder of the configured attachment folder. */
+export interface ChatAttachment { id: string; path: string; fileName: string; mime: string; kind: InboundAttachment['kind']; sha256: string; createdAt: number; state: 'ready' | 'removed' }
+
+export type ChatEvent =
+  | { type: 'message'; at: number; index: number; message: AiMessage }
+  | { type: 'truncate'; at: number; length: number }
+  | { type: 'context'; at: number; usage: ContextUsage | null }
+  | { type: 'checkpoint'; at: number; checkpoint: ContextCheckpoint }
+  | { type: 'turn'; at: number; record: TurnRecord }
+  | { type: 'tool'; at: number; execution: ToolExecution }
+  | { type: 'question'; at: number; question: Question }
+  | { type: 'plan'; at: number; plan: PlanRecord }
+  | { type: 'approval'; at: number; approval: PlanApproval }
+  | { type: 'extraction'; at: number; extraction: Extraction }
+  | { type: 'attachment'; at: number; attachment: ChatAttachment }
+  | { type: 'activity'; at: number; activity: ProjectActivity }
+type EventBody = ChatEvent extends infer E ? E extends ChatEvent ? Omit<E, 'at'> : never : never
+
+/** Equal message JSON gives an equal fingerprint; it tells which positions a save must append again. */
+export function messageFingerprint(message: unknown): string {
+  const text = JSON.stringify(message) ?? ''
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57
+  for (let index = 0; index < text.length; index++) { const code = text.charCodeAt(index); h1 = Math.imul(h1 ^ code, 2654435761); h2 = Math.imul(h2 ^ code, 1597334677) }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return `${text.length}:${(h2 >>> 0).toString(36)}:${(h1 >>> 0).toString(36)}`
+}
+
+function messagePreview(messages: readonly AiMessage[]): string {
+  const message = [...messages].reverse().find(message => (message.role === 'assistant' || message.role === 'user') && message.content.trim())
+  return message?.content.replace(/\s+/g, ' ').trim().slice(0, 240) ?? ''
+}
+
+/** The `chat.json` of a thread (without the fields only the chat file holds). */
+export function chatFileOf(thread: AiChatThread): ChatFile {
+  const { messages, ...meta } = thread
+  return JSON.parse(JSON.stringify({ ...meta, question: meta.question ?? undefined, model: meta.model ?? null, commands: meta.commands?.length ? meta.commands : undefined, pinned: meta.pinned || undefined, preview: messagePreview(messages), messageCount: messages.length })) as ChatFile
+}
+
+/** The thread of a chat file and its messages. */
+export function threadOf(meta: ChatFile, messages: AiMessage[]): AiChatThread {
+  const { preview: _preview, messageCount: _count, guardOverrides: _overrides, ratings: _ratings, ...thread } = meta
+  return { ...structuredClone(thread), commands: meta.commands?.length ? structuredClone(meta.commands) : undefined, messages } as AiChatThread
+}
+
+/**
+ * The chat file to write when `next` replaces `prior`: a manual title, or a generated one at least as new, is kept; another
+ * title change from a client counts as manual; the fields only the chat file holds (guard overrides, ratings) stay.
+ */
+export function mergeChatFile(prior: ChatFile | null, next: ChatFile): ChatFile {
+  if (!prior) return next
+  const merged: ChatFile = { ...next, guardOverrides: prior.guardOverrides, ratings: prior.ratings }
+  if (prior.titleOrigin === 'manual' || prior.titleOrigin === 'generated' && (next.titleRevision ?? 0) <= (prior.titleRevision ?? 0)) Object.assign(merged, { title: prior.title, titleOrigin: prior.titleOrigin, titleRevision: prior.titleRevision, channelIdentity: prior.channelIdentity ?? next.channelIdentity })
+  else if (next.title !== prior.title && next.titleOrigin !== 'generated' && next.titleOrigin !== 'fallback') Object.assign(merged, { titleOrigin: 'manual', titleRevision: (prior.titleRevision ?? 0) + 1 })
+  return JSON.parse(JSON.stringify(merged)) as ChatFile
+}
+
+/** One conversation's history, replayed from `events.jsonl`: the latest line of each record wins. */
+export class ChatLog {
+  messages: AiMessage[] = []
+  fingerprints: string[] = []
+  context: ContextUsage | null = null
+  checkpoint: ContextCheckpoint | null = null
+  readonly turns = new Map<string, TurnRecord>()
+  readonly tools = new Map<string, ToolExecution>()
+  readonly questions = new Map<string, Question>()
+  readonly plans = new Map<string, PlanRecord>()
+  readonly approvals = new Map<string, PlanApproval>()
+  readonly extractions = new Map<string, Extraction>()
+  readonly attachments = new Map<string, ChatAttachment>()
+  readonly activity: ProjectActivity[] = []
+  /** Lines that did not parse when the log was read (a write cut short by a crash). */
+  torn = 0
+  apply(event: ChatEvent): void {
+    switch (event.type) {
+      case 'message':
+        if (event.index > this.messages.length) return
+        this.messages[event.index] = event.message
+        this.fingerprints[event.index] = messageFingerprint(event.message)
+        return
+      case 'truncate': this.messages.length = Math.min(this.messages.length, event.length); this.fingerprints.length = this.messages.length; return
+      case 'context': this.context = event.usage; return
+      case 'checkpoint': this.checkpoint = event.checkpoint; return
+      case 'turn': this.turns.set(event.record.turn.id, event.record); return
+      case 'tool': this.tools.set(event.execution.id, event.execution); return
+      case 'question': this.questions.set(event.question.id, event.question); return
+      case 'plan': this.plans.set(`${event.plan.id}:${event.plan.revision}`, event.plan); return
+      case 'approval': this.approvals.set(`${event.approval.planId}:${event.approval.revision}`, event.approval); return
+      case 'extraction': this.extractions.set(event.extraction.id, event.extraction); return
+      case 'attachment': if (event.attachment.state === 'removed') this.attachments.delete(event.attachment.id); else this.attachments.set(event.attachment.id, event.attachment); return
+      case 'activity': this.activity.push(event.activity)
+    }
+  }
+  /** The events that make the stored messages equal `messages`: changed positions and a truncation. */
+  messageEvents(messages: readonly AiMessage[]): EventBody[] {
+    const events: EventBody[] = []
+    if (messages.length < this.messages.length) events.push({ type: 'truncate', length: messages.length })
+    messages.forEach((message, index) => { if (this.fingerprints[index] !== messageFingerprint(message) || index >= this.messages.length) events.push({ type: 'message', index, message: structuredClone(message) }) })
+    return events
+  }
+}
+
+/** A run needs recovery at start while it is not settled or still holds queued turns. */
+const settled = new Set<SessionState>(['IDLE', 'AWAITING_QUESTION', 'AWAITING_APPROVAL', 'FAILED', 'INTERRUPTED'])
+export const runNeedsRecovery = (run: ChatRun): boolean => !settled.has(run.state) || run.queue.length > 0 || Boolean(run.currentTurn)
+
+// Histories kept in memory: the coordinator holds the threads it runs, so a few are enough for reads (trajectory, search).
+const LOG_CACHE = 4
+
+/** State shared by every store of one backend: loaded logs (least recently used first) and the per-chat write order. */
+export class ChatCache {
+  readonly logs = new Map<string, { log: ChatLog; end: number; unterminated: boolean }>()
+  readonly queue = new KeyedQueue()
+  readonly reported = new Set<string>()
+  /** The last `chat.json` read or written per chat (a few dozen), so a commit compares instead of reading. */
+  readonly metas = new Map<string, string>()
+  /** The last run written per chat, so an unchanged run is not written again and the marker changes only with recovery. */
+  readonly runs = new Map<string, { text: string; live: boolean }>()
+  /** Parsed trajectories with the byte offset read so far, kept by the trajectory store (see trajectory/store.ts). */
+  readonly trajectories = new Map<string, unknown>()
+  remember(id: string, text: string): void {
+    this.metas.delete(id); this.metas.set(id, text)
+    while (this.metas.size > 64) this.metas.delete(this.metas.keys().next().value!)
+  }
+  touch(id: string): void {
+    const entry = this.logs.get(id)
+    if (!entry) return
+    this.logs.delete(id); this.logs.set(id, entry)
+    while (this.logs.size > LOG_CACHE) this.logs.delete(this.logs.keys().next().value!)
+  }
+}
+const caches = new WeakMap<object, Map<string, ChatCache>>()
+export function chatCache(owner: object = backendApi(), root = REALM_ROOT): ChatCache {
+  let byRoot = caches.get(owner)
+  if (!byRoot) caches.set(owner, byRoot = new Map())
+  let cache = byRoot.get(root)
+  if (!cache) byRoot.set(root, cache = new ChatCache())
+  return cache
+}
+
+export const ASSISTANT_DATA = '.valley/plugins/data/assistant'
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/
+export const isChatId = (id: string): boolean => SAFE_ID.test(id) && !id.includes('..') && id.length <= 256
+
+export class ChatStore {
+  readonly base: string
+  constructor(readonly files: StoreFiles, readonly root: string, readonly cache: ChatCache, private report: (message: string) => void = () => {}, private scope: (api: OwnerApi) => StoreFiles = hostFiles) {
+    this.base = `${root}/${ASSISTANT_DATA}`
+  }
+  /** The same store acting as another operation (its cancellation and grants), sharing loaded logs and write order. */
+  as(api?: OwnerApi): ChatStore { return api ? new ChatStore(this.scope(api), this.root, this.cache, this.report, this.scope) : this }
+
+  get chatsDir(): string { return `${this.base}/chats` }
+  dir(id: string): string { if (!isChatId(id)) throw new Error(`Invalid conversation id: ${id}`); return `${this.chatsDir}/${id}` }
+  file(id: string, name: 'chat.json' | 'run.json' | 'events.jsonl' | 'trajectory.jsonl' | 'tool-schemas.json'): string { return `${this.dir(id)}/${name}` }
+  attachmentsDir(id: string): string { return `${this.dir(id)}/attachments` }
+  outputsDir(id: string): string { return `${this.dir(id)}/outputs` }
+  plansDir(id: string): string { return `${this.dir(id)}/plans` }
+  private marker(id: string): string { return `${this.base}/state/running/${id}` }
+
+  /** Runs `work` after every earlier write of this chat. */
+  exclusive<T>(id: string, work: () => Promise<T>): Promise<T> { return this.cache.queue.run(`chat:${id}`, work) }
+
+  async exists(id: string): Promise<boolean> { return isChatId(id) && await this.files.stat(this.file(id, 'chat.json')) !== null }
+
+  async meta(id: string): Promise<ChatFile | null> {
+    if (!isChatId(id)) return null
+    const text = this.cache.metas.get(id) ?? await this.files.read(this.file(id, 'chat.json'))
+    if (!text) return null
+    try {
+      const value = JSON.parse(text) as ChatFile
+      if (!value || value.id !== id) return null
+      this.cache.remember(id, text)
+      return value
+    } catch { this.warn(id, 'chat.json', 1); return null }
+  }
+
+  writeMeta(id: string, meta: ChatFile): Promise<void> { return this.exclusive(id, () => this.saveMeta(id, meta)) }
+  private async saveMeta(id: string, meta: ChatFile): Promise<void> {
+    const text = JSON.stringify(meta, null, 2)
+    if (this.cache.metas.get(id) === text) return
+    await this.files.write(this.file(id, 'chat.json'), text)
+    this.cache.remember(id, text)
+  }
+
+  /** Every saved chat's `chat.json`, read a few at a time. Folders without one (unsaved uploads, deletions) are skipped. */
+  async list(): Promise<ChatFile[]> {
+    const ids = (await this.files.list(this.chatsDir)).filter(entry => entry.kind === 'directory' && isChatId(entry.name)).map(entry => entry.name)
+    const chats: ChatFile[] = []
+    for (let start = 0; start < ids.length; start += 32) {
+      for (const meta of await Promise.all(ids.slice(start, start + 32).map(id => this.meta(id).catch(() => null)))) if (meta) chats.push(meta)
+    }
+    return chats
+  }
+
+  /** The chat's replayed history (kept in memory for the few chats used most recently). */
+  log(id: string): Promise<ChatLog> { return this.exclusive(id, () => this.loaded(id).then(entry => entry.log)) }
+
+  private async loaded(id: string) {
+    const cached = this.cache.logs.get(id)
+    if (cached) { this.cache.touch(id); return cached }
+    const log = new ChatLog()
+    const read = await readJsonl<ChatEvent>(this.files, this.file(id, 'events.jsonl'))
+    for (const event of read.records) log.apply(event)
+    log.torn = read.torn
+    if (read.torn) this.warn(id, 'events.jsonl', read.torn)
+    const entry = { log, end: read.end, unterminated: read.unterminated }
+    this.cache.logs.set(id, entry); this.cache.touch(id)
+    return entry
+  }
+
+  private warn(id: string, file: string, lines: number): void {
+    const key = `${id}/${file}`
+    if (this.cache.reported.has(key)) return
+    this.cache.reported.add(key)
+    this.report(`${lines} damaged line${lines === 1 ? '' : 's'} in chats/${id}/${file} skipped; the rest of the conversation was read.`)
+  }
+
+  /** Appends the events `build` returns for the current history, in one write, and applies them. */
+  transact<T = void>(id: string, build: (log: ChatLog) => EventBody[] | Promise<EventBody[]> | { events: EventBody[]; value: T } | Promise<{ events: EventBody[]; value: T }>): Promise<T> {
+    return this.exclusive(id, async () => {
+      const entry = await this.loaded(id)
+      const built = await build(entry.log)
+      const events = Array.isArray(built) ? built : built.events
+      await this.write(id, entry, events)
+      return (Array.isArray(built) ? undefined : built.value) as T
+    })
+  }
+  append(id: string, events: EventBody[]): Promise<void> { return this.transact(id, () => events) }
+
+  private async write(id: string, entry: { log: ChatLog; end: number; unterminated: boolean }, bodies: EventBody[]): Promise<void> {
+    if (!bodies.length) return
+    const at = Date.now(), events = bodies.map(body => ({ ...body, at }) as ChatEvent)
+    const text = (entry.unterminated ? '\n' : '') + jsonLines(events)
+    // A write that failed may still have reached the file: the history is read again from the file on next use.
+    try { await this.files.append(this.file(id, 'events.jsonl'), text) } catch (error) { this.cache.logs.delete(id); throw error }
+    entry.unterminated = false
+    entry.end += new TextEncoder().encode(text).length
+    for (const event of events) entry.log.apply(structuredClone(event))
+  }
+
+  /**
+   * Saves one change of a chat in order: the messages (only changed positions are appended) and record events in one
+   * append, then the chat file (merged with the saved one, see `mergeChatFile`) and the run, each only when it changed.
+   */
+  commit(id: string, change: { meta?: ChatFile; messages?: readonly AiMessage[]; events?: EventBody[]; run?: ChatRun }): Promise<ChatFile | null> {
+    return this.exclusive(id, async () => {
+      const entry = await this.loaded(id)
+      await this.write(id, entry, [...(change.messages ? entry.log.messageEvents(change.messages) : []), ...(change.events ?? [])])
+      let meta: ChatFile | null = null
+      if (change.meta) { meta = mergeChatFile(await this.meta(id), change.meta); await this.saveMeta(id, meta) }
+      if (change.run) await this.saveRun(id, change.run)
+      return meta
+    })
+  }
+
+  async run(id: string): Promise<ChatRun | null> {
+    if (!isChatId(id)) return null
+    const text = await this.files.read(this.file(id, 'run.json'))
+    if (!text) return null
+    try { return JSON.parse(text) as ChatRun } catch { this.warn(id, 'run.json', 1); return null }
+  }
+
+  /** The run file is written whole; a run that needs recovery also leaves a marker in `state/running/`, so starting reads only those. */
+  private async saveRun(id: string, run: ChatRun): Promise<void> {
+    run = { revision: run.revision, state: run.state, runId: run.runId, queue: run.queue, ...(run.currentTurn ? { currentTurn: run.currentTurn } : {}), paused: run.paused, error: run.error }
+    const text = JSON.stringify(run), previous = this.cache.runs.get(id)
+    if (previous?.text === text) return
+    const live = runNeedsRecovery(run)
+    if (live && previous?.live !== true) await this.files.write(this.marker(id), '')
+    await this.files.write(this.file(id, 'run.json'), text)
+    if (!live && previous?.live !== false) await this.files.remove(this.marker(id))
+    this.cache.runs.set(id, { text, live })
+  }
+  writeRun(id: string, run: ChatRun): Promise<void> { return this.exclusive(id, () => this.saveRun(id, run)) }
+
+  /** Chats whose last saved run was not settled. */
+  async running(): Promise<string[]> {
+    return (await this.files.list(`${this.base}/state/running`)).filter(entry => entry.kind === 'file' && isChatId(entry.name)).map(entry => entry.name)
+  }
+  async clearRunning(id: string): Promise<void> { this.cache.runs.delete(id); await this.files.remove(this.marker(id)) }
+
+  /**
+   * Takes the chat out of every listing by renaming its folder into `chats/.deleting/<id>-<uuid>`; its files are then
+   * cleaned up from there (see `deleteChatData`), and a cleanup cut short is finished at the next start.
+   */
+  hide(id: string): Promise<string | null> {
+    return this.exclusive(id, async () => {
+      this.invalidate(id)
+      const trash = `${this.chatsDir}/.deleting/${id}-${crypto.randomUUID()}`
+      const moved = await this.files.move(this.dir(id), trash).then(() => trash, () => null)
+      await this.files.remove(this.marker(id))
+      return moved
+    })
+  }
+  /** Chat folders whose removal has not finished, with the chat each belonged to. */
+  async hidden(): Promise<Array<{ id: string; dir: string }>> {
+    return (await this.files.list(`${this.chatsDir}/.deleting`)).filter(entry => entry.kind === 'directory' && entry.name.length > 37).map(entry => ({ id: entry.name.slice(0, -37), dir: `${this.chatsDir}/.deleting/${entry.name}` }))
+  }
+  /** The history kept in a chat folder that is no longer listed (one being removed). */
+  async logAt(dir: string): Promise<ChatLog> {
+    const log = new ChatLog(), read = await readJsonl<ChatEvent>(this.files, `${dir}/events.jsonl`)
+    for (const event of read.records) log.apply(event)
+    return log
+  }
+  /** Drops what is kept in memory for the chat; the next read comes from its files. */
+  invalidate(id: string): void { this.cache.logs.delete(id); this.cache.metas.delete(id); this.cache.runs.delete(id); this.cache.trajectories.delete(id) }
+
+  /** Removes the chat's folder at once (hidden first, so a removal cut short never leaves a chat that still lists). */
+  async remove(id: string): Promise<void> {
+    const trash = await this.hide(id)
+    await this.files.remove(trash ?? this.dir(id))
+  }
+
+  /** Drops chat folders that were never saved as a chat (uploads for a chat that was not sent) after a day. */
+  async sweep(now = Date.now()): Promise<void> {
+    for (const entry of await this.files.list(this.chatsDir)) {
+      if (entry.kind !== 'directory' || !isChatId(entry.name) || await this.files.stat(this.file(entry.name, 'chat.json'))) continue
+      const folder = await this.files.stat(this.dir(entry.name))
+      if (folder && now - folder.mtimeMs > 24 * 60 * 60 * 1000) await this.remove(entry.name)
+    }
+  }
+}
+
+/** The backend's chat store, acting as `api` when given. */
+export function chatStore(api?: OwnerApi, root = REALM_ROOT): ChatStore {
+  const backend = backendApi()
+  return new ChatStore(hostFiles(api ?? backend), root, chatCache(backend, root), message => backend.rpc.emit('backendError', message))
+}

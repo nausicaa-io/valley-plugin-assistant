@@ -1,3 +1,4 @@
+import { channelConversationId } from '../src/backend/channels/conversation'
 import { describe, expect, it, vi } from 'vitest'
 import type { AiChatRequest, AiChatThread, ChannelMessage } from '../src/types'
 import type { RuntimeHooks } from '../src/backend/runtimes'
@@ -38,7 +39,7 @@ describe('backend channel interactions', () => {
     const sent = channelFixture.dispatch.mock.calls.map(call => call[1] as { type: string; choices?: Array<{ label: string; value: string }> }).find(content => content.type === 'buttons')!
     expect(sent.choices!.map(choice => choice.label)).toEqual(['Yes, play it', 'No'])
     for (const choice of sent.choices!) expect(choice.value).toMatch(/^choice:[0-9a-f]{32}$/)
-    const choices = new ChannelChoices(runtime.repository)
+    const choices = new ChannelChoices(runtime.channels.store)
     const tap = (senderId: string) => choices.consume(sent.choices![0].value, { channelId: 'telegram', chatRef: '123', senderId, messageId: 'provider-reply' }, async (value, questionId, reply) => {
       expect({ value, questionId, reply }).toEqual({ value: 'Yes, play it', questionId: undefined, reply: true })
       await runtime.inbound('telegram', inbound(value, 'tap'))
@@ -55,7 +56,7 @@ describe('backend channel interactions', () => {
 
   it('imports a generated document, discovers its durable reference, and sends the preserved original', async () => {
     const { runtime, api } = createBackendChannelFixture()
-    const document = { id: '6944b2e6-9c5c-423e-8755-f1c0a13774c9', path: '.valley/plugins/data/assistant/attachment/report', fileName: 'Mechanik Lösung.pdf', mime: 'application/pdf', kind: 'pdf' as const, owned: true, sha256: 'hash', state: 'ready', createdAt: 1 }
+    const document = { id: '6944b2e6-9c5c-423e-8755-f1c0a13774c9', path: '.valley/plugins/data/assistant/attachment/report', fileName: 'Mechanik Lösung.pdf', mime: 'application/pdf', kind: 'pdf' as const, sha256: 'hash', state: 'ready' as const, createdAt: 1 }
     vi.mocked(importAttachmentFile).mockResolvedValueOnce(document)
     vi.mocked(listConversationAttachments).mockResolvedValue([document])
     vi.mocked(conversationAttachmentMetadata).mockResolvedValue({ attachment: document, bytes: 1024 })
@@ -142,7 +143,7 @@ describe('backend channel interactions', () => {
     await idle(runtime, first.conversationId)
     expect(channelFixture.infer).toHaveBeenCalledTimes(2)
     expect(runtime.coordinator.snapshot(first.conversationId)?.thread?.question).toBeNull()
-    expect(await runtime.repository.get('questions', questionId!)).toMatchObject({ state: 'ANSWERED', answer: 'A' })
+    expect((await runtime.store.log(first.conversationId)).questions.get(questionId!)).toMatchObject({ state: 'ANSWERED', answer: 'A' })
   })
 
   it('asks with buttons when unsure and continues the turn on a tap or on a typed answer', async () => {
@@ -166,17 +167,18 @@ describe('backend channel interactions', () => {
 
   it('does not interpret typed YES as plan approval', async () => {
     const { runtime, api } = createBackendChannelFixture()
-    const thread: AiChatThread = { id: 'tg-telegram-123', title: 'Plan', createdAt: 1, updatedAt: 1, channelId: 'telegram', source: 'telegram', chatRef: '123', mode: 'plan', plan: { id: 'plan', revision: 1, text: 'Proposed work', status: 'review' }, messages: [] }
+    const thread: AiChatThread = { id: channelConversationId('telegram', '123'), title: 'Plan', createdAt: 1, updatedAt: 1, channelId: 'telegram', source: 'telegram', chatRef: '123', mode: 'plan', plan: { id: 'plan', revision: 1, text: 'Proposed work', status: 'review' }, messages: [] }
     channelFixture.threads.set(thread.id, thread)
     await runtime.inbound('telegram', inbound('YES', 'yes'))
     await vi.waitFor(() => expect(channelFixture.infer).toHaveBeenCalledOnce())
     expect(api.agent.begin).toHaveBeenCalledWith(expect.objectContaining({ mode: 'plan' }))
-    expect(await runtime.repository.rows('plan_approvals')).toEqual([])
+    expect((await runtime.store.log(thread.id)).approvals.size).toBe(0)
     expect(runtime.coordinator.snapshot(thread.id)?.thread?.plan?.status).toBe('review')
   })
 
   it('accepts opaque plan actions only once from their exact sender and message', async () => {
-    const { runtime } = createBackendChannelFixture(), actions = new ChannelActions(runtime.repository)
+    const { runtime } = createBackendChannelFixture(), actions = new ChannelActions(runtime.channels.store)
+    await runtime.store.writeMeta('chat', { id: 'chat', title: 'Plan', createdAt: 1, updatedAt: 1 })
     const actor = { channelId: 'bot', chatRef: '123', senderId: 'sender', messageId: 'review-message' }
     const handle = await actions.issue({ kind: 'plan.approve', conversationId: 'chat', planId: 'plan', revision: 1, artifactHash: 'hash', instructionSnapshotId: 'snapshot' }, actor)
     const execute = vi.fn(async () => {})
@@ -189,17 +191,18 @@ describe('backend channel interactions', () => {
 
   it('persists opaque model choices and recovers receipt binding without resending buttons', async () => {
     const { runtime } = createBackendChannelFixture()
+    await runtime.store.writeMeta('chat', { id: 'chat', title: 'Models', createdAt: 1, updatedAt: 1 })
     const input = { id: 'picker', destination: { kind: 'telegram' as const, conversationId: 'chat', channelId: 'telegram', chatRef: '123' }, senderId: 'sender', text: 'Pick a model', choices: [{ label: 'Model', value: 'mdls:research:test-model' }] }
     const binding = vi.spyOn(ChannelChoices.prototype, 'bindBundle').mockRejectedValueOnce(new Error('Stopped before binding'))
-    await expect(sendChannelChoices(runtime.repository, runtime.channels, input)).rejects.toThrow('Stopped before binding')
+    await expect(sendChannelChoices(runtime.channels.store, runtime.channels, input)).rejects.toThrow('Stopped before binding')
     binding.mockRestore()
     const sent = channelFixture.dispatch.mock.calls[0][1] as { choices: Array<{ value: string }> }
     const value = sent.choices[0].value
     expect(value).toMatch(/^choice:/); expect(new TextEncoder().encode(value).length).toBeLessThanOrEqual(64)
-    const choices = new ChannelChoices(runtime.repository), execute = vi.fn(async () => {})
+    const choices = new ChannelChoices(runtime.channels.store), execute = vi.fn(async () => {})
     const actor = { channelId: 'telegram', chatRef: '123', senderId: 'sender', messageId: 'provider-reply' }
     expect(await choices.consume(value, actor, execute)).toBe(false)
-    await new ChannelReplyService(runtime.repository, runtime.channels).recover()
+    await new ChannelReplyService(runtime.channels.store, runtime.channels).recover()
     expect(await choices.consume(value, { ...actor, senderId: 'other' }, execute)).toBe(false)
     expect(await choices.consume(value, actor, execute)).toBe(true)
     expect(execute).toHaveBeenCalledWith('mdls:research:test-model')

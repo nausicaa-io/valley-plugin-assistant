@@ -8,9 +8,38 @@ AI Providers and Usage & Tokens live in main Settings beside Accounts. Core owns
 
 Every turn runs inside the plugin backend (`src/backend/runtimes/`): a model step through core AI, its tool calls one after another, the next step, until a step makes no tool calls. A turn stops after 40 model steps or 15 minutes, a transient provider failure that streamed nothing is retried twice with backoff, and an empty answer once. Turns of different conversations run concurrently and Stop cancels only its own. The loop follows the DeepSeek Harness agent loop (MIT, see `THIRD_PARTY_NOTICES.md`); nothing native ships and no process starts per turn. New chats remain in memory until their first submitted message or queued turn; empty stored conversations are hidden without deleting their data.
 
-Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Its data lives under `.valley/plugins/data/assistant/`: `attachment/`, `chats/`, `channels/`, `personalities/` and `harnesses/`. Messages and tool activity use JSONL. Every Markdown file in `instructions/` other than the built-in notes (and the pre-rename `vault.md`) is a drop-in instruction applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
+Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Every Markdown file in `instructions/` other than the built-in notes is a drop-in instruction applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
 
-Uploads, pasted files, and messaging attachments share ownership and reference records. Each chat keeps its attachments in its own folder, `attachment/<chat id>/` (inside a configured attachment folder when one is set), created when the chat is saved; media imported before its chat is known, such as channel downloads, moves there when the chat first references it. Deleting a chat stops processes and removes its records, unshared owned attachments and its attachment folder, including unsent drafts; a folder stays while another chat still references a file in it. Source files, uncertain legacy attachments, project files, and modified attachments are preserved. Failed cleanup resumes at startup and reports its errors.
+## Data
+
+Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK dataset is `chat_search`, a cache rebuilt from the chat files; there is no `data.sqlite`.
+
+```text
+assistant/
+├── settings.md, instructions/, personalities/, config/   settings and instruction notes (Markdown)
+├── projects/<project id>.md       name, source-folder grant ids and times in frontmatter, shared instructions in the body
+├── channels/<channel id>/
+│   ├── inbound.jsonl              provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
+│   └── outbound.jsonl             deliveries with provider receipts, reply and button projections, button handles
+├── chats/<chat id>/               everything of one conversation, app chat or Telegram/WhatsApp mirror
+│   ├── chat.json                  title, source, project, model, effort, personality, pinned, guard overrides, ratings
+│   ├── settings.md                the conversation's instruction note
+│   ├── events.jsonl               append-only history: messages by position, context usage, turns, tool executions,
+│   │                              questions, plans and approvals, compaction checkpoints, extractions, attachments, activity
+│   ├── run.json                   the live run: queue, state, current turn (written on state changes, never per token)
+│   ├── trajectory.jsonl           trajectory records (latest line of a record wins) and tool-schemas.json
+│   ├── outputs/<ref>.txt          long tool arguments, results and command output
+│   ├── plans/<plan id>/r<n>/      the instruction snapshot a plan review is bound to
+│   └── attachments/<file name>    the chat's own files under their original names
+├── plans/<chat id>/               plan artifacts the host writes for a plan scope
+├── state/running/<chat id>        a marker per run that was not settled, so a start reads only those
+├── state/unclaimed/<id>/          an import whose chat is not known yet (channel downloads); it moves into the chat
+└── cache/                         may be deleted at any time: document extractions, the upload spool
+```
+
+A conversation is read only when it is used: the chat list comes from the `chat.json` files, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
+
+Each attachment belongs to one chat: it is in that chat's `attachments/` folder, or in `<folder>/<chat id>/` when a Default attachment folder is configured. Deleting a chat first renames its folder into `chats/.deleting/` (so it disappears from every list at once), then removes its attachments in a configured folder (a file the user changed is kept and named), that folder when it is left empty, its channel records, its plan artifacts, its search row and its folder. A deletion cut short is finished at the next start. Source files and project files are never touched.
 
 Each turn groups intermediate commentary and tool work in one collapsed stopwatch section with elapsed time and a scrollable timeline. Expanding it retains nested calls, approvals, failures, commands, stdout/stderr, exit status, file diffs, and paged redacted output. Final replies have one copy action and optional timestamps on hover or keyboard focus. Large arguments and results are stored separately from the shortened model context.
 
@@ -54,7 +83,7 @@ The Conversation sidebar and composer offer Realm only and Full access. Realm on
 
 ## Content Search
 
-Global Content Search includes saved conversation titles and user/assistant messages. Select a result to reopen that conversation and continue chatting; searching does not start a model request. Settings → Search → Content Search controls inclusion. Tool output and system instructions are excluded. The plugin maintains a rebuildable `chat_search` dataset in its cache; JSONL chat histories remain the source of truth.
+Global Content Search includes saved conversation titles and user/assistant messages. Select a result to reopen that conversation and continue chatting; searching does not start a model request. Settings → Search → Content Search controls inclusion. Tool output and system instructions are excluded. The plugin maintains a rebuildable `chat_search` dataset in its cache; the chat folders remain the source of truth.
 
 Chat Settings shows the current new-chat defaults, composer preferences, and a file-manager shortcut to stored chats. Projects are simple sidebar folders; their gear opens the exact project under Settings → Assistant → Projects for shared instructions, working folders, and deletion.
 

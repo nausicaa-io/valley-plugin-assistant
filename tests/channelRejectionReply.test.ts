@@ -1,19 +1,16 @@
 import './backendFileFixture'
 import { describe, expect, it, vi } from 'vitest'
 import { channelManager } from '../src/backend/channels/manager'
-import { AssistantRepository } from '../src/backend/persistence/repositories'
-import { datasetFixture } from './backendDatasetFixture'
 import type { ChannelInboundMessage } from '../src/backend/channels/types'
 
 describe('a channel message rejected before it reaches a conversation', () => {
   it('tells the sender in a plain reply on Telegram and WhatsApp, and never answers a sender who is not allowed', async () => {
-    const repository = new AssistantRepository(datasetFixture())
     const config = { bot: { type: 'telegram', name: 'Field bot', allowFrom: ['fern'], enabled: true }, wa: { type: 'whatsapp', name: 'Field phone', allowFrom: ['moss'], enabled: true, phoneNumberId: 'phone' } }
     const manager = channelManager as unknown as { readConfig: () => Promise<typeof config>; mediaQueue: { accept(id: string, message: ChannelInboundMessage): Promise<void> } }
     vi.spyOn(manager, 'readConfig').mockResolvedValue(config)
     const dispatch = vi.spyOn(channelManager, 'dispatch').mockResolvedValue(['sent'])
     const onInbound = vi.fn(async () => { throw new Error('Assistant is stopping') })
-    channelManager.bindRuntime({ repository, onInbound, onLifecycle: async () => {} })
+    channelManager.bindRuntime({ onInbound, onLifecycle: async () => {} })
 
     await manager.mediaQueue.accept('bot', { providerEventId: '1', providerMessageId: '41', chatRef: 'fern', senderId: 'fern', topicId: '7', chatType: 'supergroup', text: 'Water the ferns' })
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalledOnce())

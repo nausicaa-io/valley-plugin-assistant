@@ -1,0 +1,101 @@
+import { describe, expect, it, vi } from 'vitest'
+import { memoryFiles, memoryStore } from './memoryFiles'
+import type { ChatRun } from '../src/backend/persistence/chatStore'
+import type { AiMessage } from '../src/types'
+
+const idle = (revision = 1): ChatRun => ({ revision, state: 'IDLE', runId: null, queue: [], paused: false, error: null })
+const meta = (id: string, index = 0) => ({ id, title: `Moss survey ${index}`, createdAt: index, updatedAt: index, messageCount: 2, preview: `Survey ${index}` })
+
+describe('per-chat folder store', () => {
+  it('keeps one conversation in one folder: chat.json, run.json and an append-only events.jsonl', async () => {
+    const store = memoryStore()
+    await store.commit('moss', { meta: meta('moss'), messages: [{ role: 'user', content: 'Inspect moss' }], events: [{ type: 'question', question: { id: 'q1', conversationId: 'moss', connectionId: 'local', recipientId: 'local-user', text: 'Which plot?', choices: [], expiresAt: 1, state: 'OPEN' } }], run: idle() })
+    await store.commit('moss', { messages: [{ role: 'user', content: 'Inspect moss' }, { role: 'assistant', content: 'Moss holds water.' }] })
+    expect(store.memory.tree(store.dir('moss'))).toEqual(['chat.json', 'events.jsonl', 'run.json'])
+    const lines = store.memory.text(store.file('moss', 'events.jsonl'))!.trim().split('\n').map(line => JSON.parse(line))
+    expect(lines.map(line => [line.type, line.index])).toEqual([['message', 0], ['question', undefined], ['message', 1]])
+    const reread = await memoryStore(store.memory).log('moss')
+    expect(reread.messages.map(message => message.content)).toEqual(['Inspect moss', 'Moss holds water.'])
+    expect(reread.questions.get('q1')).toMatchObject({ state: 'OPEN' })
+  })
+
+  it('tolerates a last line cut short by a crash, reports it once and continues on a new line', async () => {
+    const files = memoryFiles(), report = vi.fn()
+    const store = memoryStore(files)
+    await store.commit('fern', { meta: meta('fern'), messages: [{ role: 'user', content: 'Count fronds' }] })
+    await files.append(store.file('fern', 'events.jsonl'), '{"type":"message","at":1,"index":1,"message":{"role":"assis')
+    const { ChatStore, ChatCache } = await import('../src/backend/persistence/chatStore')
+    const reopened = new ChatStore(files, '/realm', new ChatCache(), report)
+    const log = await reopened.log('fern')
+    expect(log.messages).toHaveLength(1)
+    expect(log.torn).toBe(1)
+    expect(report).toHaveBeenCalledOnce()
+    expect(report.mock.calls[0][0]).toContain('chats/fern/events.jsonl')
+    await reopened.append('fern', [{ type: 'message', index: 1, message: { role: 'assistant', content: 'Twelve fronds.' } }])
+    const again = new ChatStore(files, '/realm', new ChatCache(), report)
+    expect((await again.log('fern')).messages.map(message => message.content)).toEqual(['Count fronds', 'Twelve fronds.'])
+  })
+
+  it('marks only runs that need recovery, so a start reads just those', async () => {
+    const store = memoryStore()
+    await store.commit('lichen', { meta: meta('lichen'), run: { ...idle(2), state: 'INFERRING', runId: 'run' } })
+    await store.commit('moss', { meta: meta('moss'), run: idle() })
+    expect(await store.running()).toEqual(['lichen'])
+    await store.writeRun('lichen', idle(3))
+    expect(await store.running()).toEqual([])
+    const writes = vi.spyOn(store.memory, 'write')
+    await store.writeRun('lichen', idle(3))
+    expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('removes a chat by renaming its folder away first, so a removal cut short is found again and never lists', async () => {
+    const store = memoryStore()
+    await store.commit('moss', { meta: meta('moss'), messages: [{ role: 'user', content: 'Moss' }], run: { ...idle(), state: 'QUEUED', queue: [{ id: 't', conversationId: 'moss', text: 'Moss', attachments: [], createdAt: 1, priority: 0, editing: false }] } })
+    await store.files.write(`${store.attachmentsDir('moss')}/plot.png`, 'png')
+    expect(await store.running()).toEqual(['moss'])
+    const dir = await store.hide('moss')
+    expect(dir).toMatch(/\/chats\/\.deleting\/moss-[0-9a-f-]{36}$/)
+    expect(await store.list()).toEqual([])
+    expect(await store.running()).toEqual([])
+    expect(await store.hidden()).toEqual([{ id: 'moss', dir }])
+    expect((await store.logAt(dir!)).messages).toEqual([{ role: 'user', content: 'Moss' }])
+    await store.files.remove(dir!)
+    expect(store.memory.tree(store.base)).toEqual([])
+    // A plain removal leaves nothing either.
+    await store.commit('fern', { meta: meta('fern'), messages: [{ role: 'user', content: 'Fern' }], run: idle() })
+    await store.remove('fern')
+    expect(store.memory.tree(store.base)).toEqual([])
+  })
+
+  it('drops a folder that was never saved as a chat after a day, and keeps a fresh one', async () => {
+    const store = memoryStore()
+    await store.files.write(`${store.attachmentsDir('draft')}/note.txt`, 'draft')
+    vi.spyOn(store.memory, 'stat').mockImplementation(async file => file === store.dir('draft') ? { size: 0, mtimeMs: 0 } : null)
+    await store.sweep(60_000)
+    expect(store.memory.tree(store.dir('draft'))).toEqual(['attachments/note.txt'])
+    await store.sweep(2 * 24 * 60 * 60 * 1000)
+    expect(store.memory.tree(store.dir('draft'))).toEqual([])
+  })
+
+  it('lists 1,000 chats from their chat.json files and opens one with 5,000 events', async () => {
+    const store = memoryStore()
+    for (let index = 0; index < 1000; index++) await store.files.write(store.file(`chat-${index}`, 'chat.json'), JSON.stringify(meta(`chat-${index}`, index)))
+    const body = 'Lichen and moss share the north face of the boulder. '.repeat(4)
+    const events = Array.from({ length: 5000 }, (_, index) => JSON.stringify({ type: 'message', at: index, index, message: { id: `m${index}`, role: index % 2 ? 'assistant' : 'user', content: `${body}${index}` } satisfies AiMessage }))
+    await store.files.write(store.file('chat-7', 'events.jsonl'), events.join('\n') + '\n')
+    const reads = vi.spyOn(store.memory, 'read'), ranged = vi.spyOn(store.memory, 'readFrom')
+    let started = performance.now()
+    const listed = await store.list()
+    const listing = performance.now() - started
+    expect(listed).toHaveLength(1000)
+    expect(reads.mock.calls.every(([file]) => file.endsWith('/chat.json'))).toBe(true)
+    expect(ranged).not.toHaveBeenCalled()
+    started = performance.now()
+    const log = await store.log('chat-7')
+    const opening = performance.now() - started
+    expect(log.messages).toHaveLength(5000)
+    expect(ranged).toHaveBeenCalledOnce()
+    // Measured on memory files; the clone check measures the host path.
+    console.info(`[chat store] list 1,000 chats ${listing.toFixed(1)} ms, open 5,000 events ${opening.toFixed(1)} ms`)
+  })
+})

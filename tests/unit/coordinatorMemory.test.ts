@@ -1,11 +1,10 @@
 import v8 from 'node:v8'
+import { memoryStore } from '../memoryFiles'
 import vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { SessionCoordinator, type CoordinatorPorts } from '../../src/backend/engine/coordinator'
 import type { SessionSnapshot } from '../../src/contracts/execution'
 import type { TurnAdmission } from '../../src/backend/engine/responsiveness'
-import { AssistantRepository } from '../../src/backend/persistence/repositories'
-import { datasetFixture } from '../backendDatasetFixture'
 
 v8.setFlagsFromString('--expose-gc')
 const gc = vm.runInNewContext('gc') as () => void
@@ -20,7 +19,7 @@ describe('session coordinator memory', () => {
     const copies = Array.from({ length: count }, (_, index) => structuredClone(thread(`copy-${index}`)))
     const oneCopy = heap() - start
     copies.length = 0
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), { publish: () => {}, project: async () => {}, run: async () => {} })
+    const coordinator = new SessionCoordinator(memoryStore(), { publish: () => {}, project: async () => {}, run: async () => {} })
     const before = heap()
     for (let index = 0; index < count; index++) {
       const id = `moss-${index}`, turn = crypto.randomUUID()
@@ -33,23 +32,15 @@ describe('session coordinator memory', () => {
   }, 60000)
 
   it('keeps messages only for running and recently used conversations and reloads the others with their state', async () => {
-    // About 1 MB per conversation, like the largest stored chats; the transaction skips the fixture's whole-table rollback copy.
+    // About 1 MB per conversation, like the largest stored chats.
     const large = (id: string, size: number) => ({ id, title: 'Moss', createdAt: 1, updatedAt: 1, messages: Array.from({ length: 40 }, (_, index) => ({ id: `${id}-${index}`, role: 'user' as const, content: `${id} moss note ${index} `.padEnd(size, 'lichen ') })) })
-    const data = datasetFixture()
-    data.transaction = (async (operations: Array<{ dataset: string; operation: string; key?: Record<string, unknown>; values?: Record<string, unknown> }>) => {
-      for (const operation of operations) {
-        const table = data.dataset(operation.dataset)
-        if (operation.operation === 'insert') await table.insert(operation.values as never)
-        else if (operation.operation === 'delete') await table.delete(operation.key as never)
-        else await table.upsert(operation.values as never)
-      }
-    }) as never
+    const store = memoryStore()
     const seen = new Map<string, number[]>()
     const run = async (session: SessionSnapshot, _turn: unknown, controls: Parameters<CoordinatorPorts['run']>[2]) => {
       seen.set(session.conversationId, [...(seen.get(session.conversationId) ?? []), session.thread!.messages.length])
       await controls.message({ id: `${session.conversationId}-reply-${session.thread!.messages.length}`, role: 'assistant', content: 'Forty patches.' })
     }
-    const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish: () => {}, project: async () => {}, run })
+    const coordinator = new SessionCoordinator(store, { publish: () => {}, project: async () => {}, run })
     const internal = coordinator as unknown as { sessions: Map<string, SessionSnapshot>; turnResults: Map<string, { snapshot: SessionSnapshot }> }
     const retained = () => [...internal.sessions.values(), ...[...internal.turnResults.values()].map(result => result.snapshot)].reduce((sum, session) => sum + (session.thread ? JSON.stringify(session.thread.messages).length : 0), 0)
     try {
@@ -65,6 +56,8 @@ describe('session coordinator memory', () => {
       expect(largest).toBeGreaterThan(1000000)
       expect(retained()).toBeLessThanOrEqual(5 * largest)
       expect([...internal.sessions.values()].filter(session => session.thread).length).toBeLessThanOrEqual(5)
+      // The store keeps the history of only the few chats read last.
+      expect(store.cache.logs.size).toBeLessThanOrEqual(4)
 
       const evicted = coordinator.snapshot('moss-0')!
       expect(evicted.thread).toBeUndefined()
@@ -72,7 +65,7 @@ describe('session coordinator memory', () => {
       const reloaded = (await coordinator.load('moss-0'))!
       expect(reloaded.thread!.messages).toEqual([...large('moss-0', 24000).messages, { id: 'moss-0-reply-40', role: 'assistant', content: 'Forty patches.' }])
       expect(reloaded).toMatchObject({ revision: evicted.revision, state: 'IDLE', queue: [] })
-      expect(((await data.dataset('sessions').get({ id: 'moss-0' }))!.payload as unknown as SessionSnapshot).revision).toBe(evicted.revision)
+      expect((await store.run('moss-0'))!.revision).toBe(evicted.revision)
 
       const next = crypto.randomUUID()
       await coordinator.enqueue({ id: next, conversationId: 'moss-1', text: 'Inspect moss again' })
@@ -92,12 +85,12 @@ describe('session coordinator memory', () => {
 
   it('lets idle Telegram and WhatsApp conversations go back to their stored rows and reloads them for the next message', async () => {
     const channelThread = (id: string, index: number) => ({ id, title: 'Fern', createdAt: 1, updatedAt: 1, source: index % 2 ? 'whatsapp' as const : 'telegram' as const, channelId: index % 2 ? 'whatsapp' : 'telegram', chatRef: `fern-${index}`, messages: Array.from({ length: 20 }, (_, message) => ({ id: `${id}-${message}`, role: 'user' as const, content: `${id} fern note ${message} `.padEnd(12000, 'frond ') })) })
-    const data = datasetFixture(), seen = new Map<string, Array<{ messages: number; sender?: string }>>()
+    const store = memoryStore(), seen = new Map<string, Array<{ messages: number; sender?: string }>>()
     const run = async (session: SessionSnapshot, _turn: unknown, controls: Parameters<CoordinatorPorts['run']>[2]) => {
       seen.set(session.conversationId, [...(seen.get(session.conversationId) ?? []), { messages: session.thread!.messages.length, sender: session.thread!.channelSenderId }])
       await controls.message({ id: `${session.conversationId}-reply-${session.thread!.messages.length}`, role: 'assistant', content: 'Fronds counted.' })
     }
-    const coordinator = new SessionCoordinator(new AssistantRepository(data), { publish: () => {}, project: async () => {}, run })
+    const coordinator = new SessionCoordinator(store, { publish: () => {}, project: async () => {}, run })
     const holding = (value: SessionCoordinator) => [...(value as unknown as { sessions: Map<string, SessionSnapshot> }).sessions.values()].filter(session => session.thread).map(session => session.conversationId)
     try {
       for (let index = 0; index < 20; index++) {
@@ -118,7 +111,7 @@ describe('session coordinator memory', () => {
       expect(holding(coordinator)).toHaveLength(4)
     } finally { await coordinator.close() }
 
-    const restored = new SessionCoordinator(new AssistantRepository(data), { publish: () => {}, project: async () => {}, run })
+    const restored = new SessionCoordinator(memoryStore(store.memory), { publish: () => {}, project: async () => {}, run })
     try {
       await restored.restore()
       expect(holding(restored)).toEqual([])

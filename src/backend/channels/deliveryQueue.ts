@@ -1,5 +1,5 @@
 import type { DeliveryReceipt, MessageContent, MessageDestination } from '../../contracts/channel'
-import { AssistantRepository, record } from '../persistence/repositories'
+import type { ChannelStore } from '../persistence/channelStore'
 import { runExclusive } from '../fileQueue'
 
 export interface OutboundDelivery extends DeliveryReceipt {
@@ -9,23 +9,32 @@ export interface OutboundDelivery extends DeliveryReceipt {
   triggeringCallId?: string
   parts?: Array<DeliveryReceipt & { content: MessageContent }>
 }
+/** Deliveries go through a Telegram or WhatsApp connection; its records are kept in that connection's log. */
+export function channelOf(destination: MessageDestination): string {
+  if (!destination.channelId) throw new DeliveryRejected('This conversation has no channel connection')
+  return destination.channelId
+}
 export class DeliveryRejected extends Error {
   constructor(message: string, readonly retryAfterMs?: number) { super(message) }
 }
 
 export class DeliveryQueue {
-  constructor(private repository: AssistantRepository) {}
+  constructor(private channels: ChannelStore) {}
 
+  /** A send cut short by a stop has no provider receipt: its outcome is unknown and it is never retried automatically. */
   async recover(): Promise<void> {
-    for (const delivery of await this.repository.rows<OutboundDelivery>('outbound_deliveries', { state: 'DISPATCHING' })) {
+    for (const channelId of await this.channels.channels()) for (const delivery of await this.channels.all<OutboundDelivery>(channelId, 'delivery')) {
+      if (delivery.state !== 'DISPATCHING') continue
       delivery.state = 'UNKNOWN'; delivery.error = 'The app stopped before a provider receipt was saved. Do not retry automatically.'
       for (const part of delivery.parts ?? []) if (part.state === 'DISPATCHING') { part.state = 'UNKNOWN'; part.error = delivery.error }
       await this.persist(delivery)
     }
   }
 
+  get(channelId: string, id: string): Promise<OutboundDelivery | null> { return this.channels.get<OutboundDelivery>(channelId, 'delivery', id) }
+
   private persist(delivery: OutboundDelivery) {
-    return this.repository.data.transaction([{ dataset: 'outbound_deliveries', operation: 'upsert', values: record(delivery.id, delivery.destination.conversationId, delivery.state, delivery) }])
+    return this.channels.put(channelOf(delivery.destination), 'delivery', { ...delivery, conversationId: delivery.destination.conversationId })
   }
 
   async send(input: { id: string; destination: MessageDestination; content: MessageContent; triggeringCallId?: string }, dispatch: () => Promise<string[]>): Promise<OutboundDelivery> {
@@ -34,7 +43,7 @@ export class DeliveryQueue {
 
   async sendParts(input: { id: string; destination: MessageDestination; content: MessageContent; requestContent?: MessageContent; triggeringCallId?: string }, contents: MessageContent[], dispatch: (content: MessageContent) => Promise<string[]>, retryFailed = false): Promise<OutboundDelivery> {
     return runExclusive(`delivery:${input.id}`, async () => {
-      const existing = await this.repository.get<OutboundDelivery>('outbound_deliveries', input.id)
+      const existing = await this.get(channelOf(input.destination), input.id)
       if (existing) {
         if (JSON.stringify(existing.destination) !== JSON.stringify(input.destination) || JSON.stringify(existing.content) !== JSON.stringify(input.content)) throw new Error('Delivery identity conflicts with an existing message')
         const pending = existing.state !== 'FAILED' && existing.parts?.some(part => part.state === 'PENDING')
@@ -61,10 +70,10 @@ export class DeliveryQueue {
   }
 
   async providerReceipt(channelId: string, providerMessageId: string, state: 'DELIVERED' | 'READ' | 'FAILED', error?: string): Promise<void> {
-    for (const delivery of await this.repository.rows<OutboundDelivery>('outbound_deliveries')) {
-      if (delivery.destination.channelId !== channelId || !delivery.providerMessageIds.includes(providerMessageId)) continue
+    for (const delivery of await this.channels.all<OutboundDelivery>(channelId, 'delivery')) {
+      if (!delivery.providerMessageIds.includes(providerMessageId)) continue
       await runExclusive(`delivery:${delivery.id}`, async () => {
-        const current = await this.repository.get<OutboundDelivery>('outbound_deliveries', delivery.id)
+        const current = await this.get(channelId, delivery.id)
         if (!current) return
         const part = current.parts?.find(value => value.providerMessageIds.includes(providerMessageId))
         if (part && part.state !== 'READ' && !(part.state === 'DELIVERED' && state === 'FAILED')) { part.state = state; part.error = error }
@@ -74,15 +83,5 @@ export class DeliveryQueue {
         await this.persist(current)
       })
     }
-  }
-
-  async receipt(id: string, status: 'DELIVERED' | 'READ'): Promise<void> {
-    await runExclusive(`delivery:${id}`, async () => {
-      const delivery = await this.repository.get<OutboundDelivery>('outbound_deliveries', id)
-      if (!delivery || !['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state)) return
-      if (delivery.state === 'READ') return
-      delivery.state = status
-      await this.persist(delivery)
-    })
   }
 }

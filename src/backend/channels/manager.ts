@@ -21,7 +21,8 @@ import { dispatchTelegram } from './adapters/telegram'
 import { dispatchWhatsApp } from './adapters/whatsapp'
 import { InboundMediaQueue } from './ingestionQueue'
 import { ChannelActions, ChannelChoices, type ChannelActor, type PlanChannelAction } from './actions'
-import { AssistantRepository } from '../persistence/repositories'
+import { channelStore } from '../persistence/channelStore'
+import { replyWindowOpen } from './bus'
 import { channelConfigurationRevisions, readChannelConfigurations, writeChannelConfigurations } from '../configuration/channels'
 import { effectiveSettings } from '../configuration/settings'
 import { channelCapabilities } from './capabilities'
@@ -29,7 +30,6 @@ import { DeliveryRejected } from './deliveryQueue'
 import type { ChannelDispatchAttachment } from './mediaProbe'
 
 export interface ChannelRuntimeBinding {
-  repository: AssistantRepository
   onInbound(channelId: string, message: ChannelInboundMessage): Promise<void>
   onLifecycle(channelId: string, event: ChannelLifecycleEvent): Promise<void>
   onAction?(channelId: string, action: PlanChannelAction, actor: ChannelActor): Promise<void>
@@ -131,8 +131,8 @@ class ChannelManager {
   bindRuntime(runtime: ChannelRuntimeBinding): void {
     if (this.mediaQueue) throw new Error('Channel runtime is already bound')
     this.runtime = runtime
-    this.actions = new ChannelActions(runtime.repository)
-    this.mediaQueue = new InboundMediaQueue(runtime.repository, {
+    this.actions = new ChannelActions(channelStore())
+    this.mediaQueue = new InboundMediaQueue(channelStore(), {
       download: async (id, media, signal) => {
         const config = (await this.readConfig('/realm'))[id]
         if (!config?.enabled) throw new Error('Channel is disabled')
@@ -148,7 +148,7 @@ class ChannelManager {
         if (!config?.enabled || !config.allowFrom.some(entry => entry.trim() === message.chatRef.trim())) throw new Error('Sender is no longer allowed')
         if (message.data?.startsWith('choice:')) {
           if (!message.senderId) throw new Error('Configuration choice has no authenticated sender')
-          const accepted = await new ChannelChoices(runtime.repository).consume(message.data, { channelId: id, chatRef: message.chatRef, senderId: message.senderId, messageId: message.callbackMessageId }, (value, questionId, reply) => runtime.onInbound(id, questionId ? { ...message, data: undefined, text: value, questionId } : reply ? { ...message, data: undefined, text: value } : { ...message, data: value }))
+          const accepted = await new ChannelChoices(channelStore()).consume(message.data, { channelId: id, chatRef: message.chatRef, senderId: message.senderId, messageId: message.callbackMessageId }, (value, questionId, reply) => runtime.onInbound(id, questionId ? { ...message, data: undefined, text: value, questionId } : reply ? { ...message, data: undefined, text: value } : { ...message, data: value }))
           if (!accepted) throw new Error('This choice expired or belongs to another sender or message')
           return
         }
@@ -174,8 +174,9 @@ class ChannelManager {
   async recoverInbound(): Promise<void> { await this.mediaQueue?.recover() }
   async inboundJobs(channelId?: string) {
     if (!this.runtime) return []
-    const jobs = await this.runtime.repository.rows<import('./ingestionQueue').InboundMediaJob>('inbound_media_jobs')
-    return jobs.filter(job => !channelId || job.channelId === channelId).map(job => ({ id: job.id, channelId: job.channelId, chatRef: job.message.chatRef, providerMessageId: job.message.providerMessageId, state: job.state, attempts: job.attempts, error: job.error, receivedAt: job.message.receivedAt, media: job.message.media?.map(media => ({ fileName: media.fileName, media: media.metadata.media })) }))
+    const store = channelStore(), jobs: import('./ingestionQueue').InboundMediaJob[] = []
+    for (const id of channelId ? [channelId] : await store.channels()) jobs.push(...await store.all<import('./ingestionQueue').InboundMediaJob>(id, 'media'))
+    return jobs.map(job => ({ id: job.id, channelId: job.channelId, chatRef: job.message.chatRef, providerMessageId: job.message.providerMessageId, state: job.state, attempts: job.attempts, error: job.error, receivedAt: job.message.receivedAt, media: job.message.media?.map(media => ({ fileName: media.fileName, media: media.metadata.media })) }))
   }
   async retryInbound(id: string): Promise<void> { if (!this.mediaQueue) throw new Error('Channel runtime is unavailable'); await this.mediaQueue.retry(id) }
   async createAction(action: PlanChannelAction, actor: ChannelActor): Promise<string> { if (!this.actions) throw new Error('Channel actions are unavailable'); return this.actions.issue(action, actor) }
@@ -609,8 +610,7 @@ class ChannelManager {
     if (!reason && await secretState(root, channelKey(destination.channelId!), owner) !== 'ok') reason = 'Channel credential is missing or unreadable'
     if (!reason && destination.kind === 'whatsapp' && !config?.phoneNumberId) reason = 'WhatsApp phone number is not configured'
     const applicationMaxBytes = (await effectiveSettings(root, owner)).importMaxBytes
-    const receipts = destination.kind === 'whatsapp' && this.runtime ? await (api ? new AssistantRepository(api.data) : this.runtime.repository).rows<{ receivedAt: number }>('inbound_receipts', { conversationId: destination.conversationId }) : []
-    const windowOpen = destination.kind !== 'whatsapp' || receipts.some(receipt => receipt.receivedAt > Date.now() - 24 * 60 * 60 * 1000)
+    const windowOpen = await replyWindowOpen(channelStore(api), destination)
     const types = [...new Set(Object.values(channelCapabilities).flatMap(value => value.kinds))]
     return {
       ...protocol, available: !reason, reason, applicationMaxBytes,

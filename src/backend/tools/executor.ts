@@ -2,16 +2,9 @@ import { resolveGuard, redactSecrets } from '@valley/plugin-sdk'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import type { AiToolCall } from '../../types'
 import type { ToolExecutionContext, ToolResult } from '../../contracts/tools'
-import { AssistantRepository, record } from '../persistence/repositories'
+import type { ChatStore, ToolExecution as Execution } from '../persistence/chatStore'
 import type { ToolRegistry } from './registry'
 
-interface Execution {
-  id: string
-  signature: string
-  state: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'UNKNOWN'
-  result?: ToolResult
-  effect: string
-}
 const stable = (value: unknown): string => value === null || typeof value !== 'object' ? JSON.stringify(value) : Array.isArray(value) ? `[${value.map(stable).join(',')}]` : `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(',')}}`
 const failure = (code: string, message: string, outcomeUnknown = false): ToolResult => ({ success: false, error: { code, message: redactSecrets(message), recoverable: !outcomeUnknown, ...(outcomeUnknown ? { outcomeUnknown: true } : {}) } })
 const terminalCodes = new Set(['TARGET_REQUIRED', 'TARGET_UNAVAILABLE', 'RENDERER_UNAVAILABLE', 'RENDERER_LOST', 'RENDERER_TIMEOUT', 'OWNER_CHANGED', 'OWNER_UNAVAILABLE'])
@@ -21,7 +14,7 @@ const windowGone = /application window or document is unavailable|Select an avai
 const terminal = (code: string, notApplied: boolean, message: string): boolean => terminalCodes.has(code) && !(code === 'TARGET_UNAVAILABLE' && notApplied && !windowGone.test(message))
 
 export class ToolExecutor {
-  constructor(private registry: ToolRegistry, private repository: AssistantRepository) {}
+  constructor(private registry: ToolRegistry, private store: ChatStore) {}
 
   async execute(call: AiToolCall, context: ToolExecutionContext): Promise<ToolResult> {
     const tool = this.registry.get(call.name)
@@ -30,15 +23,16 @@ export class ToolExecutor {
     const parsed = tool.parameters.safeParse(call.arguments)
     if (!parsed.success) return failure('INVALID_INPUT', parsed.error.message)
     const id = `${context.runId}:${call.id}`, signature = stable({ name: call.name, input: parsed.data })
-    const previous = await this.repository.get<Execution>('tool_executions', id)
+    const log = await this.store.log(context.conversationId)
+    const previous = log.tools.get(id)
     if (previous?.signature !== undefined && previous.signature !== signature) return failure('CALL_ID_CONFLICT', 'Tool call identity was reused with different input.')
     if (previous?.state === 'COMPLETED') return previous.result!
     if (tool.effect === 'non-idempotent') {
-      const records = await this.repository.rows<Execution>('tool_executions', { conversationId: context.conversationId })
-      if (records.some(record => record.signature === signature && ['RUNNING', 'UNKNOWN'].includes(record.state))) return failure('UNKNOWN_PREVIOUS_OUTCOME', 'An earlier execution has an unknown outcome. Inspect the destination before attempting another operation.', true)
+      // An accepted effect whose outcome stayed unknown is never run again with the same input.
+      if ([...log.tools.values()].some(record => record.signature === signature && ['RUNNING', 'UNKNOWN'].includes(record.state))) return failure('UNKNOWN_PREVIOUS_OUTCOME', 'An earlier execution has an unknown outcome. Inspect the destination before attempting another operation.', true)
     }
     const entry: Execution = { id, signature, state: 'PENDING', effect: tool.effect }
-    const persist = () => this.repository.data.transaction([{ dataset: 'tool_executions', operation: 'upsert', values: record(id, context.conversationId, entry.state, entry) }])
+    const persist = () => this.store.append(context.conversationId, [{ type: 'tool', execution: structuredClone(entry) }])
     await persist()
     const targets = tool.guardTargets(parsed.data)
     const policy = await context.operation.api.policy.read()

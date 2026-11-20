@@ -4,9 +4,8 @@ import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import { registerAttachmentImport } from '../../src/backend/engine/attachmentTools'
 import { ToolRegistry } from '../../src/backend/tools/registry'
 import { ToolExecutor } from '../../src/backend/tools/executor'
-import { AssistantRepository } from '../../src/backend/persistence/repositories'
 import type { ToolExecutionContext } from '../../src/contracts/tools'
-import { datasetFixture } from '../backendDatasetFixture'
+import { memoryStore } from '../memoryFiles'
 
 const hooks = vi.hoisted(() => ({ importFile: vi.fn(), reference: vi.fn() }))
 vi.mock('../../src/backend/attachments', () => ({ importAttachmentFile: hooks.importFile, referenceAttachments: hooks.reference }))
@@ -14,7 +13,7 @@ const attachment = { id: 'b05d45cd-0d72-446e-9fdb-66ed917b1bd9', fileName: 'Mech
 beforeEach(() => { hooks.importFile.mockReset().mockResolvedValue(attachment); hooks.reference.mockReset().mockResolvedValue(undefined) })
 
 function fixture() {
-  const registry = new ToolRegistry(), repository = new AssistantRepository(datasetFixture())
+  const registry = new ToolRegistry(), repository = memoryStore()
   const access = { root: { id: 'root', path: '/realm' }, cwd: '/realm', home: '/home/student' } as Parameters<typeof registerAttachmentImport>[1]['access']
   const options = { conversationId: 'conversation', scopeId: 'scope', planning: false, access }
   registerAttachmentImport(registry, options)

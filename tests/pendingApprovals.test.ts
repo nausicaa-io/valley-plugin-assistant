@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { memoryStore } from './memoryFiles'
 import type { ApprovalDraft } from '@valley/plugin-sdk'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { initLocalization } from '../src/localization'
@@ -10,8 +11,6 @@ import zhCN from '../locales/zh-CN.json'
 import { createMockValleyApi } from './mock'
 import { getStore, disposeStore } from '../src/store'
 import { SessionCoordinator } from '../src/backend/engine/coordinator'
-import { AssistantRepository } from '../src/backend/persistence/repositories'
-import { datasetFixture } from './backendDatasetFixture'
 import type { TurnSubmission } from '../src/contracts/execution'
 
 afterEach(() => { vi.useRealTimers() })
@@ -24,7 +23,7 @@ describe('backend pending approvals', () => {
   it('releases its slot while awaiting approval and reacquires capacity before effects resume', async () => {
     let approve!: () => void, finishOther!: () => void
     const effects: string[] = []
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
+    const coordinator = new SessionCoordinator(memoryStore(), { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
       await controls.state('INFERRING')
       if (session.conversationId === 'waiting') {
         await controls.state('AWAITING_TOOLS')
@@ -47,7 +46,7 @@ describe('backend pending approvals', () => {
   })
   it('cancels a pending approval on shutdown and never dispatches a late effect', async () => {
     const execute = vi.fn()
-    const coordinator = new SessionCoordinator(new AssistantRepository(datasetFixture()), { publish: vi.fn(), project: async () => {}, run: async (_session, _turn, controls) => {
+    const coordinator = new SessionCoordinator(memoryStore(), { publish: vi.fn(), project: async () => {}, run: async (_session, _turn, controls) => {
       await controls.state('INFERRING'); await controls.state('AWAITING_TOOLS'); await controls.state('AWAITING_APPROVAL')
       await new Promise<void>(resolve => controls.signal.addEventListener('abort', () => resolve(), { once: true }))
       controls.signal.throwIfAborted()
@@ -60,7 +59,7 @@ describe('backend pending approvals', () => {
     expect(coordinator.snapshot('waiting')?.state).toBe('INTERRUPTED')
   })
   it('restores interrupted approval sessions without replaying the turn', async () => {
-    const repository = new AssistantRepository(datasetFixture())
+    const repository = memoryStore()
     const coordinator = new SessionCoordinator(repository, { publish: vi.fn(), project: async () => {}, run: async (_session, _turn, controls) => {
       await controls.state('INFERRING'); await controls.state('AWAITING_TOOLS'); await controls.state('AWAITING_APPROVAL')
       await new Promise<void>(resolve => controls.signal.addEventListener('abort', () => resolve(), { once: true }))

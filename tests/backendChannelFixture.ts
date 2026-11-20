@@ -3,18 +3,21 @@ import type { PluginBackendApi } from '@valley/plugin-sdk'
 import type { AiChatThread, ChannelInfo, CustomCommand, AiPersonality } from '../src/types'
 import type { RuntimeHooks } from '../src/backend/runtimes'
 import { datasetFixture } from './backendDatasetFixture'
+import { memoryFiles } from './memoryFiles'
 
 const fixtureHooks = vi.hoisted(() => ({
   threads: new Map<string, AiChatThread>(), channels: [] as ChannelInfo[],
   infer: vi.fn(), dispatch: vi.fn(), activity: vi.fn(), ingest: vi.fn(), compile: vi.fn(), attachment: vi.fn(), importFile: vi.fn(), attachments: vi.fn(),
-  deleted: new Set<string>(), commands: [] as CustomCommand[], profiles: [] as AiPersonality[], settings: {} as Record<string, unknown>
+  deleted: new Set<string>(), commands: [] as CustomCommand[], profiles: [] as AiPersonality[], settings: {} as Record<string, unknown>,
+  files: undefined as unknown as ReturnType<typeof import('./memoryFiles').memoryFiles>
 }))
+// Chat folders and channel logs live in memory files; the chat files themselves are the `threads` map below.
+// An operation's API in a test may carry its own `files` to stand for that operation's grants.
+vi.mock('../src/backend/persistence/files', async original => ({ ...await original<typeof import('../src/backend/persistence/files')>(), hostFiles: (api: { files?: unknown }) => (api?.files && 'append' in (api.files as object) ? api.files : fixtureHooks.files) }))
 vi.mock('../src/backend/threads', () => ({
   readChat: async (_root: string, id: string) => structuredClone(fixtureHooks.threads.get(id) ?? null),
   saveChat: async (_root: string, thread: AiChatThread) => { if (fixtureHooks.deleted.has(thread.id)) throw new Error('Conversation deleted'); fixtureHooks.threads.set(thread.id, structuredClone(thread)) },
   clearChat: async (_root: string, id: string) => { fixtureHooks.threads.delete(id) },
-  // The fixture has no search index, so restore repairs every chat file as it did before the restore check existed.
-  chatFileCurrent: async () => false,
   readGuardOverrides: async () => null
 }))
 vi.mock('../src/backend/store', () => ({
@@ -38,6 +41,7 @@ import { initBackend } from '../src/backend/runtime'
 
 const runtimes: AssistantRuntime[] = []
 beforeEach(() => {
+  fixtureHooks.files = memoryFiles()
   fixtureHooks.threads.clear(); fixtureHooks.deleted.clear(); fixtureHooks.commands = []; fixtureHooks.profiles = []
   fixtureHooks.settings = {}
   fixtureHooks.channels = [

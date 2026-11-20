@@ -2,9 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { probeWebP, trustedProviderReference } from '../../src/backend/channels/mediaProbe'
 import { ChannelBus } from '../../src/backend/channels/bus'
-import { AssistantRepository, record } from '../../src/backend/persistence/repositories'
 import { initBackend } from '../../src/backend/runtime'
-import { datasetFixture } from '../backendDatasetFixture'
+import { memoryChannels } from '../memoryFiles'
 
 const hooks = vi.hoisted(() => ({ metadata: vi.fn(), open: vi.fn(), dispatch: vi.fn() }))
 vi.mock('../../src/backend/attachments', () => ({ conversationAttachmentMetadata: hooks.metadata, openOwnedAttachment: hooks.open }))
@@ -27,32 +26,35 @@ describe('bounded sticker probes and provider provenance', () => {
     expect(() => probeWebP(new Uint8Array(16), 16)).toThrow('WebP')
   })
   it('rejects invalid actual sticker dimensions even when caller metadata claims valid dimensions', async () => {
-    const data = datasetFixture(), bytes = webp(123, 456)
+    const bytes = webp(123, 456)
     const read = vi.fn(async () => ({ base64: btoa(String.fromCharCode(...bytes)), done: true })), release = vi.fn(async () => {})
-    initBackend({ data, files: { read, release } } as unknown as PluginBackendApi)
+    initBackend({ files: { read, release } } as unknown as PluginBackendApi)
     hooks.metadata.mockResolvedValue({ attachment: { path: 'blob', fileName: 'sticker.webp', mime: 'image/webp' }, bytes: bytes.length })
     hooks.open.mockResolvedValue({ handle: 'file', size: bytes.length })
-    const bus = new ChannelBus(new AssistantRepository(data), vi.fn())
+    const bus = new ChannelBus(memoryChannels(), vi.fn())
     await expect(bus.send({ id: 'send', conversationId: 'chat', destination: { kind: 'telegram', conversationId: 'chat', channelId: 'bot', chatRef: '123' }, content: { type: 'attachment', attachmentId: 'attachment', media: 'sticker', metadata: { media: 'sticker', width: 512, height: 512 } } })).rejects.toThrow('dimensions')
     expect(read).toHaveBeenCalledWith('file', { offset: 0, maxBytes: 65536 })
     expect(release).toHaveBeenCalledWith(['file'])
     expect(hooks.dispatch).not.toHaveBeenCalled()
   })
   it('derives reuse authority only from a persisted attachment on the same connection and media kind', async () => {
-    const data = datasetFixture(), repository = new AssistantRepository(data)
-    initBackend({ data } as unknown as PluginBackendApi)
-    await data.transaction([{ dataset: 'inbound_media_jobs', operation: 'insert', values: record('job', 'channel:bot:123', 'COMPLETE', { id: 'job', channelId: 'bot', state: 'COMPLETE', message: { attachments: [{ id: 'attachment' }], media: [{ provider: 'telegram', mediaId: 'trusted-file', metadata: { media: 'sticker', animated: true } }] } }) }])
+    const repository = memoryChannels()
+    initBackend({} as unknown as PluginBackendApi)
+    await repository.put('bot', 'media', { id: 'job', channelId: 'bot', state: 'COMPLETE', message: { chatRef: '123', attachments: [{ id: 'attachment' }], media: [{ provider: 'telegram', mediaId: 'trusted-file', metadata: { media: 'sticker', animated: true } }] } } as never)
+    // Another chat on the same connection gives no authority over this one.
+    await repository.put('bot', 'media', { id: 'elsewhere', channelId: 'bot', state: 'COMPLETE', message: { chatRef: '999', attachments: [{ id: 'other-attachment' }], media: [{ provider: 'telegram', mediaId: 'other-file', metadata: { media: 'sticker' } }] } } as never)
     const destination = { kind: 'telegram' as const, conversationId: 'chat', channelId: 'bot', chatRef: '123' }
     expect(await trustedProviderReference(repository, destination, 'attachment', 'sticker')).toMatchObject({ id: 'trusted-file', channelId: 'bot' })
     expect(await trustedProviderReference(repository, { ...destination, channelId: 'other' }, 'attachment', 'sticker')).toBeUndefined()
     expect(await trustedProviderReference(repository, destination, 'forged-id', 'sticker')).toBeUndefined()
     expect(await trustedProviderReference(repository, destination, 'attachment', 'image')).toBeUndefined()
+    expect(await trustedProviderReference(repository, destination, 'other-attachment', 'sticker')).toBeUndefined()
   })
   it('returns accepted receipts after a WhatsApp window closes without reopening files or sending again', async () => {
-    const data = datasetFixture(), repository = new AssistantRepository(data), bus = new ChannelBus(repository, vi.fn())
+    const repository = memoryChannels(), bus = new ChannelBus(repository, vi.fn())
     const destination = { kind: 'whatsapp' as const, conversationId: 'chat', channelId: 'wa', chatRef: '123' }
     const content = { type: 'attachment' as const, attachmentId: 'file', media: 'file' as const }
-    await data.transaction([{ dataset: 'outbound_deliveries', operation: 'insert', values: record('known', 'chat', 'ACCEPTED', { id: 'known', destination, content, state: 'ACCEPTED', providerMessageIds: ['remote'], parts: [{ id: 'known:0', content, state: 'ACCEPTED', providerMessageIds: ['remote'] }] }) }])
+    await repository.put('wa', 'delivery', { id: 'known', conversationId: 'chat', destination, content, state: 'ACCEPTED', providerMessageIds: ['remote'], parts: [{ id: 'known:0', content, state: 'ACCEPTED', providerMessageIds: ['remote'] }] } as never)
     expect(await bus.send({ id: 'known', conversationId: 'chat', destination, content })).toMatchObject({ state: 'ACCEPTED', providerMessageIds: ['remote'] })
     expect(hooks.metadata).not.toHaveBeenCalled(); expect(hooks.dispatch).not.toHaveBeenCalled()
     await expect(bus.send({ id: 'known', conversationId: 'chat', destination, content: { ...content, attachmentId: 'different' } })).rejects.toThrow('conflicts')

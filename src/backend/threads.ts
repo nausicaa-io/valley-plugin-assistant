@@ -1,219 +1,37 @@
 import type { DatasetRecord, PluginBackendOperationContext } from '@valley/plugin-sdk'
 type OwnerApi = PluginBackendOperationContext['api']
-type DatasetRow = DatasetRecord & { state?: string }
 import { stopChatProcesses } from './processScopes'
-import { assertChatWritable, referenceAttachments, deleteChatData, markChatDeleting, ensureChatAttachmentFolder } from './attachments'
-import { boundedQuery } from './persistence/repositories'
+import { assertChatWritable, referenceAttachments, deleteChatData, markChatDeleting, unmarkChatDeleting } from './attachments'
+import { boundedQuery } from './searchQuery'
 import { cancelChatRuns } from './engine'
 import { t, backendApi } from './runtime'
-import * as fs from './filesystem'
 import path from 'path-browserify'
 import { clampChatTitle } from '../types'
-import type { AiChatSummary, AiChatSource, AiChatThread, AiMessage, AiProviderId, CustomCommand } from '../types'
+import type { AiChatSummary, AiChatThread, AiMessage } from '../types'
 import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
-import { atomicWriteFile } from './filesystem'
-import { chatDir, chorusChannelsDir, chorusChatsDir, chorusDir, isSafeName, safeSegment } from './paths'
-import { queuedWriteJson, runExclusive } from './fileQueue'
-import { readJson, readText } from './repositoryFiles'
-import { normalizeCommands } from './commandConfig'
+import { runExclusive } from './fileQueue'
 import { conversationConfiguration } from './configuration/conversations'
+import { projectExists } from './projects'
 import { transportValue } from './transport'
+import { clearTrajectoryCache } from './trajectory/store'
+import { chatFileOf, chatStore, isChatId, mergeChatFile, messageFingerprint, threadOf, type ChatFile, type ChatStore } from './persistence/chatStore'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { z } from 'zod'
 
-// ── Chats (Meadow/Chorus folders) ────────────────────────────────────────────
-// Each chat is a folder: `settings.json` (meta), an append-only `thread.jsonl`
-// (messages, C12), and an optional `memory.jsonl`. App chats live under
-// `Chats/<id>/`; remote-channel chats split under `Channels/<channelId>/<chatRef>/`.
-
-/** The standalone settings.json shape (the meta, minus the messages). */
-interface ChatMeta {
-  titleOrigin?: 'manual' | 'generated' | 'fallback'
-  titleRevision?: number
-  configurationHash?: string
-  configurationRevision?: number
-  instructionsPath?: string
-  mode?: AiChatThread['mode']
-  plan?: AiChatThread['plan']
-  preview?: string
-  messageCount?: number
-  pendingMessages?: import('../types').PendingMessage[]
-  projectId?: string
-  id: string
-  title: string
-  createdAt: number
-  updatedAt: number
-  model?: { provider: AiProviderId; model: string; connectionId?: string } | null
-  reasoningEffort?: import('../types').ReasoningEffort
-  attachmentParser?: string
-  profileId?: string
-  source?: AiChatSource
-  channelId?: string
-  channelSenderId?: string
-  channelTopicId?: string
-  chatRef?: string
-  channelName?: string
-  channelIdentity?: string
-  commands?: CustomCommand[]
-  pinned?: boolean
-}
-
-const SETTINGS_FILE = 'settings.json'
-const THREAD_FILE = 'thread.jsonl'
-const GUARD_OVERRIDES_FILE = 'guard-overrides.json'
-const RATINGS_FILE = 'ratings.json'
-
-const settingsFile = (dir: string): string => path.join(dir, SETTINGS_FILE)
-const threadFile = (dir: string): string => path.join(dir, THREAD_FILE)
-const guardOverridesFile = (dir: string): string => path.join(dir, GUARD_OVERRIDES_FILE)
-const ratingsFile = (dir: string): string => path.join(dir, RATINGS_FILE)
-
-async function pathExists(file: string, api: OwnerApi = backendApi()): Promise<boolean> {
-  try {
-    await fs.access(file, api)
-    return true
-  } catch {
-    return false
-  }
-}
+// ── Chats ─────────────────────────────────────────────────────────────────────
+// Every conversation, app chat or Telegram/WhatsApp mirror, is one folder `chats/<id>/` (see persistence/chatStore.ts):
+// `chat.json` for its identity and settings, `events.jsonl` for its history, `settings.md` for its instruction note.
 
 function messagePreview(messages: AiMessage[]): string {
   const message = [...messages].reverse().find(message => (message.role === 'assistant' || message.role === 'user') && message.content.trim())
   return message?.content.replace(/\s+/g, ' ').trim().slice(0, 240) ?? ''
 }
 
-function metaOf(thread: AiChatThread): ChatMeta {
-  return {
-    mode: thread.mode,
-    plan: thread.plan,
-    preview: messagePreview(thread.messages),
-    messageCount: thread.messages.length,
-    pendingMessages: thread.pendingMessages,
-    id: thread.id,
-    projectId: thread.projectId,
-    title: thread.title,
-    titleOrigin: thread.titleOrigin,
-    titleRevision: thread.titleRevision,
-    configurationHash: thread.configurationHash,
-    configurationRevision: thread.configurationRevision,
-    instructionsPath: thread.instructionsPath,
-    createdAt: thread.createdAt,
-    updatedAt: thread.updatedAt,
-    model: thread.model ?? null,
-    reasoningEffort: thread.reasoningEffort,
-    attachmentParser: thread.attachmentParser,
-    profileId: thread.profileId,
-    source: thread.source,
-    channelId: thread.channelId,
-    channelSenderId: thread.channelSenderId,
-    channelTopicId: thread.channelTopicId,
-    chatRef: thread.chatRef,
-    channelName: thread.channelName,
-    channelIdentity: thread.channelIdentity,
-    commands: thread.commands?.length ? normalizeCommands(thread.commands) : undefined,
-    pinned: thread.pinned
-  }
-}
-
-function threadFromMeta(meta: ChatMeta, messages: AiMessage[]): AiChatThread {
-  return transportValue({
-    mode: meta.mode,
-    plan: meta.plan,
-    pendingMessages: meta.pendingMessages,
-    id: meta.id,
-    projectId: meta.projectId,
-    title: meta.title,
-    titleOrigin: meta.titleOrigin,
-    titleRevision: meta.titleRevision,
-    configurationHash: meta.configurationHash,
-    configurationRevision: meta.configurationRevision,
-    instructionsPath: meta.instructionsPath,
-    createdAt: meta.createdAt,
-    updatedAt: meta.updatedAt,
-    model: meta.model,
-    reasoningEffort: meta.reasoningEffort,
-    attachmentParser: meta.attachmentParser,
-    profileId: meta.profileId,
-    messages,
-    source: meta.source,
-    channelId: meta.channelId,
-    channelSenderId: meta.channelSenderId,
-    channelTopicId: meta.channelTopicId,
-    chatRef: meta.chatRef,
-    channelName: meta.channelName,
-    channelIdentity: meta.channelIdentity,
-    commands: meta.commands?.length ? meta.commands : undefined,
-    pinned: meta.pinned
-  })
-}
-
-/** Tolerant parse of one folder's `settings.json` → meta (null if absent/invalid). */
-async function readMeta(dir: string, api: OwnerApi = backendApi()): Promise<ChatMeta | null> {
-  const meta = await readJson<ChatMeta | null>(settingsFile(dir), null, api)
-  return meta && typeof meta.id === 'string' ? meta : null
-}
-
-/** Tolerant parse of `thread.jsonl` → messages (skips malformed lines). */
-async function readThreadMessages(dir: string, api: OwnerApi = backendApi()): Promise<AiMessage[]> {
-  const text = await readText(threadFile(dir), api)
-  if (!text) return []
-  const messages: AiMessage[] = []
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue
-    try {
-      messages.push(JSON.parse(line) as AiMessage)
-    } catch {
-      // skip a malformed message line
-    }
-  }
-  return messages
-}
-
-/**
- * Resolve a chat id to its on-disk folder. App chats are addressed directly
- * (`Chats/<id>/`); a remote-channel id (`tg-…` / `wa-…`) is not reliably
- * parseable, so we scan `Channels/<*>/<*>/` for a matching `settings.json`.
- * Returns null when the chat does not exist.
- */
-export async function resolveChatDir(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<string | null> {
-  if (!isSafeName(id)) return null
-  const appDir = path.join(chorusChatsDir(realmRoot), safeSegment(id))
-  if (await pathExists(settingsFile(appDir), api)) return appDir
-  let channels: import('./filesystem').DirectoryEntry[]
-  try {
-    channels = await fs.readdir(chorusChannelsDir(realmRoot), { withFileTypes: true }, api)
-  } catch {
-    return null
-  }
-  for (const ch of channels) {
-    if (!ch.isDirectory()) continue
-    let refs: import('./filesystem').DirectoryEntry[]
-    try {
-      refs = await fs.readdir(path.join(chorusChannelsDir(realmRoot), ch.name), { withFileTypes: true }, api)
-    } catch {
-      continue
-    }
-    for (const ref of refs) {
-      if (!ref.isDirectory()) continue
-      const dir = path.join(chorusChannelsDir(realmRoot), ch.name, ref.name)
-      if ((await readMeta(dir, api))?.id === id) return dir
-    }
-  }
-  return null
-}
-
-async function chatSummary(dir: string, includeEmpty: boolean, api: OwnerApi): Promise<AiChatSummary | null> {
-  const meta = await readMeta(dir, api)
-  if (!meta) return null
-  let messages: AiMessage[] | undefined
-  const thread = async (): Promise<AiMessage[]> => messages ??= await readThreadMessages(dir, api)
-  if (!includeEmpty && !(meta.messageCount ?? (await thread()).length) && !meta.pendingMessages?.length) return null
-  // Emit `model`/`profileId` only when set — an explicit `null`/`undefined`
-  // would change object identity for equality-based consumers.
+function summaryOf(meta: ChatFile): AiChatSummary {
+  // Only fields that are set: an explicit undefined would change object identity for equality-based consumers.
   const summary: AiChatSummary = { id: meta.id, title: meta.title, updatedAt: meta.updatedAt }
-  const preview = meta.preview ?? messagePreview(await thread())
-  if (preview) summary.preview = preview
+  if (meta.preview) summary.preview = meta.preview
   if (meta.projectId) summary.projectId = meta.projectId
   if (meta.model) summary.model = meta.model
   if (meta.profileId) summary.profileId = meta.profileId
@@ -225,65 +43,39 @@ async function chatSummary(dir: string, includeEmpty: boolean, api: OwnerApi): P
   if (meta.pinned) summary.pinned = true
   return summary
 }
+const listed = (meta: ChatFile, includeEmpty: boolean): boolean => includeEmpty || Boolean(meta.messageCount) || Boolean(meta.pendingMessages?.length)
 
-/** App chat folders (Chats/<id>/), then remote-channel chat folders (Channels/<channelId>/<chatRef>/). */
-async function chatFolders(realmRoot: string, api: OwnerApi): Promise<string[]> {
-  const folders: string[] = []
-  try {
-    for (const d of await fs.readdir(chorusChatsDir(realmRoot), { withFileTypes: true }, api)) if (d.isDirectory()) folders.push(path.join(chorusChatsDir(realmRoot), d.name))
-  } catch {
-    /* no app chats yet */
-  }
-  try {
-    for (const ch of await fs.readdir(chorusChannelsDir(realmRoot), { withFileTypes: true }, api)) {
-      if (!ch.isDirectory()) continue
-      const channelDir = path.join(chorusChannelsDir(realmRoot), ch.name)
-      for (const ref of await fs.readdir(channelDir, { withFileTypes: true }, api)) if (ref.isDirectory()) folders.push(path.join(channelDir, ref.name))
-    }
-  } catch {
-    /* no remote-channel chats yet */
-  }
-  return folders
-}
-
+/** The chats' summaries, newest first, from their `chat.json` files only. */
 export async function listChats(realmRoot: string, includeEmpty = false, api: OwnerApi = backendApi()): Promise<AiChatSummary[]> {
-  const byId = new Map<string, AiChatSummary>()
-  for (const dir of await chatFolders(realmRoot, api)) {
-    const summary = await chatSummary(dir, includeEmpty, api).catch(() => null)
-    if (summary) byId.set(summary.id, summary)
-  }
-  return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+  return (await chatStore(api, realmRoot).list()).filter(meta => listed(meta, includeEmpty)).map(summaryOf).sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 export const CHAT_PAGE_SIZE = 200
 
-/** One page of non-empty chat summaries in folder order; `cursor` names the last folder read while more remain. */
+/** One page of non-empty chat summaries in id order; `cursor` names the last chat read while more remain. */
 export async function listChatPage(realmRoot: string, page: { limit?: number; cursor?: string } = {}, api: OwnerApi = backendApi()): Promise<{ chats: AiChatSummary[]; cursor?: string }> {
-  const base = chorusDir(realmRoot)
-  const folders = (await chatFolders(realmRoot, api)).map(dir => path.relative(base, dir)).sort()
-  const limit = page.limit ?? CHAT_PAGE_SIZE
-  const chats: AiChatSummary[] = []
-  let index = page.cursor === undefined ? 0 : folders.findIndex(folder => folder > page.cursor!)
-  if (index < 0) index = folders.length
-  for (; index < folders.length && chats.length < limit; index++) {
-    const summary = await chatSummary(path.join(base, folders[index]), false, api).catch(() => null)
-    if (summary) chats.push(summary)
+  const store = chatStore(api, realmRoot)
+  const ids = (await store.files.list(store.chatsDir)).filter(entry => entry.kind === 'directory' && isChatId(entry.name)).map(entry => entry.name).sort()
+  const limit = page.limit ?? CHAT_PAGE_SIZE, chats: AiChatSummary[] = []
+  let index = page.cursor === undefined ? 0 : ids.findIndex(id => id > page.cursor!)
+  if (index < 0) index = ids.length
+  for (; index < ids.length && chats.length < limit; index++) {
+    const meta = await store.meta(ids[index]).catch(() => null)
+    if (meta && listed(meta, false)) chats.push(summaryOf(meta))
   }
-  return index < folders.length ? { chats, cursor: folders[index - 1] } : { chats }
+  return index < ids.length ? { chats, cursor: ids[index - 1] } : { chats }
 }
 
 export async function readChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<AiChatThread | null> {
-  if (!isSafeName(id)) return null
-  const dir = await resolveChatDir(realmRoot, id, api)
-  if (dir) {
-    const meta = await readMeta(dir, api)
-    if (meta) {
-      const configuration = await conversationConfiguration(realmRoot, dir, meta, undefined, undefined, api)
-      return threadFromMeta({ ...meta, ...configuration.settings, configurationHash: configuration.hash, configurationRevision: configuration.revision, instructionsPath: configuration.instructionsPath }, await readThreadMessages(dir, api))
-    }
-  }
-  return null
+  const store = chatStore(api, realmRoot)
+  const meta = await store.meta(id)
+  if (!meta) return null
+  const configuration = await conversationConfiguration(realmRoot, store.dir(id), meta, undefined, undefined, api)
+  return transportValue(threadOf({ ...meta, ...configuration.settings, configurationHash: configuration.hash, configurationRevision: configuration.revision, instructionsPath: configuration.instructionsPath }, (await store.log(id)).messages.slice()))
 }
+
+// ── Content Search ────────────────────────────────────────────────────────────
+// `chat_search` is a cache: one row per saved chat with its title and user/assistant text, rebuilt from the chat files.
 
 const searchable = (messages: AiMessage[]): AiMessage[] => messages.filter(message => (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string')
 
@@ -305,17 +97,11 @@ async function indexChatAppend(thread: AiChatThread, existing: AiMessage[], appe
   await dataset.upsert({ id: thread.id, title: thread.title, content: indexed.length ? `${row.content}\n${text}` : text, preview: messagePreview(searchable(thread.messages)), updatedAt: thread.updatedAt })
 }
 
-/** Whether the chat file already holds this conversation's messages, judged by the search index rebuilt from the files at startup. */
-export async function chatFileCurrent(thread: AiChatThread, api: OwnerApi = backendApi()): Promise<boolean> {
-  const row = await api.data.dataset('chat_search').get({ id: thread.id }).catch(() => undefined)
-  if (row === undefined) return false
-  return row ? row.content === searchable(thread.messages).map(message => message.content).join('\n') : !thread.messages.length && !thread.pendingMessages?.length
-}
-
 async function updateChatSearch(operation: () => Promise<void>, api: OwnerApi = backendApi()): Promise<void> {
   try { await operation() } catch (error) { api.rpc.emit('backendError', String(error)) }
 }
 
+/** Brings the search cache in line with the chat files: only rows whose chat changed are rebuilt, from that chat alone. */
 export async function rebuildChatSearch(realmRoot: string, api: OwnerApi = backendApi()): Promise<void> {
   const dataset = api.data.dataset('chat_search')
   // Only each row's identity and freshness, a page at a time: every conversation's indexed text at once ran the backend out of memory.
@@ -337,242 +123,206 @@ export async function rebuildChatSearch(realmRoot: string, api: OwnerApi = backe
   for (const id of existing.keys()) if (typeof id === 'string') await dataset.delete({ id })
 }
 
+// ── Saving ────────────────────────────────────────────────────────────────────
+
 export type SavedChatConfiguration = Pick<AiChatThread, 'configurationRevision' | 'configurationHash' | 'instructionsPath'>
 
+const invalid = (id: string) => new Error(t('assistant.backend.invalidChat', { value: id }))
+
 export async function saveChat(realmRoot: string, thread: AiChatThread, api: OwnerApi = backendApi()): Promise<SavedChatConfiguration> {
-  if (!isSafeName(thread.id)) throw new Error(t('assistant.backend.invalidChat', { value: thread.id }))
+  if (!isChatId(thread.id)) throw invalid(thread.id)
+  const store = chatStore(api, realmRoot)
   return runExclusive(`chat:${thread.id}`, async () => {
-  await assertChatWritable(thread.id, api)
-  if (thread.projectId) {
-    const project = await api.data.dataset('projects').get({ id: thread.projectId })
-    if (!project || project.deleting) delete thread.projectId
-  }
-  const moved = await referenceAttachments(thread.id, [...thread.messages, ...(thread.pendingMessages ?? []).map(item => ({ role: 'user' as const, content: item.text, attachmentIds: item.attachments?.flatMap(attachment => attachment.id ? [attachment.id] : []) }))], api)
-  if (moved.size) {
-    for (const message of thread.messages) for (const file of message.attachmentFiles ?? []) file.path = moved.get(file.path) ?? file.path
-    for (const item of thread.pendingMessages ?? []) for (const file of item.attachments ?? []) file.path = moved.get(file.path) ?? file.path
-  }
-  // The folder is a convenience; imports create it on demand, so it never blocks saving the conversation.
-  await ensureChatAttachmentFolder(thread.id, api).catch(() => undefined)
-  const dir = chatDir(realmRoot, thread)
-  await fs.mkdir(dir, { recursive: true }, api)
-  const prior = await readMeta(dir, api)
-  const configuration = await conversationConfiguration(realmRoot, dir, prior ?? thread, thread, thread.configurationRevision, api)
-  Object.assign(thread, configuration.settings, { configurationHash: configuration.hash, configurationRevision: configuration.revision, instructionsPath: configuration.instructionsPath })
-  if (prior && (prior.titleOrigin === 'manual' || prior.titleOrigin === 'generated' && (thread.titleRevision ?? 0) <= (prior.titleRevision ?? 0))) { thread.title = prior.title; thread.titleOrigin = prior.titleOrigin; thread.titleRevision = prior.titleRevision; thread.channelIdentity = prior.channelIdentity ?? thread.channelIdentity }
-  else if (prior && thread.title !== prior.title && thread.titleOrigin !== 'generated' && thread.titleOrigin !== 'fallback') { thread.titleOrigin = 'manual'; thread.titleRevision = (prior.titleRevision ?? 0) + 1 }
-  await queuedWriteJson(settingsFile(dir), metaOf(thread), api)
-  const file = threadFile(dir)
-  const appended = await runExclusive(file, async () => {
-    const existing = await readThreadMessages(dir, api)
-    const unchangedPrefix = thread.messages.length >= existing.length
-      && existing.every((message, index) => JSON.stringify(message) === JSON.stringify(thread.messages[index]))
-    if (unchangedPrefix) {
-      const delta = thread.messages.slice(existing.length)
-      if (delta.length) await fs.appendFile(file, delta.map((m) => JSON.stringify(m)).join('\n') + '\n', 'utf8', api)
-      return { existing, delta }
+    await assertChatWritable(thread.id, api)
+    if (thread.projectId && !await projectExists(thread.projectId, api)) delete thread.projectId
+    const moved = await referenceAttachments(thread.id, [...thread.messages, ...(thread.pendingMessages ?? []).map(item => ({ role: 'user' as const, content: item.text, attachmentIds: item.attachments?.flatMap(attachment => attachment.id ? [attachment.id] : []) }))], api)
+    if (moved.size) {
+      for (const message of thread.messages) for (const file of message.attachmentFiles ?? []) file.path = moved.get(file.path) ?? file.path
+      for (const item of thread.pendingMessages ?? []) for (const file of item.attachments ?? []) file.path = moved.get(file.path) ?? file.path
     }
-    await atomicWriteFile(file, thread.messages.map((m) => JSON.stringify(m)).join('\n') + (thread.messages.length ? '\n' : ''), api)
-    return null
-  }, api)
-  await updateChatSearch(() => appended ? indexChatAppend(thread, appended.existing, appended.delta, api) : indexChat(thread, api), api)
-  return { configurationRevision: thread.configurationRevision, configurationHash: thread.configurationHash, instructionsPath: thread.instructionsPath }
+    const prior = await store.meta(thread.id)
+    const configuration = await conversationConfiguration(realmRoot, store.dir(thread.id), prior ?? thread, thread, thread.configurationRevision, api)
+    Object.assign(thread, configuration.settings, { configurationHash: configuration.hash, configurationRevision: configuration.revision, instructionsPath: configuration.instructionsPath })
+    const meta = mergeChatFile(prior, chatFileOf(thread))
+    Object.assign(thread, { title: meta.title, titleOrigin: meta.titleOrigin, titleRevision: meta.titleRevision, channelIdentity: meta.channelIdentity })
+    const log = await store.log(thread.id)
+    const existing = log.messages.slice(), prefix = existing.every((_message, index) => index < thread.messages.length && log.fingerprints[index] === messageFingerprint(thread.messages[index]))
+    await store.commit(thread.id, { messages: thread.messages, meta })
+    await updateChatSearch(() => prefix ? indexChatAppend(thread, existing, thread.messages.slice(existing.length), api) : indexChat(thread, api), api)
+    return { configurationRevision: thread.configurationRevision, configurationHash: thread.configurationHash, instructionsPath: thread.instructionsPath }
   }, api)
 }
 
-async function existingChat(realmRoot: string, id: string, api: OwnerApi): Promise<{ dir: string; meta: ChatMeta }> {
+async function existingChat(store: ChatStore, id: string, api: OwnerApi): Promise<ChatFile> {
   try {
-    if (isSafeName(id)) {
+    if (isChatId(id)) {
       await assertChatWritable(id, api)
-      const dir = await resolveChatDir(realmRoot, id, api)
-      const meta = dir ? await readMeta(dir, api) : null
-      if (dir && meta) return { dir, meta }
+      const meta = await store.meta(id)
+      if (meta) return meta
     }
   } catch (error) { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'not-applied', retryable: false }) }
   throw Object.assign(new Error(t('assistant.surface.missing')), { code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied', retryable: false })
 }
 
+async function reindex(realmRoot: string, id: string, api: OwnerApi): Promise<void> {
+  await updateChatSearch(async () => { const thread = await readChat(realmRoot, id, api); if (thread) await indexChat(thread, api) }, api)
+}
+
 export async function renameChat(realmRoot: string, id: string, value: string, api: OwnerApi = backendApi()): Promise<void> {
   const title = clampChatTitle(value)
   if (!title) throw new Error('Chat title is empty')
+  const store = chatStore(api, realmRoot)
   return runExclusive(`chat:${id}`, async () => {
-  const { dir, meta } = await existingChat(realmRoot, id, api)
-  await queuedWriteJson(settingsFile(dir), { ...meta, ...(meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}), title, titleOrigin: 'manual', titleRevision: (meta.titleRevision ?? 0) + 1 }, api)
-  await updateChatSearch(async () => { const thread = await readChat(realmRoot, id, api); if (thread) await indexChat(thread, api) }, api)
+    const meta = await existingChat(store, id, api)
+    await store.writeMeta(id, { ...meta, ...(meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}), title, titleOrigin: 'manual', titleRevision: (meta.titleRevision ?? 0) + 1 })
+    await reindex(realmRoot, id, api)
   }, api)
 }
 
 export async function applyGeneratedTitle(realmRoot: string, id: string, title: string, expected: { title: string; revision: number }, api: OwnerApi = backendApi()): Promise<boolean> {
-  if (!isSafeName(id) || !title.trim()) return false
+  if (!isChatId(id) || !title.trim()) return false
+  const store = chatStore(api, realmRoot)
   return runExclusive(`chat:${id}`, async () => {
     await assertChatWritable(id, api)
-    const dir = await resolveChatDir(realmRoot, id, api)
-    if (!dir) return false
-    const meta = await readMeta(dir, api)
+    const meta = await store.meta(id)
     if (!meta || meta.titleOrigin !== 'fallback' || meta.title !== expected.title || (meta.titleRevision ?? 0) !== expected.revision) return false
-    await queuedWriteJson(settingsFile(dir), { ...meta, title, titleOrigin: 'generated', titleRevision: expected.revision + 1, ...(meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}) }, api)
-    await updateChatSearch(async () => { const thread = await readChat(realmRoot, id, api); if (thread) await indexChat(thread, api) }, api)
+    await store.writeMeta(id, { ...meta, title, titleOrigin: 'generated', titleRevision: expected.revision + 1, ...(meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}) })
+    await reindex(realmRoot, id, api)
     api.rpc.emit('conversations.changed', { id })
     return true
   }, api)
 }
 
 export async function setChatPinned(realmRoot: string, id: string, pinned: boolean, api: OwnerApi = backendApi()): Promise<void> {
+  const store = chatStore(api, realmRoot)
   return runExclusive(`chat:${id}`, async () => {
-  const { dir, meta } = await existingChat(realmRoot, id, api)
-  await queuedWriteJson(settingsFile(dir), { ...meta, pinned: pinned || undefined }, api)
+    const meta = await existingChat(store, id, api)
+    await store.writeMeta(id, { ...meta, pinned: pinned || undefined })
   }, api)
 }
 
+/** Removes the chat completely: its folder, its attachments in a configured folder, its channel records and its search row. */
 export async function deleteChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<void> {
-  if (!isSafeName(id)) return
-  await runExclusive(`chat:${id}`, async () => { await markChatDeleting(id, await resolveChatDir(realmRoot, id, api) ?? '', api) }, api)
+  if (!isChatId(id)) return
+  await runExclusive(`chat:${id}`, async () => { markChatDeleting(id) }, api)
   await cancelChatRuns(id, api)
   await stopChatProcesses(id, true, api)
   await runExclusive(`chat:${id}`, async () => {
-    const dir = await resolveChatDir(realmRoot, id, api)
-    await deleteChatData(id, dir ?? '', api)
+    await deleteChatData(id, api, realmRoot)
     await updateChatSearch(async () => { await api.data.dataset('chat_search').delete({ id }) }, api)
   }, api)
 }
 
-/**
- * Wipe a chat's active context (the `/clear` command) WITHOUT deleting its
- * long-term `memory.jsonl` — the thread is reset but extracted facts persist.
- */
+/** The `/clear` command: the history, run, context and trajectory go; the chat, its settings and its files stay. */
 export async function clearChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<void> {
-  if (!isSafeName(id)) return
+  if (!isChatId(id)) return
+  const store = chatStore(api, realmRoot)
   return runExclusive(`chat:${id}`, async () => {
-  await assertChatWritable(id, api)
-  const dir = await resolveChatDir(realmRoot, id, api)
-  if (dir) {
-    await fs.rm(threadFile(dir), { force: true }, api)
-    await fs.rm(ratingsFile(dir), { force: true }, api)
-    const meta = await readMeta(dir, api)
-    if (meta) {
-      const cleared = { ...meta, preview: '', messageCount: 0, updatedAt: Date.now() }
-      await queuedWriteJson(settingsFile(dir), cleared, api)
-      await updateChatSearch(() => indexChat(threadFromMeta(cleared, []), api), api)
-    }
-  }
+    await assertChatWritable(id, api)
+    const meta = await store.meta(id)
+    if (!meta) return
+    const run = await store.run(id)
+    await store.commit(id, { messages: [], events: [{ type: 'context', usage: null }], ...(run ? { run: { revision: run.revision, state: 'IDLE', runId: null, queue: [], paused: false, error: null } } : {}) })
+    for (const name of ['trajectory.jsonl', 'tool-schemas.json'] as const) await store.files.remove(store.file(id, name))
+    clearTrajectoryCache(id, store)
+    const cleared = { ...meta, preview: '', messageCount: 0, ratings: undefined, updatedAt: Date.now() }
+    await store.writeMeta(id, cleared)
+    await updateChatSearch(() => indexChat(threadOf(cleared, []), api), api)
   }, api)
 }
 
 // ── Chat restore (command receipts and renderer reverts for delete/clear) ────
-// Only an app chat with no attachments, coordinator session, deletion or cleanup record and a bounded folder can be captured; its
-// exact bytes are rewritten only while the chat still has the revision observed right after the original operation.
+// Only a chat with no attachments and a bounded folder can be captured; its exact bytes are rewritten only while the
+// chat still has the revision observed right after the original operation.
 const CHAT_SNAPSHOT_BYTES = 512 * 1024
 const chatEntrySchema = z.object({ path: z.string().min(1).max(512).refine(value => value.split('/').every(part => part && part !== '.' && part !== '..')), kind: z.enum(['folder', 'file']), base64: z.string().max(CHAT_SNAPSHOT_BYTES * 2).optional() }).strict()
-export const chatSnapshotSchema = z.object({ id: z.string().min(1).max(256).refine(isSafeName), entries: z.array(chatEntrySchema).min(1).max(64) }).strict()
+export const chatSnapshotSchema = z.object({ id: z.string().min(1).max(256).refine(isChatId), entries: z.array(chatEntrySchema).min(1).max(64) }).strict()
 export type ChatSnapshot = z.infer<typeof chatSnapshotSchema>
-async function chatEntries(dir: string, api: OwnerApi): Promise<ChatSnapshot['entries'] | null> {
-  const entries: ChatSnapshot['entries'] = [], pending = ['']
+const encode = (text: string): string => { const bytes = new TextEncoder().encode(text); let binary = ''; for (let start = 0; start < bytes.length; start += 32768) binary += String.fromCharCode(...bytes.subarray(start, start + 32768)); return btoa(binary) }
+const decode = (base64: string): string => new TextDecoder().decode(Uint8Array.from(atob(base64), character => character.charCodeAt(0)))
+async function chatEntries(store: ChatStore, id: string): Promise<ChatSnapshot['entries'] | null> {
+  const dir = store.dir(id), entries: ChatSnapshot['entries'] = [], pending = ['']
   let bytes = 0
   while (pending.length) {
     const rel = pending.shift()!
-    const children = (await fs.readdir(rel ? path.join(dir, rel) : dir, { withFileTypes: true }, api)).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    const children = (await store.files.list(rel ? `${dir}/${rel}` : dir)).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
     for (const entry of children) {
       const child = rel ? `${rel}/${entry.name}` : entry.name
-      if (entries.length >= 64 || entry.isSymbolicLink() || !entry.isDirectory() && !entry.isFile()) return null
-      if (entry.isDirectory()) { entries.push({ path: child, kind: 'folder' }); pending.push(child); continue }
-      const read = await fs.readBoundedBase64(path.join(dir, child), CHAT_SNAPSHOT_BYTES - bytes, api)
-      if (!read) return null
-      bytes += read.bytes
-      entries.push({ path: child, kind: 'file', base64: read.base64 })
+      if (entries.length >= 64 || entry.kind === 'symlink') return null
+      if (entry.kind === 'directory') { entries.push({ path: child, kind: 'folder' }); pending.push(child); continue }
+      const text = await store.files.read(`${dir}/${child}`) ?? ''
+      bytes += new TextEncoder().encode(text).length
+      if (bytes > CHAT_SNAPSHOT_BYTES) return null
+      entries.push({ path: child, kind: 'file', base64: encode(text) })
     }
   }
   return entries
 }
 const stale = () => Object.assign(new Error('The conversation changed after this operation; restoring it would overwrite newer changes'), { code: 'UNDO_CONFLICT_STALE_TARGET', outcome: 'not-applied' })
 export async function chatRevision(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<string> {
-  const dir = isSafeName(id) ? await resolveChatDir(realmRoot, id, api) : null, cleanup = isSafeName(id) ? await api.data.dataset<DatasetRow>('chat_cleanup').get({ id }) : null
-  const entries = dir ? await chatEntries(dir, api) : []
-  const meta = dir && !entries ? await readMeta(dir, api) : null
-  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify({ dir: dir && path.relative(realmRoot, dir), entries: entries?.map(entry => [entry.path, entry.kind, entry.base64 === undefined ? null : bytesToHex(sha256(new TextEncoder().encode(entry.base64)))]) ?? { unbounded: meta?.updatedAt ?? null }, cleanup: cleanup?.state ?? null }))))
+  const store = chatStore(api, realmRoot)
+  const exists = isChatId(id) && (await store.files.list(store.dir(id))).length > 0
+  const entries = exists ? await chatEntries(store, id) : []
+  const meta = exists && !entries ? await store.meta(id) : null
+  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify({ exists, entries: entries?.map(entry => [entry.path, entry.kind, entry.base64 === undefined ? null : bytesToHex(sha256(new TextEncoder().encode(entry.base64)))]) ?? { unbounded: meta?.updatedAt ?? null } }))))
 }
 export async function captureChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<ChatSnapshot | null> {
-  if (!isSafeName(id)) return null
-  const dir = await resolveChatDir(realmRoot, id, api)
-  if (dir !== path.join(chorusChatsDir(realmRoot), safeSegment(id))) return null
-  for (const dataset of ['chat_cleanup', 'conversation_deletions', 'sessions']) if (await api.data.dataset<DatasetRow>(dataset).get({ id })) return null
-  if (await api.data.dataset<DatasetRow>('attachment_refs').count({ chatId: id })) return null
-  const entries = await chatEntries(dir, api)
-  return entries?.length ? { id, entries } : null
+  if (!isChatId(id)) return null
+  const store = chatStore(api, realmRoot)
+  if (!await store.exists(id) || (await store.log(id)).attachments.size) return null
+  const entries = await chatEntries(store, id)
+  return entries?.length && !entries.some(entry => entry.path.startsWith('attachments/')) ? { id, entries } : null
 }
 export async function restoreChat(realmRoot: string, raw: unknown, expectedRevision: unknown, api: OwnerApi = backendApi()): Promise<void> {
-  const snapshot = chatSnapshotSchema.parse(raw), dir = path.join(chorusChatsDir(realmRoot), safeSegment(snapshot.id))
+  const snapshot = chatSnapshotSchema.parse(raw), store = chatStore(api, realmRoot), dir = store.dir(snapshot.id)
   await runExclusive(`chat:${snapshot.id}`, async () => {
     if (typeof expectedRevision !== 'string' || await chatRevision(realmRoot, snapshot.id, api) !== expectedRevision) throw stale()
-    const current = await resolveChatDir(realmRoot, snapshot.id, api)
-    if (current && current !== dir) throw stale()
-    await fs.mkdir(dir, { recursive: true }, api)
-    for (const entry of snapshot.entries) {
-      const file = path.join(dir, entry.path)
-      if (entry.kind === 'folder') await fs.mkdir(file, { recursive: true }, api)
-      else await runExclusive(file, () => atomicWriteFile(file, fs.base64Bytes(entry.base64 ?? ''), api), api)
-    }
-    await api.data.transaction([{ dataset: 'chat_cleanup', operation: 'delete', key: { id: snapshot.id } }, { dataset: 'conversation_deletions', operation: 'delete', key: { id: snapshot.id } }])
-    await updateChatSearch(async () => { const thread = await readChat(realmRoot, snapshot.id, api); if (thread) await indexChat(thread, api) }, api)
+    unmarkChatDeleting(snapshot.id)
+    await store.exclusive(snapshot.id, async () => {
+      store.invalidate(snapshot.id)
+      await store.files.remove(dir)
+      for (const entry of snapshot.entries) if (entry.kind === 'file') await store.files.write(path.join(dir, entry.path), decode(entry.base64 ?? ''))
+      store.invalidate(snapshot.id)
+    })
+    await reindex(realmRoot, snapshot.id, api)
   }, api)
 }
 
-// ── Per-chat guard overrides (guard-overrides.json, narrow-only) ──────────────
-// Remembered approval choices ("Always allow/ask/block here", in-app or remote channel)
-// persist beside the chat as a `GuardOverrides` (spec §4.4). They can only narrow
-// the global policy or pre-approve a globally pre-approvable `confirm`; the shared
-// resolver enforces that, and main re-enforces the global ceiling — so persisting
-// the raw choice is safe.
+// ── Per-chat guard overrides and ratings (fields of chat.json) ────────────────
+// Remembered approval choices ("Always allow/ask/block here", in-app or remote channel) can only narrow the global policy
+// or pre-approve a globally pre-approvable `confirm`; the shared resolver enforces that and main re-enforces the ceiling.
 
-/** Read a chat's persisted guard overrides (null when absent). */
 export async function readGuardOverrides(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<GuardOverrides | null> {
-  if (!isSafeName(id)) return null
-  const dir = await resolveChatDir(realmRoot, id, api)
-  if (!dir) return null
-  return readJson<GuardOverrides | null>(guardOverridesFile(dir), null, api)
+  return (await chatStore(api, realmRoot).meta(id))?.guardOverrides ?? null
 }
 
-/**
- * Persist a chat's guard overrides (atomic, queued, C16). The chat folder is taken
- * from `thread` when given (so a brand-new remote-channel chat resolves), else by id.
- */
+/** Saves a chat's guard overrides. A brand-new remote-channel chat passed as a thread is saved first. */
 export async function saveGuardOverrides(realmRoot: string, ref: { id: string } | AiChatThread, overrides: GuardOverrides, api: OwnerApi = backendApi()): Promise<void> {
-  if (!isSafeName(ref.id)) throw new Error(t('assistant.backend.invalidChat', { value: ref.id }))
+  if (!isChatId(ref.id)) throw invalid(ref.id)
+  const store = chatStore(api, realmRoot)
+  if ('messages' in ref && !await store.exists(ref.id)) await saveChat(realmRoot, ref, api)
   return runExclusive(`chat:${ref.id}`, async () => {
-  await assertChatWritable(ref.id, api)
-  const dir =
-    'messages' in ref ? chatDir(realmRoot, ref) : (await resolveChatDir(realmRoot, ref.id, api)) ?? path.join(chorusChatsDir(realmRoot), safeSegment(ref.id))
-  await fs.mkdir(dir, { recursive: true }, api)
-  await queuedWriteJson(guardOverridesFile(dir), overrides, api)
+    const meta = await existingChat(store, ref.id, api)
+    await store.writeMeta(ref.id, { ...meta, guardOverrides: overrides })
   }, api)
 }
-
-// ── Per-message ratings (ratings.json) ────────────────────────────────────────
-// The user's thumbs up or down on an assistant reply, by message id. They stay in this file beside the chat and are
-// never part of the thread, so they cannot reach a model request.
 
 export type MessageRating = 'up' | 'down'
 export type MessageRatings = Record<string, MessageRating>
 
-function validRatings(value: unknown): MessageRatings {
-  const ratings: MessageRatings = {}
-  if (value && typeof value === 'object' && !Array.isArray(value)) for (const [id, rating] of Object.entries(value)) if (rating === 'up' || rating === 'down') ratings[id] = rating
-  return ratings
-}
-
 export async function readRatings(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<MessageRatings> {
-  if (!isSafeName(id)) return {}
-  const dir = await resolveChatDir(realmRoot, id, api)
-  return dir ? validRatings(await readJson<unknown>(ratingsFile(dir), {}, api)) : {}
+  return { ...(await chatStore(api, realmRoot).meta(id))?.ratings }
 }
 
 /** Sets or clears (`null`) one message's rating and returns the chat's ratings. */
 export async function rateMessage(realmRoot: string, id: string, messageId: string, rating: MessageRating | null, api: OwnerApi = backendApi()): Promise<MessageRatings> {
+  const store = chatStore(api, realmRoot)
   return runExclusive(`chat:${id}`, async () => {
-    const { dir } = await existingChat(realmRoot, id, api)
-    const ratings = validRatings(await readJson<unknown>(ratingsFile(dir), {}, api))
+    const meta = await existingChat(store, id, api)
+    const ratings: MessageRatings = { ...meta.ratings }
     if (rating) ratings[messageId] = rating
     else delete ratings[messageId]
-    await queuedWriteJson(ratingsFile(dir), ratings, api)
+    await store.writeMeta(id, { ...meta, ratings: Object.keys(ratings).length ? ratings : undefined })
     return ratings
   }, api)
 }

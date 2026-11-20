@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { memoryStore } from '../memoryFiles'
 import { isSimpleLocalAction, runResponsiveTurn, type TurnProgress } from '../../src/backend/engine/responsiveness'
 import type { RunControls } from '../../src/backend/engine/coordinator'
 import { SessionCoordinator } from '../../src/backend/engine/coordinator'
-import { AssistantRepository } from '../../src/backend/persistence/repositories'
 import { datasetFixture } from '../backendDatasetFixture'
 
 const never = () => new Promise<void>(() => {})
@@ -77,7 +77,7 @@ describe('simple local action responsiveness', () => {
   })
   it('reports failure, permits a fresh turn and restores without replaying the stalled turn', async () => {
     vi.useFakeTimers()
-    const repository = new AssistantRepository(datasetFixture())
+    const repository = memoryStore()
     let late!: RunControls
     const run = vi.fn(async (_session, turn, controls: RunControls) => runResponsiveTurn(controls, async guarded => {
       if (turn?.id === 'stalled') { late = guarded; await never() }

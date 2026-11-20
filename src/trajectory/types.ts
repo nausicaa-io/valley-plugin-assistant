@@ -168,8 +168,6 @@ export interface ConversationStatistics {
   messageUsage: Record<string, number>
 }
 
-export const TRAJECTORY_DATASET = 'trajectory_records'
-export const TRAJECTORY_SCHEMA_DATASET = 'trajectory_schemas'
 export const TRAJECTORY_CHANGED_EVENT = 'trajectory.changed'
 export const PREVIEW_LIMIT = 240
 export const DETAIL_LIMIT = 4000

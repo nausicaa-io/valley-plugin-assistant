@@ -1,17 +1,17 @@
 import type { AiChatRequest } from '../../types'
 import type { ContextCheckpoint, ContextUsage } from '../../contracts/context'
-import { AssistantRepository, record } from '../persistence/repositories'
+import type { ChatStore } from '../persistence/chatStore'
 import { assemble, fingerprint, retainedBoundary } from './assembler'
 import { contextUsage, estimateTokens } from './tokenMeter'
 
 export class ContextEngine {
-  constructor(private repository: AssistantRepository, private summarize: (request: AiChatRequest, signal?: AbortSignal) => Promise<string>) {}
+  constructor(private store: ChatStore, private summarize: (request: AiChatRequest, signal?: AbortSignal) => Promise<string>) {}
 
   async prepare(request: AiChatRequest, capacity: number | null, force = false, signal?: AbortSignal): Promise<{ request: AiChatRequest; usage: ContextUsage }> {
     const id = request.conversationId
     const messages = request.messages.filter(message => message.role !== 'system')
     const instructions = request.messages.filter(message => message.role === 'system')
-    const previous = id ? await this.repository.get<ContextCheckpoint>('context_checkpoints', id) : null
+    const previous = id ? (await this.store.log(id)).checkpoint : null
     let prepared = { ...request, messages: [...instructions, ...assemble(messages, previous)] }
     let usage = contextUsage(prepared, capacity)
     if (!force && (capacity === null || usage.inputTokens <= Math.min(capacity * 0.8, capacity - usage.reservedTokens!))) return { request: prepared, usage }
@@ -43,7 +43,7 @@ export class ContextEngine {
     usage = contextUsage(prepared, capacity)
     if (usage.inputTokens >= Math.min(capacity * 0.8, capacity - usage.reservedTokens!) * 0.5) throw new Error('Compaction could not reach the safe context target. The previous checkpoint was preserved. Shorten recent turns or choose a larger model.')
     signal?.throwIfAborted()
-    await this.repository.data.transaction([{ dataset: 'context_checkpoints', operation: 'upsert', values: record(id, id, 'COMMITTED', checkpoint) }])
+    await this.store.append(id, [{ type: 'checkpoint', checkpoint }])
     return { request: prepared, usage }
   }
 }

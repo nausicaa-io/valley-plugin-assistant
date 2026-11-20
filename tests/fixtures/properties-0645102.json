@@ -1,0 +1,368 @@
+{
+  "stats": {
+    "turns": 2,
+    "steps": 6,
+    "toolCalls": 2,
+    "failedSteps": 1,
+    "cancelledSteps": 0,
+    "attachments": 0,
+    "firstAt": 1000,
+    "lastAt": 6400,
+    "longestStep": {
+      "id": "synthetic-moss:turn-1:4",
+      "kind": "model",
+      "ms": 1000,
+      "name": "fixture/fixture-model"
+    },
+    "models": [
+      {
+        "route": "other/second-model",
+        "model": "other/second-model",
+        "steps": 2,
+        "inputTokens": 3540,
+        "outputTokens": 55,
+        "totalTokens": 3595,
+        "llmMs": 1180,
+        "tokensPerSecond": 55
+      },
+      {
+        "route": "fixture/fixture-model",
+        "model": "fixture/fixture-model",
+        "steps": 2,
+        "inputTokens": 2700,
+        "cachedInputTokens": 1900,
+        "cacheWriteTokens": 100,
+        "outputTokens": 100,
+        "reasoningTokens": 20,
+        "totalTokens": 2800,
+        "llmMs": 1380,
+        "tokensPerSecond": 89.28571428571428
+      }
+    ],
+    "tools": [
+      {
+        "name": "files_read",
+        "calls": 1,
+        "failures": 0,
+        "totalMs": 200
+      },
+      {
+        "name": "files_write",
+        "calls": 1,
+        "failures": 1,
+        "totalMs": 200
+      }
+    ],
+    "inputTokens": 6240,
+    "cachedInputTokens": 1900,
+    "cacheWriteTokens": 100,
+    "outputTokens": 155,
+    "reasoningTokens": 20,
+    "totalTokens": 6395,
+    "cacheHitRatio": 0.30448717948717946,
+    "tokensPerSecond": 73.11320754716981,
+    "llmMs": 2560,
+    "toolMs": 400,
+    "averageTtftMs": 110,
+    "turnUsage": [
+      {
+        "turnId": "turn-1",
+        "steps": 3,
+        "userMessageId": "u1",
+        "routes": [
+          "fixture/fixture-model"
+        ],
+        "inputTokens": 2700,
+        "cachedInputTokens": 1900,
+        "cacheWriteTokens": 100,
+        "outputTokens": 100,
+        "reasoningTokens": 20,
+        "totalTokens": 2800
+      },
+      {
+        "turnId": "turn-2",
+        "steps": 3,
+        "userMessageId": "u2",
+        "routes": [
+          "other/second-model"
+        ],
+        "inputTokens": 3540,
+        "outputTokens": 55,
+        "totalTokens": 3595
+      }
+    ],
+    "messageUsage": {
+      "u1": 2800,
+      "u2": 3595
+    },
+    "messages": 4
+  },
+  "pages": [
+    {
+      "records": [
+        {
+          "id": "synthetic-moss:turn-1:0",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-1",
+          "turnStartedAt": 1000,
+          "position": 0,
+          "kind": "user",
+          "state": "completed",
+          "text": "Read the moss survey",
+          "startedAt": 1000,
+          "completedAt": 1000,
+          "attachments": 0,
+          "messageId": "u1"
+        },
+        {
+          "id": "synthetic-moss:turn-1:1",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-1",
+          "turnStartedAt": 1000,
+          "position": 1,
+          "kind": "context",
+          "state": "completed",
+          "source": "instructions",
+          "text": "Be precise about plots.",
+          "startedAt": 1000,
+          "completedAt": 1010
+        },
+        {
+          "id": "synthetic-moss:turn-1:2",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-1",
+          "turnStartedAt": 1000,
+          "position": 2,
+          "kind": "model",
+          "state": "completed",
+          "text": "I will read it.",
+          "model": "fixture/fixture-model",
+          "startedAt": 1020,
+          "options": {
+            "tools": 2,
+            "reasoningEffort": "high"
+          },
+          "schemaIds": [
+            "e9e86c6962159bdf",
+            "73bd2a542d5b6856"
+          ],
+          "firstTokenAt": 1180,
+          "inputTokens": 1200,
+          "cachedInputTokens": 800,
+          "cacheWriteTokens": 100,
+          "outputTokens": 60,
+          "reasoningTokens": 20,
+          "callIds": [
+            "k1"
+          ],
+          "completedAt": 1400
+        },
+        {
+          "id": "synthetic-moss:turn-1:3",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-1",
+          "turnStartedAt": 1000,
+          "position": 3,
+          "kind": "tool",
+          "state": "completed",
+          "text": "files_read",
+          "toolName": "files_read",
+          "callId": "k1",
+          "modelRecordId": "synthetic-moss:turn-1:2",
+          "schemaId": "e9e86c6962159bdf",
+          "argumentsPreview": "{\"path\":\"moss.md\"}",
+          "startedAt": 1400,
+          "resultPreview": "Forty plots of moss, six of lichen.",
+          "completedAt": 1600
+        }
+      ],
+      "total": 9,
+      "nextOffset": 4
+    },
+    {
+      "records": [
+        {
+          "id": "synthetic-moss:turn-1:4",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-1",
+          "turnStartedAt": 1000,
+          "position": 4,
+          "kind": "model",
+          "state": "completed",
+          "text": "The survey lists forty moss plots.",
+          "model": "fixture/fixture-model",
+          "startedAt": 1600,
+          "options": {
+            "tools": 2
+          },
+          "schemaIds": [
+            "e9e86c6962159bdf",
+            "73bd2a542d5b6856"
+          ],
+          "firstTokenAt": 1700,
+          "inputTokens": 1500,
+          "cachedInputTokens": 1100,
+          "outputTokens": 40,
+          "completedAt": 2600
+        },
+        {
+          "id": "synthetic-moss:turn-2:0",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-2",
+          "turnStartedAt": 5000,
+          "position": 0,
+          "kind": "user",
+          "state": "completed",
+          "text": "Write a summary note",
+          "startedAt": 5000,
+          "completedAt": 5000,
+          "attachments": 0,
+          "messageId": "u2"
+        },
+        {
+          "id": "synthetic-moss:turn-2:1",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-2",
+          "turnStartedAt": 5000,
+          "position": 1,
+          "kind": "model",
+          "state": "completed",
+          "text": "",
+          "model": "other/second-model",
+          "startedAt": 5020,
+          "options": {
+            "tools": 1
+          },
+          "schemaIds": [
+            "73bd2a542d5b6856"
+          ],
+          "firstTokenAt": 5100,
+          "inputTokens": 1700,
+          "outputTokens": 30,
+          "callIds": [
+            "k2"
+          ],
+          "completedAt": 5500
+        },
+        {
+          "id": "synthetic-moss:turn-2:2",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-2",
+          "turnStartedAt": 5000,
+          "position": 2,
+          "kind": "tool",
+          "state": "failed",
+          "text": "files_write",
+          "toolName": "files_write",
+          "callId": "k2",
+          "modelRecordId": "synthetic-moss:turn-2:1",
+          "schemaId": "73bd2a542d5b6856",
+          "argumentsPreview": "{\"path\":\"summary.md\",\"text\":\"Forty plots.\"}",
+          "startedAt": 5500,
+          "resultPreview": "GUARD_DENIED: Writing is not allowed here",
+          "completedAt": 5700
+        }
+      ],
+      "total": 9,
+      "nextOffset": 8
+    },
+    {
+      "records": [
+        {
+          "id": "synthetic-moss:turn-2:3",
+          "conversationId": "synthetic-moss",
+          "turnId": "turn-2",
+          "turnStartedAt": 5000,
+          "position": 3,
+          "kind": "model",
+          "state": "completed",
+          "text": "Writing was refused; nothing changed.",
+          "model": "other/second-model",
+          "startedAt": 5700,
+          "options": {
+            "tools": 1
+          },
+          "schemaIds": [
+            "73bd2a542d5b6856"
+          ],
+          "firstTokenAt": 5800,
+          "inputTokens": 1840,
+          "outputTokens": 25,
+          "completedAt": 6400
+        }
+      ],
+      "total": 9
+    }
+  ],
+  "details": {
+    "synthetic-moss:turn-1:0": {
+      "input": "Read the moss survey",
+      "inputChars": 20
+    },
+    "synthetic-moss:turn-1:1": {
+      "input": "Be precise about plots.",
+      "inputChars": 23
+    },
+    "synthetic-moss:turn-1:2": {
+      "output": "I will read it.",
+      "outputChars": 15,
+      "tools": [
+        "files_read",
+        "files_write"
+      ]
+    },
+    "synthetic-moss:turn-1:3": {
+      "input": "{\n  \"path\": \"moss.md\"\n}",
+      "inputChars": 23,
+      "output": "Forty plots of moss, six of lichen.",
+      "outputChars": 35,
+      "schema": "{\n  \"name\": \"files_read\",\n  \"description\": \"Read a realm file.\",\n  \"parameters\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"path\": {\n        \"type\": \"string\"\n      }\n    },\n    \"required\": [\n      \"path\"\n    ]\n  }\n}"
+    },
+    "synthetic-moss:turn-1:4": {
+      "output": "The survey lists forty moss plots.",
+      "outputChars": 34,
+      "tools": [
+        "files_read",
+        "files_write"
+      ]
+    },
+    "synthetic-moss:turn-2:0": {
+      "input": "Write a summary note",
+      "inputChars": 20
+    },
+    "synthetic-moss:turn-2:1": {
+      "tools": [
+        "files_write"
+      ]
+    },
+    "synthetic-moss:turn-2:2": {
+      "input": "{\n  \"path\": \"summary.md\",\n  \"text\": \"Forty plots.\"\n}",
+      "inputChars": 52,
+      "output": "{\"success\":false,\"error\":{\"code\":\"GUARD_DENIED\",\"message\":\"Writing is not allowed here\"}}",
+      "outputChars": 89,
+      "schema": "{\n  \"name\": \"files_write\",\n  \"description\": \"Write a realm file.\",\n  \"parameters\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"path\": {\n        \"type\": \"string\"\n      },\n      \"text\": {\n        \"type\": \"string\"\n      }\n    },\n    \"required\": [\n      \"path\",\n      \"text\"\n    ]\n  }\n}"
+    },
+    "synthetic-moss:turn-2:3": {
+      "output": "Writing was refused; nothing changed.",
+      "outputChars": 37,
+      "tools": [
+        "files_write"
+      ]
+    }
+  },
+  "context": {
+    "inputTokens": 1840,
+    "capacity": 64000,
+    "reservedTokens": 8000,
+    "availableTokens": 54160,
+    "usedFraction": 0.02875,
+    "estimated": false,
+    "model": "fixture-model",
+    "compacting": false,
+    "breakdown": {
+      "systemTokens": 900,
+      "toolsTokens": 420,
+      "messageTokens": 520
+    }
+  }
+}

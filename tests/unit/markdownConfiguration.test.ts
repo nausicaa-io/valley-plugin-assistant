@@ -85,12 +85,13 @@ describe('canonical Markdown configuration', () => {
     const conversation = await call('configuration.conversation', { id: 'chat-1' })
     await call('configuration.conversation.set', { id: 'chat-1', expectedRevision: conversation.revision, patch: { attachmentParser: 'reviewed-parser' } })
     const id = crypto.randomUUID()
-    await api.data.dataset('projects').insert({ id, name: 'Survey', instructions: '', folders: [], deleting: false, createdAt: 1, updatedAt: 1 })
-    const file = configurationPath(root, `config/projects/${id}.md`)
+    // A project is its note: identity, folders and times in the frontmatter, shared instructions in the body.
+    const file = configurationPath(root, `projects/${id}.md`)
     await fs.mkdir(file.slice(0, file.lastIndexOf('/')), { recursive: true })
-    await fs.writeFile(file, formatMarkdown({ id, name: 'Survey', includes: [] }, 'Project instructions.'))
+    await fs.writeFile(file, formatMarkdown({ id, name: 'Survey', folders: [], createdAt: 1, updatedAt: 1, includes: [] }, 'Project instructions.'))
     const project = await call('configuration.project', { id })
     await call('configuration.project.set', { id, expectedRevision: project.revision, patch: { name: 'Updated survey' } })
+    expect(await fs.readFile(file, 'utf8')).toMatch(/name: Updated survey[\s\S]*folders: \[\][\s\S]*createdAt: 1/)
   })
 
   it('compiles ready-to-use defaults for mixed and planning channel work with room for local guidance', async () => {

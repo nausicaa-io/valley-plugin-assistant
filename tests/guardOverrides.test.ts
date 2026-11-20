@@ -5,8 +5,7 @@ import type { GuardPolicy } from '@valley/plugin-sdk/guard/types'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import { ToolRegistry } from '../src/backend/tools/registry'
 import { ToolExecutor } from '../src/backend/tools/executor'
-import { AssistantRepository } from '../src/backend/persistence/repositories'
-import { datasetFixture } from './backendDatasetFixture'
+import { memoryStore } from './memoryFiles'
 import type { ToolEffect, ToolExecutionContext } from '../src/contracts/tools'
 import { commandResult } from '../src/backend/tools/commandResult'
 
@@ -17,7 +16,7 @@ function fixture(effect: ToolEffect = 'retryable') {
   const context: ToolExecutionContext = { conversationId: 'chat', runId: 'run', planning: false, state, approve, operation: { cancellation: valleyCancellationOf(cancellation), api: { policy: { read: async () => policy } } } as unknown as PluginBackendOperationContext }
   const registry = new ToolRegistry().register({ name: 'write_note', description: 'Write a note', group: 'general', parameters: z.object({ text: z.string() }), output: z.string(), requiredCapabilities: [], effect, timeoutMs: 1000,
     guardTargets: () => [{ kind: 'tool', id: 'write_note', sideEffect: 'write' }, { kind: 'file', path: 'Notes/secret.md', sideEffect: 'write', fileOperation: 'write' }], execute })
-  const repository = new AssistantRepository(datasetFixture())
+  const repository = memoryStore()
   const executor = new ToolExecutor(registry, repository)
   const call = { id: 'write', name: 'write_note', arguments: { text: 'Note' } }
   return { policy, context, cancellation, execute, approve, state, repository, executor, call, registry }
@@ -30,7 +29,7 @@ describe('backend Guard layers', () => {
     test.context.guardLayers = { chat: { tools: { write_note: { decision: 'deny' } } } }
     expect(await test.executor.execute(test.call, test.context)).toMatchObject({ success: false, error: { code: 'GUARD_DENIED' } })
     expect(test.execute).not.toHaveBeenCalled(); expect(test.approve).not.toHaveBeenCalled()
-    expect(await test.repository.get('tool_executions', 'run:write')).toMatchObject({ state: 'COMPLETED' })
+    expect((await test.repository.log('chat')).tools.get('run:write')).toMatchObject({ state: 'COMPLETED' })
   })
   it('cannot widen a global denial through chat or channel permission', async () => {
     const test = fixture(); test.policy.tools.write_note = { decision: 'deny' }
@@ -63,7 +62,7 @@ describe('backend Guard layers', () => {
     const test = fixture(); test.context.planning = true
     expect(await test.executor.execute(test.call, test.context)).toMatchObject({ success: false, error: { code: 'PLAN_REQUIRES_APPROVAL' } })
     expect(test.execute).not.toHaveBeenCalled(); expect(test.approve).not.toHaveBeenCalled()
-    expect(await test.repository.get('tool_executions', 'run:write')).toBeNull()
+    expect((await test.repository.log('chat')).tools.get('run:write')).toBeUndefined()
   })
   it('does not replay a completed approved call or reuse its identity for changed input', async () => {
     const test = fixture(); test.policy.tools.write_note = { decision: 'confirm' }
@@ -85,7 +84,7 @@ describe('backend Guard layers', () => {
     const task = test.executor.execute(test.call, test.context)
     await vi.advanceTimersByTimeAsync(1000)
     expect(await task).toMatchObject({ success: false, error: { code: 'TIMEOUT', outcomeUnknown: true } })
-    expect(await test.repository.get('tool_executions', 'run:write')).toMatchObject({ state: 'UNKNOWN' })
+    expect((await test.repository.log('chat')).tools.get('run:write')).toMatchObject({ state: 'UNKNOWN' })
     const restored = new ToolExecutor(test.registry, test.repository)
     expect(await restored.execute({ ...test.call, id: 'retry' }, { ...test.context, runId: 'new-run' })).toMatchObject({ success: false, error: { code: 'UNKNOWN_PREVIOUS_OUTCOME', outcomeUnknown: true } })
     expect(test.execute).toHaveBeenCalledOnce()
@@ -102,7 +101,7 @@ describe('backend Guard layers', () => {
     const states = test.state.mock.calls.length
     resolve('saved once')
     await vi.advanceTimersByTimeAsync(0)
-    expect(await test.repository.get('tool_executions', 'run:write')).toMatchObject({ state: 'COMPLETED', result: { success: true, value: 'saved once' } })
+    expect((await test.repository.log('chat')).tools.get('run:write')).toMatchObject({ state: 'COMPLETED', result: { success: true, value: 'saved once' } })
     expect(test.state).toHaveBeenCalledTimes(states)
     expect(await test.executor.execute(test.call, test.context)).toEqual({ success: true, value: 'saved once' })
     expect(test.execute).toHaveBeenCalledOnce()
@@ -120,7 +119,7 @@ describe('backend Guard layers', () => {
     await task
     resolve()
     await vi.advanceTimersByTimeAsync(0)
-    expect(await test.repository.get('tool_executions', 'run:write')).toMatchObject({ state: 'UNKNOWN', result: { success: false, error: { outcomeUnknown: true, execution: { id: 'effect-1', command: 'note.write', status: 'uncertain', revision: 3 } } } })
+    expect((await test.repository.log('chat')).tools.get('run:write')).toMatchObject({ state: 'UNKNOWN', result: { success: false, error: { outcomeUnknown: true, execution: { id: 'effect-1', command: 'note.write', status: 'uncertain', revision: 3 } } } })
   })
   it('returns input the host rejected before running as a recoverable error, but keeps a rejection after acceptance unknown', async () => {
     const test = fixture('non-idempotent')
@@ -128,7 +127,7 @@ describe('backend Guard layers', () => {
     const rejected = await test.executor.execute(test.call, test.context)
     expect(rejected).toMatchObject({ success: false, error: { code: 'INVALID_INPUT', recoverable: true } })
     expect(rejected.success || rejected.error.outcomeUnknown).toBeFalsy()
-    expect(await test.repository.get('tool_executions', 'run:write')).toMatchObject({ state: 'COMPLETED' })
+    expect((await test.repository.log('chat')).tools.get('run:write')).toMatchObject({ state: 'COMPLETED' })
     const accepted = fixture('non-idempotent')
     accepted.execute.mockRejectedValueOnce(Object.assign(new Error('Invalid command input'), { code: 'INVALID_INPUT', execution: { id: 'effect-2', command: 'note.write', status: 'failed', revision: 2 } }))
     expect(await accepted.executor.execute(accepted.call, accepted.context)).toMatchObject({ success: false, error: { code: 'INVALID_INPUT', recoverable: false, outcomeUnknown: true } })

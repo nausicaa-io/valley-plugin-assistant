@@ -115,8 +115,8 @@ describe('assistant store', () => {
     expect(await rateMessage(root, 'rated-chat', 'a2', null)).toEqual({ a1: 'down' })
     expect(await readRatings(root, 'rated-chat')).toEqual({ a1: 'down' })
     const dir = join(root, '.valley', 'plugins', 'data', 'assistant', 'chats', 'rated-chat')
-    expect(JSON.parse(await fs.readFile(join(dir, 'ratings.json'), 'utf8'))).toEqual({ a1: 'down' })
-    expect(await fs.readFile(join(dir, 'thread.jsonl'), 'utf8')).not.toContain('down')
+    expect(JSON.parse(await fs.readFile(join(dir, 'chat.json'), 'utf8')).ratings).toEqual({ a1: 'down' })
+    expect(await fs.readFile(join(dir, 'events.jsonl'), 'utf8')).not.toContain('down')
     expect((await readChat(root, 'rated-chat'))?.messages.map(message => Object.keys(message).sort())).toEqual([['content', 'id', 'role'], ['content', 'id', 'role'], ['content', 'id', 'role']])
     await clearChat(root, 'rated-chat')
     expect(await readRatings(root, 'rated-chat')).toEqual({})
@@ -139,8 +139,9 @@ describe('assistant store', () => {
     thread.messages.push({ role: 'user', content: 'follow-up' })
     await saveChat(root, thread)
     expect((await readChat(root, thread.id))?.messages).toEqual(thread.messages)
-    const file = join(root, '.valley', 'plugins', 'data', 'assistant', 'chats', thread.id, 'thread.jsonl')
-    expect((await fs.readFile(file, 'utf8')).trimEnd().split('\n')).toHaveLength(3)
+    // History is append-only: two messages, the corrected first one, then the follow-up.
+    const file = join(root, '.valley', 'plugins', 'data', 'assistant', 'chats', thread.id, 'events.jsonl')
+    expect((await fs.readFile(file, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line)).map(event => [event.type, event.index, event.message.content])).toEqual([['message', 0, 'original'], ['message', 1, 'answer'], ['message', 0, 'corrected'], ['message', 2, 'follow-up']])
   })
 
   it('normalizeCommands slugifies, drops invalid/duplicate, and strips leading slashes', () => {
@@ -249,10 +250,10 @@ it('lists 3,000 chats as bounded summary pages without message bodies', async ()
   const write = async (index: number) => {
     const id = `chat-moss-${String(index).padStart(4, '0')}`, dir = join(chats, id)
     const messages = Array.from({ length: 12 }, (_, turn) => ({ role: turn % 2 ? 'assistant' : 'user', content: `${body}${index}-${turn}` }))
-    const legacy = index % 500 === 0, empty = index % 997 === 0
+    const empty = index % 997 === 0
     await fs.mkdir(dir, { recursive: true })
-    await fs.writeFile(join(dir, 'settings.json'), JSON.stringify({ id, title: `Moss survey ${index}`, createdAt: index, updatedAt: index, ...(legacy ? {} : { messageCount: empty ? 0 : messages.length, preview: `Survey ${index}` }) }))
-    await fs.writeFile(join(dir, 'thread.jsonl'), empty ? '' : messages.map(message => JSON.stringify(message)).join('\n'))
+    await fs.writeFile(join(dir, 'chat.json'), JSON.stringify({ id, title: `Moss survey ${index}`, createdAt: index, updatedAt: index, messageCount: empty ? 0 : messages.length, preview: `${messages.at(-1)!.content}`.slice(0, 240).trim() }))
+    await fs.writeFile(join(dir, 'events.jsonl'), empty ? '' : messages.map((message, position) => JSON.stringify({ type: 'message', at: index, index: position, message }) + '\n').join(''))
     return empty ? [] : [id]
   }
   const expected: string[] = []
@@ -278,4 +279,8 @@ it('lists 3,000 chats as bounded summary pages without message bodies', async ()
   expect(all.map(chat => chat.id).sort()).toEqual(expected)
   expect(new TextEncoder().encode(JSON.stringify({ chats: all })).byteLength).toBeLessThan(2 * 1024 * 1024)
   expect(all.find(chat => chat.id === 'chat-moss-0500')!.preview).toBe(`${body}500-11`.slice(0, 240).trim())
+  // Listing reads chat.json files only, never a history.
+  const read = vi.spyOn(fs, 'readFile')
+  await listChats(root)
+  expect(read.mock.calls.some(([file]) => String(file).endsWith('events.jsonl'))).toBe(false)
 }, 120000)

@@ -5,7 +5,16 @@ import { createBackendChannelFixture, channelFixture } from './backendChannelFix
 import { scheduleChatNaming } from '../src/backend/chatNaming'
 import { admitTurn } from '../src/backend/engine/responsiveness'
 import * as threads from '../src/backend/threads'
-import { record } from '../src/backend/persistence/repositories'
+import { ChatStore, type ChatEvent } from '../src/backend/persistence/chatStore'
+
+type Change = Parameters<ChatStore['commit']>[1]
+// The coordinator step a commit belongs to, read from the turn record it saves.
+const stageOf = (change: Change): string | undefined => {
+  const turn = (change.events ?? []).find((event): event is Extract<ChatEvent, { type: 'turn' }> => event.type === 'turn')?.record
+  if (!turn) return undefined
+  return turn.state === 'REMOVED' ? 'admission.rejected' : turn.state === 'PENDING' ? turn.turn.admissionPending ? 'enqueued' : 'admission.accepted' : undefined
+}
+const turnState = async (test: ReturnType<typeof createBackendChannelFixture>, conversationId: string, id: string) => (await test.runtime.store.log(conversationId)).turns.get(id)
 import { clarifyInstruction, replyShapeInstruction, stoppedNote } from '../src/backend/engine/replyShape'
 
 const thread = (): AiChatThread => ({ id: 'local-fern', title: 'Open the app', titleOrigin: 'fallback', createdAt: 1, updatedAt: 1, messages: [] })
@@ -23,17 +32,17 @@ describe('active backend turn responsiveness', () => {
       await vi.advanceTimersByTimeAsync(10000); await failed
       expect(channelFixture.infer).not.toHaveBeenCalled()
       release(chat); await vi.advanceTimersByTimeAsync(0)
-      expect((await test.data.dataset('turn_queue').get({ id: 'loading' }))?.state).toBe('REMOVED')
+      expect((await turnState(test, chat.id, 'loading'))?.state).toBe('REMOVED')
       expect(channelFixture.infer).not.toHaveBeenCalled()
     } finally { read.mockRestore() }
   })
   it.each(['enqueued', 'admission.accepted'])('never dispatches a %s commit that settles after admission expires', async stage => {
     vi.useFakeTimers()
-    const test = createBackendChannelFixture(), chat = thread(), original = test.data.transaction
+    const test = createBackendChannelFixture(), chat = thread(), original = ChatStore.prototype.commit
     let release!: () => void, held = false
-    vi.spyOn(test.data, 'transaction').mockImplementation(async operations => {
-      if (!held && operations.some(operation => operation.dataset === 'session_events' && 'values' in operation && !Array.isArray(operation.values) && operation.values?.state === stage)) { held = true; await new Promise<void>(resolve => { release = resolve }) }
-      return original(operations)
+    vi.spyOn(ChatStore.prototype, 'commit').mockImplementation(async function (this: ChatStore, id, change) {
+      if (!held && stageOf(change) === stage) { held = true; await new Promise<void>(resolve => { release = resolve }) }
+      return original.call(this, id, change)
     })
     const observed = test.emit
     const submit = admitTurn(admission => test.runtime.submit({ id: 'late-commit', conversationId: chat.id, text: 'Create fern.md', thread: chat }, test.api, admission))
@@ -42,7 +51,7 @@ describe('active backend turn responsiveness', () => {
     expect(channelFixture.infer).not.toHaveBeenCalled()
     release(); await vi.advanceTimersByTimeAsync(0)
     expect(test.runtime.coordinator.snapshot(chat.id)?.queue).toEqual([])
-    expect((await test.data.dataset('turn_queue').get({ id: 'late-commit' }))?.state).toBe('REMOVED')
+    expect((await turnState(test, chat.id, 'late-commit'))?.state).toBe('REMOVED')
     expect(observed.mock.calls.some(([, value]) => value.event?.type === 'admission.accepted')).toBe(false)
     await admitTurn(admission => test.runtime.submit({ id: 'late-commit', conversationId: chat.id, text: 'Create fern.md', thread: chat }, test.api, admission))
     expect(channelFixture.infer).not.toHaveBeenCalled()
@@ -54,14 +63,16 @@ describe('active backend turn responsiveness', () => {
     vi.useFakeTimers()
     const test = createBackendChannelFixture(), chat = thread(), controller = new AbortController()
     let release!: () => void
-    const owner = { ...test.api, data: { ...test.data, transaction: vi.fn<typeof test.data.transaction>(async operations => {
-      if (operations.some(operation => operation.dataset === 'session_events' && 'values' in operation && !Array.isArray(operation.values) && operation.values?.state === 'enqueued')) {
-        await test.data.transaction(operations)
+    // The admission's own grant saves the queued turn, then is revoked before the commit returns.
+    const files = channelFixture.files
+    const owner = { ...test.api, files: { ...files, append: async (file: string, text: string) => {
+      if (file.endsWith('/events.jsonl') && text.includes('"admissionPending":true') && text.includes('"state":"PENDING"')) {
+        await files.append(file, text)
         await new Promise<void>(resolve => { release = resolve })
         throw new Error('Admission owner revoked after persistence')
       }
-      return test.data.transaction(operations)
-    }) } }
+      return files.append(file, text)
+    } } } as unknown as typeof test.api
     const input = { id: 'cancelled-admission', conversationId: chat.id, text: 'Create fern.md', thread: chat }
     const submit = admitTurn(admission => test.runtime.submit(input, owner, admission), controller.signal)
     const failed = expect(submit).rejects.toThrow('admission cancelled')
@@ -69,20 +80,19 @@ describe('active backend turn responsiveness', () => {
     controller.abort(); await failed
     release(); await vi.advanceTimersByTimeAsync(0)
     expect(channelFixture.infer).not.toHaveBeenCalled()
-    expect((await test.data.dataset('turn_queue').get({ id: input.id }))?.state).toBe('REMOVED')
+    expect((await turnState(test, chat.id, input.id))?.state).toBe('REMOVED')
     await expect(admitTurn(admission => test.runtime.submit(input, test.api, admission))).rejects.toThrow('removed conversation')
     expect(channelFixture.infer).not.toHaveBeenCalled()
   })
   it('keeps late acceptance fenced when writing its cancellation receipt fails', async () => {
     vi.useFakeTimers()
-    const test = createBackendChannelFixture(), chat = thread(), original = test.data.transaction
+    const test = createBackendChannelFixture(), chat = thread(), original = ChatStore.prototype.commit
     let release!: () => void, held = false
-    vi.spyOn(test.data, 'transaction').mockImplementation(async operations => {
-      const event = operations.find(operation => operation.dataset === 'session_events' && 'values' in operation && !Array.isArray(operation.values))
-      const stage = event && 'values' in event && !Array.isArray(event.values) ? event.values?.state : undefined
-      if (!held && stage === 'admission.accepted') { held = true; const result = await original(operations); await new Promise<void>(resolve => { release = resolve }); return result }
+    vi.spyOn(ChatStore.prototype, 'commit').mockImplementation(async function (this: ChatStore, id, change) {
+      const stage = stageOf(change)
+      if (!held && stage === 'admission.accepted') { held = true; const result = await original.call(this, id, change); await new Promise<void>(resolve => { release = resolve }); return result }
       if (stage === 'admission.rejected') throw new Error('Cancellation journal unavailable')
-      return original(operations)
+      return original.call(this, id, change)
     })
     const submit = admitTurn(admission => test.runtime.submit({ id: 'late-uncertain', conversationId: chat.id, text: 'Create fern.md', thread: chat }, test.api, admission))
     const failed = expect(submit).rejects.toThrow('10 seconds')
@@ -100,7 +110,7 @@ describe('active backend turn responsiveness', () => {
     await test.runtime.submit({ id: 'targeted', conversationId: chat.id, text: 'Open the calendar app', thread: chat, targetReference: 'captured-document-reference' })
     await test.runtime.coordinator.waitForTurn(chat.id, 'targeted')
     expect(test.api.agent.begin).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id, targetReference: 'captured-document-reference' }))
-    expect(await test.runtime.repository.get('turn_queue', 'targeted')).toMatchObject({ targetReference: 'captured-document-reference' })
+    expect((await turnState(test, chat.id, 'targeted'))?.turn).toMatchObject({ targetReference: 'captured-document-reference' })
   })
   it('starts the native request without title or project discovery calls and ignores heartbeat noise', async () => {
     vi.useFakeTimers()
@@ -170,7 +180,7 @@ describe('active backend turn responsiveness', () => {
     const failed = expect(test.runtime.coordinator.waitForTurn(chat.id, 'first')).rejects.toThrow('executing notes.write for 10 seconds')
     await vi.advanceTimersByTimeAsync(10000)
     await failed
-    expect((await test.runtime.repository.rows('tool_executions'))[0]).toMatchObject({ state: 'UNKNOWN' })
+    expect([...(await test.runtime.store.log(chat.id)).tools.values()][0]).toMatchObject({ state: 'UNKNOWN' })
     await test.runtime.submit({ id: 'second', conversationId: chat.id, text: 'Create the note fern.md' })
     await expect(test.runtime.coordinator.waitForTurn(chat.id, 'second')).rejects.toThrow('UNKNOWN_PREVIOUS_OUTCOME')
     expect(test.api.agent.invoke).toHaveBeenCalledOnce()
@@ -195,7 +205,7 @@ describe('active backend turn responsiveness', () => {
     expect(session).toMatchObject({ state: 'FAILED', streamingText: '', paused: true })
     expect(JSON.parse(session.thread!.messages.at(-2)!.content)).toMatchObject({ success: false, error: { code: 'TARGET_REQUIRED', recoverable: false } })
     expect(session.thread!.messages.at(-1)).toMatchObject({ role: 'assistant', error: true, failure: session.error })
-    expect((await test.runtime.repository.rows('tool_executions'))[0]).toMatchObject({ state: outcome === 'unknown' ? 'UNKNOWN' : 'COMPLETED' })
+    expect([...(await test.runtime.store.log(chat.id)).tools.values()][0]).toMatchObject({ state: outcome === 'unknown' ? 'UNKNOWN' : 'COMPLETED' })
   })
   it.each([
     ['This target is unavailable and nothing was opened. For a file or folder, bookmark.folderPath is its full realm-relative path (a file includes its extension).', true],
@@ -424,7 +434,7 @@ describe('reply shape on every surface', () => {
   it('sends the same opening line on WhatsApp, with typing bound to the incoming message', async () => {
     const test = createBackendChannelFixture()
     const chat = { ...thread(), id: 'whatsapp-fern', source: 'whatsapp', channelId: 'whatsapp-channel', chatRef: '41790000000' } as AiChatThread
-    await test.runtime.repository.data.transaction([{ dataset: 'inbound_receipts', operation: 'upsert', values: record('whatsapp-turn', chat.id, 'ACCEPTED', { id: 'whatsapp-turn', channelId: chat.channelId, chatRef: chat.chatRef, providerMessageId: 'wamid.fern', receivedAt: Date.now() }) }])
+    await test.runtime.channels.store.put(chat.channelId!, 'receipt', { id: 'whatsapp-turn', conversationId: chat.id, channelId: chat.channelId!, chatRef: chat.chatRef!, providerMessageId: 'wamid.fern', receivedAt: Date.now() })
     channelFixture.infer.mockImplementationOnce(async (_input, _context, hooks: RuntimeHooks) => {
       hooks.event({ type: 'message', message: { id: 'opening', role: 'assistant', content: '', toolCalls: [{ id: 'list', name: 'command_list', arguments: {} }] } })
       await hooks.tool({ id: 'list', name: 'command_list', arguments: {} })

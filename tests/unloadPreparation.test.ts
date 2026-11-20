@@ -252,18 +252,18 @@ describe('renderer and backend unload ownership', () => {
     expect(closed).toBe(false)
     projection.resolve(); await closing
     expect(backend.chatThreads.get(id)?.messages.at(-1)).toMatchObject({ content: 'Partial moss answer', error: true })
-    const durable = (await backend.repository.session(id))?.session
-    expect(durable).toMatchObject({ state: 'INTERRUPTED', paused: true })
-    expect(durable?.thread?.messages).toEqual(backend.chatThreads.get(id)?.messages)
+    const durable = await backend.durable(id)
+    expect(durable.run).toMatchObject({ state: 'INTERRUPTED', paused: true })
+    expect(durable.messages).toEqual(backend.chatThreads.get(id)?.messages)
   })
 
   it('drains an in-flight journal commit at shutdown before restoring without replay', async () => {
     const backend = fixture(), finish = backend.gate(), journal = backend.gate()
-    const original = backend.data.transaction
+    const original = backend.store.memory.append
     let committing = false
-    vi.spyOn(backend.data, 'transaction').mockImplementation(async operations => {
-      if (operations.some(operation => operation.dataset === 'session_events' && !Array.isArray(operation.values) && operation.values?.state === 'message' && (operation.values.payload as { payload?: { id?: string } })?.payload?.id === 'answer')) { committing = true; await journal.promise }
-      return original(operations)
+    vi.spyOn(backend.store.memory, 'append').mockImplementation(async (file, text) => {
+      if (file.endsWith('/events.jsonl') && text.includes('"id":"answer"')) { committing = true; await journal.promise }
+      return original(file, text)
     })
     backend.model.mockImplementation(async (_session, _turn, controls) => { await finish.promise; await controls.message({ id: 'answer', role: 'assistant', content: 'Moss result' }) })
     const { store } = await start(backend)
@@ -273,7 +273,7 @@ describe('renderer and backend unload ownership', () => {
     let closed = false
     const closing = backend.coordinator.close().then(() => { closed = true })
     expect(closed).toBe(false)
-    expect((await backend.repository.session(id))?.session.thread?.messages.some(message => message.id === 'answer')).toBe(false)
+    expect(backend.store.memory.text(backend.store.file(id, 'events.jsonl'))?.includes('"id":"answer"')).toBe(false)
     journal.resolve(); await closing
     await backend.restore()
     expect((await backend.coordinator.load(id))?.thread?.messages.filter(message => message.id === 'answer')).toHaveLength(1)
@@ -289,10 +289,11 @@ describe('renderer and backend unload ownership', () => {
     const id = store.getSnapshot().active!.id
     await until(() => backend.project.mock.calls.length === 1)
     expect(backend.chatThreads.get(id)?.messages).toEqual([])
-    expect((await backend.repository.session(id))?.session.thread?.messages.at(-1)?.id).toBe('durable-answer')
+    expect((await backend.durable(id)).messages.at(-1)?.id).toBe('durable-answer')
     await dispose(); await backend.coordinator.close(); await backend.restore()
-    const reopened = (await start(backend)).store
-    expect(reopened.getSnapshot().active?.messages.at(-1)?.content).toBe('Retained moss answer')
+    // The reply was saved with its commit, in the chat's own history: a failed projection loses nothing.
+    expect((await backend.coordinator.load(id))?.thread?.messages.at(-1)?.content).toBe('Retained moss answer')
+    expect((await backend.durable(id)).messages.at(-1)?.content).toBe('Retained moss answer')
     expect(backend.model).toHaveBeenCalledTimes(1)
   })
 
@@ -307,7 +308,7 @@ describe('renderer and backend unload ownership', () => {
     await backend.runBeforeUnload(); await dispose(); await backend.coordinator.close(); await backend.restore()
     expect(backend.coordinator.snapshot(id)).toBeNull()
     expect(backend.chatThreads.has(id)).toBe(false)
-    expect(await backend.repository.get('conversation_deletions', id)).toMatchObject({ id })
+    expect(await backend.store.running()).not.toContain(id)
     expect(backend.model).toHaveBeenCalledTimes(1)
   })
 

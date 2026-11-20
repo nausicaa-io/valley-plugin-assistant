@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { ensureScaffold, readCommands } from '../store'
 import { readChat } from '../threads'
 import { channelConfigurationNote } from './channels'
-import { projectConfigurationNote } from './conversations'
+import { projectConfigurationNote, projectSchema, readProject } from './conversations'
 import { configurationPath, contentHash, formatMarkdown, noteReference, parseMarkdown, readInstructionDocument, writeInstructionDocument, readInstructionNote, relativeAssistantNote } from './markdown'
 import { configurationDiagnostics, effectiveSettings, readSettingsDocument, saveInstructionLink, saveSettings } from './settings'
 import { includesSchema, conversationSettingsSchema } from './schemas'
@@ -29,7 +29,7 @@ export async function configurationStatus(root: string, input: unknown = {}, api
     notes = [{ id: 'conversation', group: 'instructions', path: thread.instructionsPath }]
   } else if (request.scope === 'project') {
     if (!request.id) throw new Error('Project identity is required')
-    const project = await api.data.dataset('projects').get({ id: request.id })
+    const project = await readProject(root, request.id, api)
     if (!project || project.deleting) throw new Error('Project is unavailable')
     notes = [{ id: 'project', group: 'instructions', path: relativeAssistantNote(projectConfigurationNote(request.id)) }]
   } else if (request.scope === 'channel') {
@@ -69,10 +69,10 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
     return { document, path: thread.instructionsPath, note: parseMarkdown(document.content, conversationSettingsSchema, thread.instructionsPath) }
   }
   const projectDocument = async (id: string) => {
-    const project = await api.data.dataset('projects').get({ id })
-    if (!project || project.deleting) throw new Error('Project is unavailable')
     const file = configurationPath(root, projectConfigurationNote(id)), document = await readDocument(file, api)
-    const note = parseMarkdown(document.content, z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(256), includes: includesSchema }).strict(), file)
+    if (!document.content) throw new Error('Project is unavailable')
+    const note = parseMarkdown(document.content, projectSchema, file)
+    if (note.metadata.deleting) throw new Error('Project is unavailable')
     if (note.metadata.id !== id) throw new Error('Project identity cannot change')
     return { file, document, note }
   }
@@ -144,7 +144,7 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
     'configuration.project.set': async input => {
       const value = z.object({ id: z.string().uuid(), expectedRevision: z.number().int().nonnegative(), patch: z.object({ name: z.string().trim().min(1).max(256).optional(), instructions: z.string().max(65536).optional(), includes: includesSchema.optional() }).strict() }).strict().parse(input)
       const current = await projectDocument(value.id), values = { name: value.patch.name ?? current.note.metadata.name, instructions: value.patch.instructions ?? current.note.body, includes: value.patch.includes ?? current.note.metadata.includes }
-      const saved = await writeDocument(current.file, formatMarkdown({ id: value.id, name: values.name, includes: values.includes }, values.instructions), value.expectedRevision, api)
+      const saved = await writeDocument(current.file, formatMarkdown({ ...current.note.metadata, name: values.name, includes: values.includes, updatedAt: Date.now() }, values.instructions), value.expectedRevision, api)
       api.rpc.emit('configuration.changed', { path: relativeAssistantNote(projectConfigurationNote(value.id)) })
       return { revision: saved.revision, values }
     },

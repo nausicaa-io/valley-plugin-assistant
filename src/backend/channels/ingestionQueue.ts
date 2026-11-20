@@ -1,10 +1,11 @@
 import path from 'path-browserify'
-import { AssistantRepository, record } from '../persistence/repositories'
+import type { ChannelStore } from '../persistence/channelStore'
 import { runExclusive } from '../fileQueue'
 import * as fs from '../filesystem'
 import { backendApi, REALM_ROOT } from '../runtime'
 import { importAttachmentFile } from '../attachments'
 import type { ChannelInboundMessage, InboundMediaSpec } from './types'
+import { channelConversationId } from './conversation'
 
 export interface InboundMediaJob {
   id: string
@@ -27,18 +28,18 @@ export class InboundMediaQueue {
   private queued = new Set<string>()
   private active = new Map<string, { task: Promise<void>; abort: AbortController }>()
   private closed = false
-  constructor(private repository: AssistantRepository, private dependencies: IngestionDependencies) {}
+  constructor(private channels: ChannelStore, private dependencies: IngestionDependencies) {}
 
-  private persist(job: InboundMediaJob) {
-    return this.repository.data.transaction([{ dataset: 'inbound_media_jobs', operation: 'upsert', values: record(job.id, `channel:${job.channelId}:${job.message.chatRef}`, job.state, job) }])
-  }
+  // A job lives in its connection's inbound log; its id names the connection first.
+  private persist(job: InboundMediaJob) { return this.channels.put(job.channelId, 'media', { ...job, conversationId: channelConversationId(job.channelId, job.message.chatRef, job.message.topicId) }) }
+  private job(id: string) { const channelId = (JSON.parse(id) as string[])[0]; return this.channels.get<InboundMediaJob>(channelId, 'media', id) }
 
   async accept(channelId: string, message: ChannelInboundMessage): Promise<void> {
     if (this.closed) throw new Error('Channel ingestion is closing')
     if (!message.providerEventId) throw new Error('An inbound event requires a stable provider identity')
     const id = JSON.stringify([channelId, message.providerEventId])
     await runExclusive(`media-accept:${id}`, async () => {
-      const existing = await this.repository.get<InboundMediaJob>('inbound_media_jobs', id)
+      const existing = await this.channels.get<InboundMediaJob>(channelId, 'media', id)
       if (existing) return
       const job: InboundMediaJob = { id, channelId, message: { ...message, receivedAt: message.receivedAt ?? Date.now() }, state: 'PENDING', attempts: 0, spool: {} }
       await this.persist(job)
@@ -47,7 +48,7 @@ export class InboundMediaQueue {
   }
 
   async recover(): Promise<void> {
-    for (const job of await this.repository.rows<InboundMediaJob>('inbound_media_jobs')) {
+    for (const channelId of await this.channels.channels()) for (const job of await this.channels.all<InboundMediaJob>(channelId, 'media')) {
       if (job.state === 'COMPLETE' || job.state === 'FAILED') continue
       this.queued.add(job.id)
     }
@@ -56,7 +57,7 @@ export class InboundMediaQueue {
 
   async retry(id: string): Promise<void> {
     await runExclusive(`media:${id}`, async () => {
-      const job = await this.repository.get<InboundMediaJob>('inbound_media_jobs', id)
+      const job = await this.job(id)
       if (!job || job.state !== 'FAILED') throw new Error('Only a failed media job can be retried')
       job.state = 'PENDING'; job.error = undefined; await this.persist(job)
     })
@@ -109,7 +110,7 @@ export class InboundMediaQueue {
 
   private async process(id: string, signal: AbortSignal): Promise<void> {
     await runExclusive(`media:${id}`, async () => {
-      const job = await this.repository.get<InboundMediaJob>('inbound_media_jobs', id)
+      const job = await this.job(id)
       if (!job || job.state === 'COMPLETE' || job.state === 'FAILED') return
       try {
         signal.throwIfAborted(); job.attempts++; job.state = 'DOWNLOADING'; await this.persist(job)
@@ -125,7 +126,7 @@ export class InboundMediaQueue {
             const downloaded = await this.dependencies.download(job.channelId, media, signal)
             signal.throwIfAborted(); fileName = downloaded.fileName; mime = downloaded.mime ?? mime
             const suffix = path.extname(fileName).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12) || '.bin'
-            spool ||= `${REALM_ROOT}/.valley/plugins/data/assistant/media/inbound/${crypto.randomUUID()}${suffix}`
+            spool ||= `${REALM_ROOT}/.valley/plugins/data/assistant/cache/uploads/inbound-${crypto.randomUUID()}${suffix}`
             job.spool[index] = spool; media.fileName = fileName; media.mime = mime
             await this.persist(job)
             await this.writeSpool(spool, downloaded.response, downloaded.maxBytes, signal)
@@ -133,7 +134,7 @@ export class InboundMediaQueue {
           signal.throwIfAborted()
           const exported = await backendApi().storage.exportFile(await fs.storageLocation(spool, 'read'))
           let attachment
-          try { attachment = await importAttachmentFile({ fileHandle: exported.handle, fileName, mime, kind: media.kind }) }
+          try { attachment = await importAttachmentFile({ fileHandle: exported.handle, fileName, mime, kind: media.kind, chatId: channelConversationId(job.channelId, job.message.chatRef, job.message.topicId) }) }
           finally { await backendApi().files.release([exported.handle]) }
 
           ready.push({ ...attachment, metadata: { ...media.metadata, interpretation: media.metadata.media === 'sticker' || media.metadata.media === 'animation' ? 'pending' : media.metadata.interpretation } })

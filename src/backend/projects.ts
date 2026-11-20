@@ -1,23 +1,36 @@
 import { z } from 'zod'
 import path from 'path-browserify'
-import type { DatasetRecord, PluginBackendOperationContext } from '@valley/plugin-sdk'
+import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { ProjectRoot, ProjectFile } from '@valley/plugin-sdk/pluginExecution'
 import type { FileBaseline } from '@valley/plugin-sdk/types'
 import type { AiChatThread, AssistantProject } from '../types'
 import { backendApi, REALM_ROOT } from './runtime'
-import { datasetRows } from './attachments'
 import { listChats, readChat, saveChat } from './threads'
 import { cancelChatRuns } from './engine'
 import { persistActivityText, appendActivity } from './activity'
 import { assertChatWritable } from './attachments'
 import { runExclusive } from './fileQueue'
-import { projectConfiguration } from './configuration/conversations'
-const projects = (api: PluginBackendOperationContext['api'] = backendApi()) => api.data.dataset<AssistantProject & DatasetRecord>('projects')
+import { readProject, writeProject } from './configuration/conversations'
+import { configurationPath } from './configuration/markdown'
+import * as fs from './filesystem'
 const id = z.string().uuid()
-export async function projectFor(projectId: string, api: PluginBackendOperationContext['api'] = backendApi()): Promise<AssistantProject> {
-  const project = await projects(api).get({ id: projectId })
+type OwnerApi = PluginBackendOperationContext['api']
+export async function projectFor(projectId: string, api: OwnerApi = backendApi()): Promise<AssistantProject> {
+  const project = await readProject(REALM_ROOT, projectId, api)
   if (!project || project.deleting) throw new Error('Project is unavailable')
-  return projectConfiguration(REALM_ROOT, project, undefined, undefined, api)
+  return project
+}
+export async function projectExists(projectId: string, api: OwnerApi = backendApi()): Promise<boolean> {
+  const project = await readProject(REALM_ROOT, projectId, api).catch(() => null)
+  return Boolean(project && !project.deleting)
+}
+/** Every project note in `projects/`, including ones whose deletion has not finished. */
+async function allProjects(api: OwnerApi = backendApi()): Promise<AssistantProject[]> {
+  const dir = configurationPath(REALM_ROOT, 'projects')
+  const names = await fs.readdir(dir, undefined, api).catch(() => [] as string[])
+  const projects: AssistantProject[] = []
+  for (const name of names) if (/^[0-9a-f-]{36}\.md$/.test(name)) { const project = await readProject(REALM_ROOT, name.slice(0, -3), api).catch(() => null); if (project) projects.push(project) }
+  return projects
 }
 export async function rootsFor(project: AssistantProject, api: PluginBackendOperationContext['api'] = backendApi()): Promise<ProjectRoot[]> {
   const roots = await api.projects.roots(project.id)
@@ -45,12 +58,11 @@ export async function projectRequest(method: string, payload: unknown, api: Plug
     const { chatId } = z.object({ chatId: z.string().min(1).max(256) }).strict().parse(payload)
     return executionContext(chatId, api)
   }
-  if (method === 'list') return Promise.all((await datasetRows(projects(api))).filter(project => !project.deleting).map(project => projectConfiguration(REALM_ROOT, project, undefined, undefined, api)))
+  if (method === 'list') return (await allProjects(api)).filter(project => !project.deleting)
   if (method === 'create') {
     const { name } = z.object({ name: z.string().trim().min(1).max(256) }).strict().parse(payload)
     const project: AssistantProject = { id: crypto.randomUUID(), name, instructions: '', folders: [], deleting: false, createdAt: Date.now(), updatedAt: Date.now() }
-    await projects(api).insert({ ...project })
-    return projectConfiguration(REALM_ROOT, project, undefined, undefined, api)
+    return writeProject(REALM_ROOT, project, undefined, undefined, api)
   }
   if (method === 'file') {
     const input = z.object({ chatId: z.string().min(1).max(256), operation: z.enum(['list', 'read', 'write']), rootId: id, path: z.string().max(4096),
@@ -87,18 +99,17 @@ export async function projectRequest(method: string, payload: unknown, api: Plug
     const project = await projectFor(input.id, api)
     if (method === 'context') return { project, roots: await rootsFor(project, api) }
     if (method === 'update') {
-      await projectConfiguration(REALM_ROOT, project, { name: input.name, instructions: input.instructions }, input.expectedRevision, api)
-      await projects(api).update({ id: input.id }, { updatedAt: Date.now() })
+      await writeProject(REALM_ROOT, { ...project, updatedAt: Date.now() }, { name: input.name, instructions: input.instructions }, input.expectedRevision, api)
     } else if (method === 'addFolder') {
       const root = await api.projects.pick({ projectId: project.id })
-      if (root) await projects(api).update({ id: project.id }, { folders: [...new Set([...project.folders, root.id])], updatedAt: Date.now() })
+      if (root) await writeProject(REALM_ROOT, { ...project, folders: [...new Set([...project.folders, root.id])], updatedAt: Date.now() }, undefined, undefined, api)
     } else if (method === 'removeFolder') {
       if (!input.rootId || !(await rootsFor(project, api)).some(root => root.id === input.rootId)) throw new Error('Unknown project folder')
       for (const thread of await listChats(REALM_ROOT, true)) if (thread.projectId === project.id) await cancelChatRuns(thread.id)
       await api.projects.revoke(input.rootId)
-      await projects(api).update({ id: project.id }, { folders: project.folders.filter(rootId => rootId !== input.rootId), updatedAt: Date.now() })
+      await writeProject(REALM_ROOT, { ...project, folders: project.folders.filter(rootId => rootId !== input.rootId), updatedAt: Date.now() }, undefined, undefined, api)
     } else if (method === 'delete') {
-      await projects(api).update({ id: project.id }, { deleting: true })
+      await writeProject(REALM_ROOT, { ...project, deleting: true }, undefined, undefined, api)
       await finishProjectDeletion(project)
       return null
     } else throw new Error('Unknown project operation')
@@ -114,8 +125,8 @@ async function finishProjectDeletion(project: AssistantProject): Promise<void> {
     if (thread) { delete thread.projectId; await saveChat(REALM_ROOT, thread) }
   }
   for (const root of await rootsFor(project)) await backendApi().projects.revoke(root.id)
-  await projects().delete({ id: project.id })
+  await fs.rm(configurationPath(REALM_ROOT, `projects/${project.id}.md`), { force: true })
 }
 export async function resumeProjectCleanup(): Promise<void> {
-  for (const project of await datasetRows(projects(), { deleting: true })) await runExclusive(`project:${project.id}`, () => finishProjectDeletion(project))
+  for (const project of (await allProjects()).filter(project => project.deleting)) await runExclusive(`project:${project.id}`, () => finishProjectDeletion(project))
 }

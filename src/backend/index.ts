@@ -24,13 +24,13 @@ import { admitTurn } from './engine/responsiveness'
 import { touchesEffects } from './engine/coordinator'
 import type { TurnSubmission } from '../contracts/execution'
 import type { OutboundDelivery } from './channels/deliveryQueue'
-import type { DurableRecord } from './persistence/repositories'
 import { trajectoryHandlers } from './trajectory/store'
+import { channelStore } from './persistence/channelStore'
 export function register(api: PluginBackendApi): () => Promise<void> {
   const workflow = createWorkflowAdapter(api)
   initBackend(api)
   const runtime = new AssistantRuntime(api)
-  channelManager.bindRuntime({ repository: runtime.repository, onInbound: (id, message) => runtime.inbound(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onLifecycle: async (id, event) => { if (event.type === 'receipt' && event.state) await runtime.channels.deliveries.providerReceipt(id, event.providerMessageId, event.state, event.error) }, onAction: async (_id, action, actor) => { if (action.kind === 'plan.approve') await runtime.approve(action.conversationId, action, `${actor.channelId}:${actor.chatRef}:${actor.senderId}`); else {
+  channelManager.bindRuntime({ onInbound: (id, message) => runtime.inbound(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onLifecycle: async (id, event) => { if (event.type === 'receipt' && event.state) await runtime.channels.deliveries.providerReceipt(id, event.providerMessageId, event.state, event.error) }, onAction: async (_id, action, actor) => { if (action.kind === 'plan.approve') await runtime.approve(action.conversationId, action, `${actor.channelId}:${actor.chatRef}:${actor.senderId}`); else {
     await runtime.coordinator.change(action.conversationId, async thread => { if (thread.plan?.id !== action.planId || thread.plan.revision !== action.revision) throw new Error('Plan changed'); thread.plan.status = 'changes'; thread.mode = 'plan'; return {} })
     // Same as the in-app "Change" button: confirm the tap and ask what to change, instead of going silent.
     const thread = (await runtime.coordinator.load(action.conversationId))?.thread
@@ -74,8 +74,8 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   }
   const offChannelKeepAlive = channelManager.onEnabledChange(count => { enabledChannels = count; syncKeepAlive() })
   const startup = ready.then(() => { if (active) return channelManager.ensureStarted(REALM_ROOT).then(() => channelManager.recoverInbound()) }, () => undefined).catch((error) => { if (active) api.rpc.emit('backendError', String(error)) })
-  // Old session events go in the background; a failed pass only leaves rows for the next start.
-  const compaction = ready.then(() => active ? runtime.repository.compactEvents(() => active) : undefined, () => undefined).catch(error => console.warn('[assistant] session event compaction stopped', error instanceof Error ? error.message : String(error)))
+  // Channel logs keep only the latest line of each record and seven days of receipts; a failed pass is repeated at the next start.
+  const compaction = ready.then(async () => { const store = channelStore(); for (const channelId of await store.channels()) if (active) await store.compact(channelId) }, () => undefined).catch(error => console.warn('[assistant] channel log compaction stopped', error instanceof Error ? error.message : String(error)))
   const sessionInput = z.object({ conversationId: z.string().min(1).max(256) })
   const admitSubmission = (input: TurnSubmission, context: PluginBackendOperationContext, owner: PluginBackendOperationContext['api']) => admitTurn(admission => accepted(async () => {
     admission.check()
@@ -118,7 +118,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     },
     'command.sendMessage.reconcile': async (raw, owner) => {
       const { input: { id }, execution } = sendInput(raw)
-      const row = await owner.data.dataset<DurableRecord>('turn_queue').get({ id: execution.id })
+      const store = runtime.store.as(owner), row = await store.exists(id) ? (await store.log(id)).turns.get(execution.id) : undefined
       if (!row || row.state === 'REMOVED') return { outcome: 'not-applied' }
       const session = await runtime.coordinator.load(id, owner)
       if (row.state === 'COMPLETED') return { outcome: 'applied', value: session?.thread ?? await readChat(REALM_ROOT, id, owner) }
@@ -163,11 +163,11 @@ export function register(api: PluginBackendApi): () => Promise<void> {
       const id = context.id, deliveryId = `manual:${value.conversationId}:${id}`
       try { await runtime.sendAsChannel({ ...value, id }, context.api) }
       catch (error) {
-        const delivery = await runtime.repository.get<OutboundDelivery>('outbound_deliveries', deliveryId)
+        const delivery = thread.channelId ? await channelStore(context.api).get<OutboundDelivery>(thread.channelId, 'delivery', deliveryId) : null
         const unknown = delivery?.state === 'UNKNOWN' || delivery?.state === 'DISPATCHING'
         throw Object.assign(error instanceof Error ? error : new Error(String(error)), { code: 'CHANNEL_DELIVERY_FAILED', fatal: true, transient: false, retryable: false, ...(unknown ? { outcome: 'unknown', outcomeUnknown: true } : {}) })
       }
-      const delivery = await runtime.repository.get<OutboundDelivery>('outbound_deliveries', deliveryId)
+      const delivery = thread.channelId ? await channelStore(context.api).get<OutboundDelivery>(thread.channelId, 'delivery', deliveryId) : null
       if (!delivery || !['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state) || !delivery.providerMessageIds.length) throw Object.assign(new Error('Telegram has no confirmed provider receipt'), { code: 'CHANNEL_OUTCOME_UNKNOWN', outcome: 'unknown', outcomeUnknown: true, fatal: true, transient: false, retryable: false })
       return { deliveryId: delivery.id, conversationId: value.conversationId, state: delivery.state, providerMessageIds: delivery.providerMessageIds }
     })),
@@ -195,13 +195,13 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   const uploadSchema = z.object({ fileName: z.string().min(1).max(256), mime: z.string().max(128).optional(), kind: z.enum(['image', 'pdf', 'audio', 'file']), folder: z.string().max(4096).optional(), chatId: z.string().min(1).max(256).optional() }).strict()
   const offAttachments = [
     api.rpc.handle('attachments.discard', input => accepted(async () => {
-      const { id } = z.object({ id: z.string().uuid() }).strict().parse(input); await discardAttachment(id, api) })),
+      const { id, chatId } = z.object({ id: z.string().uuid(), chatId: z.string().min(1).max(256).optional() }).strict().parse(input); await discardAttachment(id, chatId, api) })),
     api.rpc.handle('attachments.begin', input => accepted(async () => {
       const metadata = uploadSchema.parse(input)
       for (const [id, upload] of uploads) if (Date.now() - upload.createdAt > 600000) uploads.delete(id)
       if (uploads.size >= 4) throw new Error('Too many attachment uploads')
       const id = crypto.randomUUID()
-      const spool = `${REALM_ROOT}/.valley/plugins/data/assistant/media/inbound/upload-${id}.part`
+      const spool = `${REALM_ROOT}/.valley/plugins/data/assistant/cache/uploads/${id}.part`
       await fs.mkdir(spool.slice(0, spool.lastIndexOf('/')), { recursive: true }, api)
       uploads.set(id, { metadata, bytes: 0, spool, createdAt: Date.now() })
       return id
@@ -250,7 +250,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     if (!parsed.success) throw new Error(t('assistant.backend.invalidRequest'))
     return { output: await runSkill(REALM_ROOT, parsed.data.runnable, parsed.data.args) }
   }))
-  const offTrajectory = Object.entries(trajectoryHandlers(api.data, async id => (await readChat(REALM_ROOT, id))?.messages ?? [])).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
+  const offTrajectory = Object.entries(trajectoryHandlers(async id => (await readChat(REALM_ROOT, id))?.messages ?? [])).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
   const ratingTarget = z.object({ conversationId: z.string().min(1).max(256) })
   const offRatings = [
     api.rpc.handle('ratings.read', input => accepted(() => readRatings(REALM_ROOT, ratingTarget.strict().parse(input).conversationId))),
