@@ -856,11 +856,8 @@ class AssistantStore {
     this.notify()
   }
 
-  /**
-   * A tapped quiz answer button. Sends the choice value as the user's reply through
-   * the backend session, so its turn uses the single host approval path.
-   */
-  answerQuiz(value: string): Promise<void> {
+  /** A tapped answer button: the choice value is the user's reply to the open question. */
+  answerQuestion(value: string): Promise<void> {
     if (this.preparing || this.disposed) return Promise.resolve()
     return this.send(value)
   }

@@ -979,14 +979,14 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           <ApprovalCard request={snap.pending} onRespond={(a) => store.respond(snap.pending!.requestId, a)} />
         )}
 
-        {!readOnly && snap.active?.quiz && (
-          <div className="assistant-quiz-choices">
-            {snap.active.quiz.choices.map((c) => (
+        {!readOnly && snap.active?.question && (
+          <div className="assistant-question-choices">
+            {snap.active.question.choices.map((c) => (
               <button
                 key={c.value}
                 className="assistant-btn assistant-btn-ghost"
                 disabled={snap.activeBusy}
-                onClick={() => void store.answerQuiz(c.value)}
+                onClick={() => void store.answerQuestion(c.value)}
               >
                 {c.label}
               </button>

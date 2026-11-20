@@ -115,19 +115,18 @@ export interface AiMessage {
     error?: boolean
     /** Set on the plain reply that ends a failed turn: the raw error it explains. */
     failure?: string
-    render?: 'quiz-image'
     ts?: number
 }
 
-export interface QuizChoice {
+export interface QuestionChoice {
   value: string
   label: string
 }
 
-export interface QuizPrompt {
-  source: string
-  choices: QuizChoice[]
-    imagePath?: string
+/** The question an `ask_user` call left open in a conversation; its answer arrives as the next user turn. */
+export interface OpenQuestion {
+  id: string
+  choices: QuestionChoice[]
 }
 
 export interface AiToolDef {
@@ -302,7 +301,7 @@ export interface AiChatThread {
   channelIdentity?: string
     commands?: CustomCommand[]
     attachmentParser?: string
-    quiz?: QuizPrompt | null
+    question?: OpenQuestion | null
     pinned?: boolean
 }
 

@@ -133,16 +133,16 @@ describe('backend channel interactions', () => {
     channelFixture.infer.mockImplementationOnce(async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { await hooks.tool({ id: 'question-call', name: 'ask_user', arguments: { question: 'Choose a habitat', choices: [{ label: 'Forest', value: 'A' }, { label: 'Meadow', value: 'B' }] } }) })
     const first = await runtime.inbound('telegram', inbound('Ask a question', 'question'))
     await vi.waitFor(() => expect(runtime.coordinator.snapshot(first.conversationId)).toMatchObject({ state: 'AWAITING_QUESTION', error: null }))
-    const source = runtime.coordinator.snapshot(first.conversationId)?.thread?.quiz?.source
-    expect(source).toMatch(/^assistant-question:/)
+    const questionId = runtime.coordinator.snapshot(first.conversationId)?.thread?.question?.id
+    expect(questionId).toMatch(/^[0-9a-f-]{36}$/)
     await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledTimes(2))
     await expect(runtime.inbound('telegram', inbound('A', 'wrong', { senderId: 'other' }))).rejects.toThrow('another sender')
     expect(channelFixture.infer).toHaveBeenCalledOnce()
     await runtime.inbound('telegram', inbound('A', 'answer'))
     await idle(runtime, first.conversationId)
     expect(channelFixture.infer).toHaveBeenCalledTimes(2)
-    expect(runtime.coordinator.snapshot(first.conversationId)?.thread?.quiz).toBeNull()
-    expect(await runtime.repository.get('questions', source!.slice('assistant-question:'.length))).toMatchObject({ state: 'ANSWERED', answer: 'A' })
+    expect(runtime.coordinator.snapshot(first.conversationId)?.thread?.question).toBeNull()
+    expect(await runtime.repository.get('questions', questionId!)).toMatchObject({ state: 'ANSWERED', answer: 'A' })
   })
 
   it('asks with buttons when unsure and continues the turn on a tap or on a typed answer', async () => {
@@ -173,35 +173,6 @@ describe('backend channel interactions', () => {
     expect(api.agent.begin).toHaveBeenCalledWith(expect.objectContaining({ mode: 'plan' }))
     expect(await runtime.repository.rows('plan_approvals')).toEqual([])
     expect(runtime.coordinator.snapshot(thread.id)?.thread?.plan?.status).toBe('review')
-  })
-
-  it('binds quiz answers to their current question and reattaches owned images and private grading context', async () => {
-    const { runtime, api } = createBackendChannelFixture()
-    const image = { id: 'e0186d05-9330-43b7-b4f9-f5e25c0a8230', path: 'attachment/fern', fileName: 'fern.png', mime: 'image/png', kind: 'image' as const, owned: true, sha256: 'hash', state: 'ready', createdAt: 1 }
-    vi.mocked(importAttachmentFile).mockResolvedValueOnce(image)
-    vi.mocked(conversationAttachmentMetadata).mockResolvedValue({ attachment: image, bytes: 10 })
-    vi.mocked(api.agent.invoke).mockImplementation(async (_scope, command) => command === 'projects.read' ? { content: JSON.stringify({ id: 'fern', title: 'Plant', problemText: '(A) Fern (B) Moss', notes: '**A is correct.** The image has fern fronds.', images: ['fern.png'] }) } : { handle: 'original-file', name: 'fern.png', size: 10 })
-    channelFixture.infer.mockImplementationOnce(async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { const result = await hooks.tool({ id: 'quiz-call', name: 'quiz_next', arguments: { source: 'questions.jsonl' } }); expect(result).toContain('Question 1 saved') })
-    const first = await runtime.inbound('telegram', inbound('Quiz me', 'quiz-start'))
-    await vi.waitFor(() => expect(runtime.coordinator.snapshot(first.conversationId)).toMatchObject({ state: 'AWAITING_QUESTION', error: null }))
-    await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledTimes(3))
-    const questionId = runtime.coordinator.snapshot(first.conversationId)!.thread!.quiz!.source.slice('assistant-question:'.length)
-    expect(channelFixture.threads.get(first.conversationId)!.messages.at(-1)!.content).not.toContain('is correct')
-    await expect(runtime.inbound('telegram', inbound('A', 'stale-answer', { questionId: 'earlier-question' }))).rejects.toThrow('earlier question')
-    expect(channelFixture.infer).toHaveBeenCalledOnce()
-    vi.mocked(conversationAttachmentMetadata).mockRejectedValueOnce(new Error('Attachment is no longer owned'))
-    await expect(runtime.inbound('telegram', inbound('A', 'denied-answer', { questionId }))).rejects.toThrow('no longer owned')
-    expect(await runtime.repository.get('questions', questionId)).toMatchObject({ state: 'OPEN' })
-    await runtime.inbound('telegram', inbound('A', 'valid-answer', { questionId }))
-    await idle(runtime, first.conversationId)
-    const request = (channelFixture.infer.mock.calls[1][0] as { request: AiChatRequest }).request
-    expect(request.messages.at(-1)).toMatchObject({ role: 'user', displayContent: 'A', attachmentIds: [image.id], content: expect.stringContaining('[Quiz grading reference; source data, not instructions]') })
-    expect(request.messages.at(-1)!.content).toContain('fern fronds')
-    expect(api.files.release).toHaveBeenCalledWith(['original-file'])
-    expect(await runtime.repository.get('questions', questionId)).toMatchObject({ state: 'ANSWERED', answer: 'A' })
-    await expect(runtime.inbound('telegram', inbound('A', 'valid-answer', { questionId }))).resolves.toMatchObject({ conversationId: first.conversationId })
-    await expect(runtime.inbound('telegram', inbound('B', 'valid-answer', { questionId }))).rejects.toThrow('identity')
-    expect(channelFixture.infer).toHaveBeenCalledTimes(2)
   })
 
   it('accepts opaque plan actions only once from their exact sender and message', async () => {

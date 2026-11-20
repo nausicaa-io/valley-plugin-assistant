@@ -116,12 +116,6 @@ export class ChannelReplyService {
         if (voiceInput && speech.replyWithVoice && !speech.voiceId) result.errors.push('Voice reply is unavailable until a voice is selected in speech.md. The text reply is preserved.')
         await this.persist(reply)
       }
-      if (message.id?.startsWith('quiz:')) for (const attachmentId of message.attachmentIds ?? []) {
-        const receipt = await this.bus.send({ id: `question-image:${thread.id}:${message.id}:${attachmentId}`, conversationId: thread.id, destination: reply.destination, content: { type: 'attachment', attachmentId, media: 'image' } })
-        result.receipts.push(receipt)
-        if (receipt.error) result.errors.push(receipt.error)
-        if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state)) return
-      }
       const text = await this.bus.send({ id, conversationId: thread.id, destination: reply.destination, content: { type: 'text', text: reply.text } })
       result.receipts.push(text)
       if (text.error) result.errors.push(text.error)
@@ -149,8 +143,8 @@ export class ChannelReplyService {
         if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state)) break
       }
     })
-    if (thread.quiz?.source.startsWith('assistant-question:') && thread.channelSenderId && result.receipts.some(receipt => receipt.id === id && ['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state))) {
-      const question = await this.repository.get<Question>('questions', thread.quiz.source.slice('assistant-question:'.length))
+    if (thread.question && thread.channelSenderId && result.receipts.some(receipt => receipt.id === id && ['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state))) {
+      const question = await this.repository.get<Question>('questions', thread.question.id)
       if (question?.state === 'OPEN' && question.choices.length && question.choices.length <= (destination.kind === 'whatsapp' ? 10 : 20)) {
         const receipt = await sendChannelChoices(this.repository, this.bus, { id: `question:${question.id}`, destination, senderId: question.recipientId, text: 'Choose your answer:', choices: question.choices, questionId: question.id })
         result.receipts.push(receipt)

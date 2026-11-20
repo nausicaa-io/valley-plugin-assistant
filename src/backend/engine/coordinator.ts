@@ -160,7 +160,7 @@ export class SessionCoordinator {
       const revision = this.sessions.get(id)?.revision ?? (await this.scoped(api).data.dataset<DurableRecord>('sessions').get({ id }))?.revision ?? 0
       const events = retainedEventKeys(id, revision)
       const trajectory = await trajectoryDeletes(this.scoped(api).data, id)
-      await this.scoped(api).data.transaction([{ dataset: 'conversation_deletions', operation: 'upsert', values: record(id, id, 'DELETED', { id, deletedAt: Date.now() }) }, { dataset: 'sessions', operation: 'delete', key: { id } }, { dataset: 'quiz_sessions', operation: 'delete', key: { id } }, ...messages, ...events.map(key => ({ dataset: EVENT_DATASET, operation: 'delete' as const, key })), ...trajectory])
+      await this.scoped(api).data.transaction([{ dataset: 'conversation_deletions', operation: 'upsert', values: record(id, id, 'DELETED', { id, deletedAt: Date.now() }) }, { dataset: 'sessions', operation: 'delete', key: { id } }, ...messages, ...events.map(key => ({ dataset: EVENT_DATASET, operation: 'delete' as const, key })), ...trajectory])
       for (const turn of this.sessions.get(id)?.queue ?? []) this.turnOwners.delete(turn.id)
       const current = this.sessions.get(id)?.currentTurn
       if (current) this.turnOwners.delete(current.id)
@@ -444,7 +444,7 @@ export class SessionCoordinator {
       await this.bounded(this.serial(id, async () => {
         if (active.controller.signal.aborted) throw new Error('Execution interrupted')
         if (session.thread?.plan?.status === 'review' && session.queue.length) session.thread.plan.status = 'changes'
-        session.state = session.thread?.plan?.status === 'review' || session.thread?.quiz?.source.startsWith('assistant-question:') ? 'AWAITING_QUESTION' : session.queue.length ? 'QUEUED' : 'IDLE'
+        session.state = session.thread?.plan?.status === 'review' || session.thread?.question ? 'AWAITING_QUESTION' : session.queue.length ? 'QUEUED' : 'IDLE'
         session.paused = intendedPaused = session.state === 'AWAITING_QUESTION'
         const finished = session.currentTurn
         session.currentTurn = undefined

@@ -38,15 +38,13 @@ const aiMessage = z.object({
     .optional(),
   toolCallId: z.string().optional(),
   name: z.string().optional(),
-  render: z.enum(['quiz-image']).optional(),
   ts: z.number().optional(),
   attachments: z.array(z.object({ mime: z.string(), dataBase64: z.string() })).optional()
 })
 
-const quizPrompt = z.object({
-  source: z.string(),
-  choices: z.array(z.object({ value: z.string(), label: z.string() })),
-  imagePath: z.string().optional()
+const openQuestion = z.object({
+  id: z.string(),
+  choices: z.array(z.object({ value: z.string(), label: z.string() }))
 })
 
 /** A connection id is a file-safe slug — it keys a secret and a cache entry. */
@@ -154,7 +152,7 @@ export const chatThread = z.object({
   channelName: z.string().optional(),
   channelIdentity: z.string().optional(),
   commands: z.array(customCommand).optional(),
-  quiz: quizPrompt.nullable().optional()
+  question: openQuestion.nullable().optional()
 })
 
 const personality = z.object({

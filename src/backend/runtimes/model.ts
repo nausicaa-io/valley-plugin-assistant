@@ -14,7 +14,7 @@ export function recoverInterruptedTools(messages: AiMessage[]): AiMessage[] {
     release()
   }
   for (const message of messages) {
-    // A message a tool saved while running (a question, quiz item or plan) follows that tool's result: providers need results right after their call.
+    // A message a tool saved while running (a question or plan) follows that tool's result: providers need results right after their call.
     if (message.role !== 'tool' && !message.toolCalls?.length && [...pending.keys()].some(id => answered.has(id))) { held.push(message); continue }
     if (message.role !== 'tool') flush()
     history.push(message)

@@ -10574,35 +10574,6 @@
       }
     },
     {
-      "id": "quiz_sessions",
-      "store": "durable",
-      "version": 1,
-      "title": "Quiz sessions",
-      "primaryKey": [
-        "id"
-      ],
-      "columns": {
-        "id": {
-          "type": "text"
-        },
-        "conversationId": {
-          "type": "text"
-        },
-        "state": {
-          "type": "text"
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "payload": {
-          "type": "json"
-        },
-        "updatedAt": {
-          "type": "integer"
-        }
-      }
-    },
-    {
       "id": "trajectory_records",
       "store": "durable",
       "version": 1,

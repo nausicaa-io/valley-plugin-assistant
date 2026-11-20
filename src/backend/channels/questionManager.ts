@@ -3,7 +3,7 @@ import type { DatasetTransactionOperation } from '@valley/plugin-sdk/datasets'
 import { AssistantRepository, changes, record } from '../persistence/repositories'
 import { runExclusive } from '../fileQueue'
 
-const inputSchema = z.object({ conversationId: z.string().min(1), connectionId: z.string().min(1), recipientId: z.string().min(1), text: z.string().min(1).max(10000), choices: z.array(z.object({ value: z.string().min(1).max(64), label: z.string().min(1).max(256) }).strict()).max(20).default([]), attachmentIds: z.array(z.string().uuid()).max(8).optional(), quiz: z.object({ source: z.string().min(1).max(4096), problemId: z.string().min(1).max(1024), servedIds: z.array(z.string().max(1024)).max(10000), context: z.string().max(24000) }).strict().optional() }).strict()
+const inputSchema = z.object({ conversationId: z.string().min(1), connectionId: z.string().min(1), recipientId: z.string().min(1), text: z.string().min(1).max(10000), choices: z.array(z.object({ value: z.string().min(1).max(64), label: z.string().min(1).max(256) }).strict()).max(20).default([]) }).strict()
 export interface Question extends z.infer<typeof inputSchema> {
   id: string
   expiresAt: number

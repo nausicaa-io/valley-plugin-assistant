@@ -66,7 +66,7 @@ export function deriveFromMessages(conversationId: string, messages: readonly Ai
   const consumed = new Set<AiMessage>()
   let turnId = `derived:${conversationId}:start`, turnStartedAt = messages.find(message => message.ts !== undefined)?.ts ?? 0, position = 0
   messages.forEach((message, index) => {
-    if (message.role === 'system' || consumed.has(message) || message.render === 'quiz-image') return
+    if (message.role === 'system' || consumed.has(message)) return
     const base = (suffix: string) => ({ id: `${conversationId}:derived:${index}${suffix}`, conversationId, derived: true as const, ...(message.ts !== undefined ? { startedAt: message.ts } : {}) })
     if (message.role === 'user') {
       turnId = `derived:${conversationId}:${message.id ?? index}`

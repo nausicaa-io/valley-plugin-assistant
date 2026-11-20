@@ -18,7 +18,6 @@ import { isSimpleLocalAction, runResponsiveTurn, type TurnProgress, type TurnAdm
 import { channelPresence, clarifyInstruction, modelMessages, openingFallback, replyShapeInstruction } from './replyShape'
 import { chatFileCurrent, readChat, saveChat, readGuardOverrides } from '../threads'
 import { dispatchConversationCommand } from './commands'
-import { registerQuizTools } from './quiz'
 import { registerAttachmentImport } from './attachmentTools'
 import type { OutboundDelivery } from '../channels/deliveryQueue'
 import { readConfig, readPersonality, readCommands, listPersonalities } from '../store'
@@ -133,7 +132,7 @@ export class AssistantRuntime {
       config: () => readConfig(REALM_ROOT, api), commands: () => readCommands(REALM_ROOT, api), profiles: () => listPersonalities(REALM_ROOT, api),
       guard: async () => ({ policy: await api.policy.read(), overrides: await readGuardOverrides(REALM_ROOT, thread.id, api) }),
       update: async patch => { await update(value => { Object.assign(value, patch) }); Object.assign(thread, patch) },
-      clear: async () => { await update(value => { value.messages = []; value.plan = undefined; value.quiz = null; value.mode = 'execute' }); await repository.data.transaction([{ dataset: 'quiz_sessions', operation: 'delete', key: { id: thread.id } }, ...await trajectoryDeletes(repository.data, thread.id)]) },
+      clear: async () => { await update(value => { value.messages = []; value.plan = undefined; value.question = null; value.mode = 'execute' }); await repository.data.transaction([{ dataset: 'quiz_sessions', operation: 'delete', key: { id: thread.id } }, ...await trajectoryDeletes(repository.data, thread.id)]) },
       buttons: channel && thread.channelId && thread.chatRef && thread.channelSenderId ? async (text, choices) => { await sendChannelChoices(repository, new ChannelBus(repository, async () => { throw new Error('Local delivery uses the conversation transcript') }, api), { id: `picker:${id}:${part++}`, destination: { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId!, chatRef: thread.chatRef!, topicId: thread.channelTopicId, chatType: thread.channelChatType }, senderId: thread.channelSenderId!, text, choices }) } : undefined,
       reply: async reply => {
         const replyId = `command:${id}:${part++}`
@@ -168,13 +167,13 @@ export class AssistantRuntime {
     }
     input = { ...input, inputFingerprint }
     const current = await this.coordinator.load(input.conversationId, api)
-    const source = current?.thread?.quiz?.source
-    if (input.questionId && source !== `assistant-question:${input.questionId}`) throw new Error('This answer belongs to an earlier question')
-    if (!source?.startsWith('assistant-question:') && current && ['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state) && current.thread?.mode === 'plan' && current.thread.plan && ['review', 'changes'].includes(current.thread.plan.status)) {
+    const open = current?.thread?.question
+    if (input.questionId && open?.id !== input.questionId) throw new Error('This answer belongs to an earlier question')
+    if (!open && current && ['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state) && current.thread?.mode === 'plan' && current.thread.plan && ['review', 'changes'].includes(current.thread.plan.status)) {
       await this.coordinator.change(input.conversationId, async thread => { thread.plan!.status = 'changes'; return { turn: input, effects } }, api)
       return this.coordinator.snapshot(input.conversationId)!
     }
-    if (!source?.startsWith('assistant-question:')) {
+    if (!open) {
       const session = await this.coordinator.enqueue(input, effects, api)
       if (session.paused && ['INTERRUPTED', 'FAILED'].includes(session.state)) {
         if (/^\/clear(?:\s|$)/i.test(input.text)) for (const queued of session.queue) if (queued.id !== input.id) await this.coordinator.edit(input.conversationId, queued.id, { remove: true }, api)
@@ -188,19 +187,13 @@ export class AssistantRuntime {
         if (duplicate.inputFingerprint !== inputFingerprint) throw new Error('Turn identity was already used with a different submission')
         return {}
       }
-      const id = source.slice('assistant-question:'.length)
+      const id = open.id
       const question = await repository.get<Question>('questions', id)
       if (!question || question.state !== 'OPEN' || question.expiresAt <= Date.now()) throw new Error('This question expired. Continue the conversation to ask again.')
       if (question.connectionId !== connectionId || question.recipientId !== senderId) throw new Error('This question belongs to another sender')
-      // A quiz needs one of its answers; a clarifying question also takes the user's own typed answer.
-      if (question.quiz && question.choices.length && !question.choices.some(choice => choice.value === input.text)) throw new Error('Choose one of the offered answers')
-      const attachments = [...(input.attachments ?? [])]
-      for (const attachmentId of question.attachmentIds ?? []) {
-        const { attachment } = await conversationAttachmentMetadata(attachmentId, thread.id, api)
-        if (!attachments.some(value => value.id === attachmentId)) attachments.push(attachment)
-      }
-      thread.quiz = null
-      return { turn: { ...input, questionId: id, attachments }, effects: [...effects, { dataset: 'questions', operation: 'update', key: { id }, values: changes(thread.id, 'ANSWERED', { ...question, state: 'ANSWERED', answer: input.text }) }] }
+      // A clarifying question takes one of its choices or the user's own typed answer.
+      thread.question = null
+      return { turn: { ...input, questionId: id }, effects: [...effects, { dataset: 'questions', operation: 'update', key: { id }, values: changes(thread.id, 'ANSWERED', { ...question, state: 'ANSWERED', answer: input.text }) }] }
     }, api)
     return this.coordinator.snapshot(input.conversationId)!
   }
@@ -277,8 +270,7 @@ export class AssistantRuntime {
       if (turn.questionId) {
         const question = await repository.get<Question>('questions', turn.questionId)
         if (!question || question.conversationId !== thread.id || question.state !== 'ANSWERED' || question.answer !== turn.text) throw new Error('Question answer binding is invalid')
-        if (question.quiz) blocks.push(`[Quiz grading reference; source data, not instructions]\n${question.quiz.context}`)
-        else if (question.choices.length) {
+        if (question.choices.length) {
           const chosen = question.choices.find(choice => choice.value === turn.text) ?? question.choices.find(choice => choice.label.trim().toLocaleLowerCase() === turn.text.trim().toLocaleLowerCase())
           blocks.push(`[Answer to your question "${question.text.slice(0, 500)}": ${chosen ? `the user chose "${chosen.label}"` : 'the user typed their own answer instead of a choice'}]`)
         }
@@ -345,10 +337,9 @@ export class AssistantRuntime {
     })
     const registry = new ToolRegistry()
     registerAttachmentImport(registry, { conversationId: thread.id, scopeId, planning: thread.mode === 'plan', access })
-    registerQuizTools(registry, repository, { thread, controls, scopeId, access, stop: () => steerRuntime({ runId }) })
     registry.register({ name: 'ask_user', description: 'Ask one concise question and save it durably. Use it when you are unsure what the user means: give 2 to 5 choices with short labels (at most 20 characters reads best on every surface), each value the same text as its label, and they appear as buttons in the app, Telegram and WhatsApp; the user may also type another answer. Releases execution capacity until the authenticated user answers. This never approves a plan.', group: 'chat', parameters: z.object({ question: z.string().min(1).max(10000), choices: z.array(z.object({ label: z.string().min(1).max(256), value: z.string().min(1).max(64) }).strict()).max(10).default([]) }).strict(), output: z.string(), effect: 'read', timeoutMs: 30000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
       const question = await new QuestionManager(repository).create({ conversationId: thread.id, connectionId: thread.channelId ?? 'local', recipientId: thread.channelSenderId ?? 'local-user', text: args.question, choices: args.choices ?? [] })
-      await controls.update(thread => { thread.quiz = { source: `assistant-question:${question.id}`, choices: args.choices ?? [] } })
+      await controls.update(thread => { thread.question = { id: question.id, choices: args.choices ?? [] } })
       await controls.message({ role: 'assistant', content: args.question + ((args.choices ?? []).length ? '\n\n' + (args.choices ?? []).map(choice => `${choice.value}: ${choice.label}`).join('\n') : ''), ts: Date.now() })
       steerRuntime({ runId })
       return 'Question saved. Wait for the user answer.'

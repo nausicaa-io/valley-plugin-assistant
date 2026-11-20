@@ -149,8 +149,8 @@ const CSS = `
 .assistant-btn-ghost { background:transparent; color:var(--text-secondary); border:1px solid transparent; }
 .assistant-btn-ghost:hover:not(:disabled) { background:var(--hover-bg); color:var(--text-color); }
 .assistant-stop { background:var(--container-color-alt); color:var(--text-color); border:1px solid var(--border-medium); }
-.assistant-quiz-choices { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 4px; }
-.assistant-quiz-choices .assistant-btn { min-width:44px; justify-content:center; }
+.assistant-question-choices { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 4px; }
+.assistant-question-choices .assistant-btn { min-width:44px; justify-content:center; }
 
 .assistant-page { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; box-sizing:border-box; background:var(--surface-color-alt); color:var(--content-text);
   container-type:inline-size; container-name:assistant-page;
