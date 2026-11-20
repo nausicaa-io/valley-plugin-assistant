@@ -395,12 +395,15 @@ describe('Assistant package persistence', () => {
       await controls.message({ role: 'assistant', content: 'Busy reply' })
     })
     let release!: () => void
-    const held = new Promise<boolean>(resolve => { release = () => resolve(true) })
-    const process = api.process as unknown as { available?: () => Promise<boolean> }
-    process.available = () => held
+    const held = new Promise<void>(resolve => { release = resolve })
+    const policyRead = api.policy.read
     const dispose = register(api as unknown as PluginBackendApi)
     try {
-      const available = rpc.handle.mock.calls.find(([method]) => method === 'harness.available')![1] as () => Promise<unknown>
+      const guard = rpc.handle.mock.calls.find(([method]) => method === 'ai.getGuard')![1] as (input: unknown) => Promise<unknown>
+      const available = () => guard({})
+      // Started first, so the backend's own startup reads never wait on the held policy.
+      await available()
+      api.policy.read = (async () => { await held; return policyRead() }) as typeof policyRead
       const send = rpc.handleOperation.mock.calls.find(([method]) => method === 'command.sendMessage')![1]
       const reads = Array.from({ length: 64 }, () => Promise.resolve(available()))
       const refused = await Promise.resolve(available()).then(() => null, (error: unknown) => error)
@@ -411,7 +414,7 @@ describe('Assistant package persistence', () => {
       expect(run).toHaveBeenCalledOnce()
       release()
       expect(await Promise.all(reads)).toHaveLength(64)
-    } finally { release(); delete process.available; await dispose(); run.mockRestore() }
+    } finally { release(); api.policy.read = policyRead; await dispose(); run.mockRestore() }
   })
 
   it('stops a cancelled backend send and reports it not applied only while no tool beyond catalog discovery ran, from the command and from reconcile', async () => {

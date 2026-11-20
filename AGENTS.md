@@ -52,7 +52,7 @@
 
 - Subscription allowance and Codex/Claude Code activity now belong to the local Home plugin’s right sidebar. Do not restore the former Assistant subscription tab or settings.
 
-- Assistant uses the bundled DeepSeek harness for conversations. The effort submenu offers Default plus only the levels the selected model supports and persists real provider effort values. New chats remain unsaved until a message or queued turn is submitted.
+- Conversations run in the backend's own turn loop (`src/backend/runtimes/`, adapted from the DeepSeek Harness agent loop, 20 Nov); no native runtime or per-turn process ships. Every file adapted from the DeepSeek checkout carries a one-line origin comment and is listed in `THIRD_PARTY_NOTICES.md` (`tests/provenance.test.ts`); never copy its telemetry or session-log upload. The effort submenu offers Default plus only the levels the selected model supports and persists real provider effort values. New chats remain unsaved until a message or queued turn is submitted.
 
 - Assistant remains an installed plugin. Desktop access means files and folders plus guarded terminal commands through Valley’s SDK and command bus; it does not add app/window automation.
 

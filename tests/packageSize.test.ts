@@ -6,10 +6,9 @@ import { gzipSync } from 'node:zlib'
 
 const root = path.resolve(__dirname, '..')
 const MiB = 1024 * 1024
-// The app locks this package as one gzip archive kept as a plain Git blob; GitHub refuses a file above 100 MiB and the app's lock stops Assistant at 90 MiB.
-const releaseBudget = 90 * MiB
-// The two Node runtimes of the DeepSeek harness are ~78 MiB of the archive and change only with a Node update; the plugin's own build is the part that grows.
-const ownBudget = 8 * MiB
+// The app locks this package as one gzip archive kept as a plain Git blob. Since the conversation loop runs in the
+// backend (20 Nov) nothing native ships, so the whole archive is the plugin's own build and stays under 8 MiB.
+const releaseBudget = 8 * MiB
 
 function releaseFiles(): string[] {
   const files: string[] = []
@@ -22,18 +21,15 @@ function releaseFiles(): string[] {
     }
   }
   walk('runtime')
-  return [...['manifest.json', 'config.json', 'icon.svg', 'LICENSE', 'NOTICE'].filter(name => fs.existsSync(path.join(root, name))), ...files]
+  return [...['manifest.json', 'config.json', 'icon.svg', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md'].filter(name => fs.existsSync(path.join(root, name))), ...files]
 }
 
-it('keeps the release archive within its lock budget', () => {
-  const config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')) as { permissions?: { process?: { runtimes?: Array<{ executable: string; artifacts: Array<{ path: string }> }> } } }
-  const native = new Set((config.permissions?.process?.runtimes ?? []).flatMap(runtime => [runtime.executable, ...runtime.artifacts.map(artifact => artifact.path)]))
-  let release = 0, own = 0
+it('keeps the release archive within its lock budget and ships no native executable', () => {
+  let release = 0
   for (const file of releaseFiles()) {
-    const bytes = gzipSync(fs.readFileSync(path.join(root, file))).length + 512
-    release += bytes
-    if (!native.has(file)) own += bytes
+    const bytes = fs.readFileSync(path.join(root, file))
+    expect(bytes.subarray(0, 4).toString('hex'), `${file} is a native executable`).not.toMatch(/^(cffaedfe|cefaedfe|cafebabe|7f454c46)$/)
+    release += gzipSync(bytes).length + 512
   }
   expect(release, `release archive ~${(release / MiB).toFixed(1)} MiB`).toBeLessThanOrEqual(releaseBudget)
-  expect(own, `plugin build ~${(own / MiB).toFixed(1)} MiB`).toBeLessThanOrEqual(ownBudget)
 }, 180000)

@@ -193,13 +193,13 @@ export function buildRenderItems(messages: AiMessage[], steps: ActivityStep[] = 
       }
     }
     for (const step of steps) {
-      if (used.has(step) || steps.some(parent => parent.runId === step.runId && parent.callId === step.parentCallId) || (step.name === 'deepseek' && step.state !== 'failed')) continue
+      if (used.has(step) || steps.some(parent => parent.runId === step.runId && parent.callId === step.parentCallId) || (step.name === 'turn' && step.state !== 'failed')) continue
       if (runIds.has(step.runId) || (step.startedAt >= start && step.startedAt < nextTime)) {
         used.add(step); entries.push({ step })
       }
     }
     const turnSteps = steps.filter(step => runIds.has(step.runId) || (!runIds.size && step.startedAt >= start && step.startedAt < nextTime))
-    const roots = turnSteps.filter(step => step.name === 'deepseek' && !step.parentCallId)
+    const roots = turnSteps.filter(step => step.name === 'turn' && !step.parentCallId)
     const timestamps = turn.flatMap(item => item.kind === 'message' ? [item.message.ts] : item.entries.map(entry => entry.result?.ts)).filter((time): time is number => time != null && Number.isFinite(time))
     const starts = roots.length ? roots.map(step => step.startedAt) : [...timestamps, ...turnSteps.map(step => step.startedAt)]
     const ends = roots.length ? roots.filter(step => step.state !== 'running' && step.state !== 'approval').map(step => step.timestamp) : [...timestamps, ...turnSteps.map(step => step.timestamp)]

@@ -125,7 +125,7 @@ it('uses run boundaries for elapsed time instead of adding overlapping tool dura
     { role: 'user', content: 'Inspect', ts: 1000 },
     { role: 'assistant', content: 'Done', activityRunId: 'run', ts: 62000 }
   ], [
-    { ...step, name: 'deepseek', callId: 'root', startedAt: 2000, timestamp: 63000, state: 'completed' },
+    { ...step, name: 'turn', callId: 'root', startedAt: 2000, timestamp: 63000, state: 'completed' },
     { ...step, callId: 'one', startedAt: 3000, timestamp: 45000, state: 'completed' },
     { ...step, callId: 'two', startedAt: 4000, timestamp: 61000, state: 'completed' }
   ])

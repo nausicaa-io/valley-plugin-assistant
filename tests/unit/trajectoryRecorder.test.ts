@@ -3,7 +3,7 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import type { AiChatRequest, AiStreamEvent } from '../../src/types'
 import { TrajectoryRecorder, type TrajectorySink } from '../../src/backend/trajectory/recorder'
-import { bridgeModel } from '../../src/backend/runtimes/model'
+import { modelStep } from '../../src/backend/runtimes/model'
 import type { StoredTrajectoryRecord, TrajectoryRecord } from '../../src/trajectory/types'
 
 function sink(fail = false) {
@@ -117,7 +117,7 @@ describe('model bridge trajectory', () => {
     })
     const context = { cancellation: valleyCancellationOf(new AbortController()), api: { ai: { complete, cancel: vi.fn(async () => true), onStream: (value: typeof listener) => { listener = value; return () => {} } } } } as unknown as PluginBackendOperationContext
     const request: AiChatRequest = { requestId: 'fixture-request', provider: 'deepseek', model: 'fixture-model', messages: [{ role: 'user', content: 'Summarize fern.md' }], tools: [] }
-    const run = bridgeModel({ params: { id: 'native-1', model: request.model, messages: request.messages }, request, context, active: new Map(), send: async () => {}, onText: () => {}, trace: recorder })
+    const run = modelStep({ request, context, onText: () => {}, trace: recorder })
     return { run, store, recorder }
   }
 

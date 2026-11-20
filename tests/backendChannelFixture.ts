@@ -31,7 +31,7 @@ vi.mock('../src/backend/attachments', () => ({
 }))
 vi.mock('../src/backend/ingest', () => ({ ingestAttachment: (...args: unknown[]) => fixtureHooks.ingest(...args) }))
 vi.mock('../src/backend/channels/manager', () => ({ channelManager: { list: async () => fixtureHooks.channels, dispatch: (...args: unknown[]) => (args[1] as { type?: string })?.type === 'activity' ? fixtureHooks.activity(...args) : fixtureHooks.dispatch(...args) } }))
-vi.mock('../src/backend/runtimes', () => ({ runNativeRuntime: (...args: unknown[]) => fixtureHooks.infer(...args), steerRuntime: vi.fn() }))
+vi.mock('../src/backend/runtimes', () => ({ runTurn: (...args: unknown[]) => fixtureHooks.infer(...args), steerRuntime: vi.fn() }))
 
 import { AssistantRuntime } from '../src/backend/engine/service'
 import { initBackend } from '../src/backend/runtime'

@@ -6,7 +6,6 @@ import { configurationHandlers } from './configuration'
 import { configurationDomainHandlers, configurationDomainSchemas } from './configuration/domainCommands'
 import { readConfig } from './store'
 import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, captureChat, chatRevision, restoreChat, readRatings, rateMessage } from './threads'
-import { steerRuntime, runNativeRuntime, respondToRuntime } from './runtimes'
 import { z } from 'zod'
 import { executeProjectCommand, stopProjectProcesses } from './projectExecution'
 import { projectRequest, resumeProjectCleanup } from './projects'
@@ -235,12 +234,6 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     const { method, payload } = z.object({ method: z.enum(['append', 'output', 'readOutput', 'list']), payload: z.unknown() }).strict().parse(input)
     return activityRequest(method, payload)
   }))
-  const offRuntime = [
-    api.rpc.handle('harness.available', () => accepted(() => api.process.available())),
-    api.rpc.handle('harness.steer', input => accepted(async () => steerRuntime(input))),
-    api.rpc.handle('harness.respond', input => accepted(async () => respondToRuntime(input))),
-    workflow.operation('harness.run', (input, context) => accepted(() => runNativeRuntime(input, context)))
-  ]
   const offProjectOperations = [
     workflow.operation('project.file', (input, context) => accepted(() => projectRequest('file', input, context.api, context.id))),
     workflow.operation('project.command', (input, context) => accepted(() => executeProjectCommand(input, context)))
@@ -284,7 +277,6 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     offSessions.forEach(dispose => dispose())
     const sessions = runtime.close()
     closeBackend(api)
-    offRuntime.forEach(dispose => dispose())
     offProjectOperations.forEach(dispose => dispose())
     offTrajectory.forEach(dispose => dispose())
     offRatings.forEach(dispose => dispose())

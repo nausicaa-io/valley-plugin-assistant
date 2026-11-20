@@ -1,4 +1,0 @@
-runtime/assets/native/node/x64/node filter=lfs diff=lfs merge=lfs -text
-runtime/assets/native/node/arm64/node filter=lfs diff=lfs merge=lfs -text
-vendor/native/node/x64/node filter=lfs diff=lfs merge=lfs -text
-vendor/native/node/arm64/node filter=lfs diff=lfs merge=lfs -text

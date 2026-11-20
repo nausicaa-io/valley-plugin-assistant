@@ -6,17 +6,13 @@ AI Providers and Usage & Tokens live in core Artificial Intelligence settings. M
 
 AI Providers and Usage & Tokens live in main Settings beside Accounts. Core owns provider requests, credentials, budgets, and global Guards; these remain available with Assistant disabled. Other plugins use the typed `api.ai` service. Assistant retains conversation and channel rules.
 
-Every conversation uses the bundled DeepSeek-based coding harness with its selected model. New chats remain in memory until their first submitted message or queued turn; empty stored conversations are hidden without deleting their data. Native runtimes are available on supported Macs; every turn starts an isolated session reconstructed from retained history. Runtime-specific adapters live in this package and use core transport and guarded execution.
+Every turn runs inside the plugin backend (`src/backend/runtimes/`): a model step through core AI, its tool calls one after another, the next step, until a step makes no tool calls. A turn stops after 40 model steps or 15 minutes, a transient provider failure that streamed nothing is retried twice with backoff, and an empty answer once. Turns of different conversations run concurrently and Stop cancels only its own. The loop follows the DeepSeek Harness agent loop (MIT, see `THIRD_PARTY_NOTICES.md`); nothing native ships and no process starts per turn. New chats remain in memory until their first submitted message or queued turn; empty stored conversations are hidden without deleting their data.
 
 Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Its data lives under `.valley/plugins/data/assistant/`: `attachment/`, `chats/`, `channels/`, `personalities/` and `harnesses/`. Messages and tool activity use JSONL. Every Markdown file in `instructions/` other than the built-in notes (and the pre-rename `vault.md`) is a drop-in instruction applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
 
 Uploads, pasted files, and messaging attachments share ownership and reference records. Each chat keeps its attachments in its own folder, `attachment/<chat id>/` (inside a configured attachment folder when one is set), created when the chat is saved; media imported before its chat is known, such as channel downloads, moves there when the chat first references it. Deleting a chat stops processes and removes its records, unshared owned attachments and its attachment folder, including unsent drafts; a folder stays while another chat still references a file in it. Source files, uncertain legacy attachments, project files, and modified attachments are preserved. Failed cleanup resumes at startup and reports its errors.
 
 Each turn groups intermediate commentary and tool work in one collapsed stopwatch section with elapsed time and a scrollable timeline. Expanding it retains nested calls, approvals, failures, commands, stdout/stderr, exit status, file diffs, and paged redacted output. Final replies have one copy action and optional timestamps on hover or keyboard focus. Large arguments and results are stored separately from the shortened model context.
-
-Native builds cover macOS Apple Silicon and Intel. `vendor/native/manifest.json` records the pinned sources and SHA-256 for every runtime artifact. DeepSeek uses commit `477b4f420553e8a52c2fbccc464d7561b239c443` with bundled Node 24.19.0. Only this runtime and its dependencies ship. Its small stdio adapter delegates model requests and tool effects to Valley: the command bus, guarded file operations, selected project folders, and terminal commands remain the integration points.
-
-Licenses, dependency notices, and source provenance ship in `runtime/assets/native/`. Rebuild DeepSeek with `npm ci --ignore-scripts --prefix vendor/native/build` and `node vendor/native/build/deepseek.mjs /path/to/pinned/source`. After replacing binaries, run `node vendor/native/build/package.mjs`; the plugin build verifies these hashes before copying artifacts.
 
 ## Package
 
@@ -26,7 +22,8 @@ Licenses, dependency notices, and source provenance ship in `runtime/assets/nati
 - `locales/`: English, German, Spanish, French, and Simplified Chinese catalogs.
 - `tests/`: package-owned checks using the portable SDK testkit.
 - `runtime/`: compiled installation artifact, including the package’s locale catalogs.
-- `vendor/`: pinned SDK/testkit/build tools and bundled native runtimes, licenses, source patches, and build inputs.
+- `vendor/`: pinned SDK, testkit and build tools.
+- `licenses/`, `THIRD_PARTY_NOTICES.md`: licenses of adapted and bundled third-party code.
 
 The package’s `manifest.name` and `manifest.description` catalog entries translate its identity, including while disabled. Missing translations fall back to this package’s English catalog. A plugin never falls back to Valley’s catalog or another plugin’s catalog.
 
@@ -59,7 +56,7 @@ The Conversation sidebar and composer offer Realm only and Full access. Realm on
 
 Global Content Search includes saved conversation titles and user/assistant messages. Select a result to reopen that conversation and continue chatting; searching does not start a model request. Settings → Search → Content Search controls inclusion. Tool output and system instructions are excluded. The plugin maintains a rebuildable `chat_search` dataset in its cache; JSONL chat histories remain the source of truth.
 
-Chat Settings shows the active DeepSeek harness, current new-chat defaults, composer preferences, and a file-manager shortcut to stored chats. Projects are simple sidebar folders; their gear opens the exact project under Settings → Assistant → Projects for shared instructions, working folders, and deletion.
+Chat Settings shows the current new-chat defaults, composer preferences, and a file-manager shortcut to stored chats. Projects are simple sidebar folders; their gear opens the exact project under Settings → Assistant → Projects for shared instructions, working folders, and deletion.
 
 ## Workflow integration
 
