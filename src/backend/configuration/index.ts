@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { ensureScaffold, readCommands } from '../store'
 import { readChat } from '../threads'
-import { channelConfigurationNote } from './channels'
+import { CHANNEL_INDEX, channelConfigurationNote } from './channels'
 import { projectConfigurationNote, projectSchema, readProject } from './conversations'
 import { configurationPath, contentHash, formatMarkdown, noteReference, parseMarkdown, readInstructionDocument, writeInstructionDocument, readInstructionNote, relativeAssistantNote } from './markdown'
 import { configurationDiagnostics, effectiveSettings, readSettingsDocument, saveInstructionLink, saveSettings } from './settings'
@@ -44,7 +44,6 @@ export async function configurationStatus(root: string, input: unknown = {}, api
       { id: 'defaults', group: 'files', path: relativeAssistantNote('settings.md') },
       { id: 'chatNaming', group: 'instructions', key: 'chatNaming', path: noteReference(settings.instructions.chatNaming) },
     ] : [
-      { id: 'home', group: 'files', path: relativeAssistantNote('README.md') },
       { id: 'commands', group: 'files', path: relativeAssistantNote('commands.md') },
       ...Object.entries(settings.instructions).filter(([key]) => key !== 'chatNaming').map(([key, value]) => ({ id: key, group: 'instructions' as const, key, path: noteReference(value) })),
     ]
@@ -85,7 +84,7 @@ export function configurationHandlers(root: string, api: ConfigurationApi = back
       const value = noteTarget.extend({ body: z.string().max(65536), includes: includesSchema, expectedRevision: z.number().int().nonnegative() }).strict().parse(input)
       const selection = noteTarget.parse({ scope: value.scope, id: value.id, noteId: value.noteId })
       const initial = await configurationNote(root, selection, api)
-      const lock = value.scope === 'channel' ? configurationPath(root, 'config/channels.md') : `${root}/${initial.note.path}`
+      const lock = value.scope === 'channel' ? configurationPath(root, CHANNEL_INDEX) : `${root}/${initial.note.path}`
       return runExclusive(lock, async () => {
         const note = initial.note, current = await readInstructionDocument(root, note.path, api)
         const parsed = parseMarkdown(current.content, instructionMetadata, note.path)

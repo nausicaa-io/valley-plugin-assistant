@@ -1,8 +1,9 @@
 import { t } from './runtime'
 import { z } from 'zod'
 import { ensureMarkdownConfiguration, effectiveSettings, settingsSchema } from './configuration/settings'
-import { trySeed, formatMarkdown, parseMarkdown, readOptional, readInstructionNote, relativeAssistantNote, configurationPath } from './configuration/markdown'
-import { instructionSeeds, homeBody } from './configuration/seeds'
+import { formatMarkdown, parseMarkdown, readInstructionNote, relativeAssistantNote, configurationPath } from './configuration/markdown'
+import { instructionSeeds } from './configuration/seeds'
+import { isBuiltInInstructionNote } from './configuration/instructions'
 import { validatedNote } from './configuration/snapshots'
 import { routingSchema, includesSchema } from './configuration/schemas'
 import { normalizeCommands } from './commandConfig'
@@ -12,9 +13,7 @@ import type { AiConnectionStatus, AiPersonality, AiProviderStatus, AssistantConf
 import {
   isSafeName,
   personalitiesDir,
-  personalityDir,
-  readmePath,
-  rulesDir
+  chorusDir,
 } from './paths'
 import { readGuardPolicy } from './guards'
 import { readDocument, writeDocument, writeDocuments, requireRevision, type ConfigurationApi } from './configuration/documents'
@@ -37,20 +36,12 @@ export const DEFAULT_ROUTING: RoutingConfig = {
 }
 
 const DEFAULT_INSTRUCTIONS = instructionSeeds.personality
-const DEFAULT_README = homeBody
 
 // ── Low-level read/write ─────────────────────────────────────────────────────
 
 /** Write any missing default files on first run. Never overwrites existing edits. */
 export async function ensureScaffold(realmRoot: string, api?: ConfigurationApi): Promise<void> {
   await ensureMarkdownConfiguration(realmRoot, api)
-  const seed: [string, string][] = [
-    [readmePath(realmRoot), DEFAULT_README],
-    [path.join(rulesDir(realmRoot), 'tone.md'), '# Tone\n\nBe concise and direct. Lead with the answer. No emojis unless asked.\n']
-  ]
-  for (const [file, content] of seed) {
-    if ((await readOptional(file, api)) === null) await trySeed(file, content, api)
-  }
   if (api) {
     const file = profileInstructionsPath(realmRoot, DEFAULT_PROFILE_ID), document = await readDocument(file, api)
     if (!document.content && document.revision === 0) await writeDocument(file, formatMarkdown({ schemaVersion: 1, id: DEFAULT_PROFILE_ID, name: 'Default', isDefault: true, routing: DEFAULT_ROUTING, includes: [] }, DEFAULT_INSTRUCTIONS), document.revision, api)
@@ -85,6 +76,10 @@ function providerStatusFrom(connections: AiConnectionStatus[]): AiProviderStatus
 }
 
 // ── Rules ────────────────────────────────────────────────────────────────────
+// A rule is a drop-in note in `instructions/` (any Markdown file there besides the built-in notes): it applies to every
+// conversation, like the notes listed under Always applied in Settings → Assistant → Instructions.
+
+const rulesDir = (realmRoot: string): string => path.join(chorusDir(realmRoot), 'instructions')
 
 export async function readRules(realmRoot: string, api?: ConfigurationApi): Promise<{ name: string; content: string; configurationRevision: number }[]> {
   try {
@@ -92,7 +87,7 @@ export async function readRules(realmRoot: string, api?: ConfigurationApi): Prom
     const files = location ? await api!.storage.list(location).then(entries => entries.map(entry => entry.name)).finally(() => api!.storage.close(location.handle)) : await fs.readdir(rulesDir(realmRoot))
     const rules: { name: string; content: string; configurationRevision: number }[] = []
     for (const file of files.sort()) {
-      if (!file.endsWith('.md')) continue
+      if (!file.endsWith('.md') || file.startsWith('.') || isBuiltInInstructionNote(file)) continue
       const document = await readDocument(path.join(rulesDir(realmRoot), file), api)
       if (document.content) rules.push({ name: file.replace(/\.md$/, ''), content: document.content, configurationRevision: document.revision })
     }
@@ -104,17 +99,17 @@ export async function readRules(realmRoot: string, api?: ConfigurationApi): Prom
 }
 
 export async function writeRule(realmRoot: string, name: string, content: string, expectedRevision: number, api?: ConfigurationApi): Promise<void> {
-  if (!isSafeName(name)) throw new Error(t('assistant.backend.invalidRule', { value: name }))
+  if (!isSafeName(name) || isBuiltInInstructionNote(`${name}.md`)) throw new Error(t('assistant.backend.invalidRule', { value: name }))
   await writeDocument(path.join(rulesDir(realmRoot), `${name}.md`), content, expectedRevision, api)
 }
 
-// ── Personalities (plugins/data/assistant/personalities/<id>/) ────────────────────────
+// ── Personalities (plugins/data/assistant/personalities/<id>.md) ─────────────────────
 // Reusable profiles: name · default flag · instructions · routing.
 
 export const DEFAULT_PROFILE_ID = 'default'
 
 function profileInstructionsPath(realmRoot: string, id: string): string {
-  return path.join(personalityDir(realmRoot, id), 'instructions.md')
+  return path.join(personalitiesDir(realmRoot), `${id}.md`)
 }
 
 export const personalitySchema = z.object({
@@ -142,7 +137,9 @@ export async function listPersonalities(realmRoot: string, api?: ConfigurationAp
   let names: string[]
   try {
     const location = api ? await fs.documentLocation(personalitiesDir(realmRoot), 'read', api) : undefined
-    names = location ? await api!.storage.list(location).then(entries => entries.filter(entry => entry.kind === 'directory').map(entry => entry.name)).finally(() => api!.storage.close(location.handle)) : (await fs.readdir(personalitiesDir(realmRoot), { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name)
+    // One note per personality: `personalities/<id>.md`.
+    const notes = (name: string) => name.endsWith('.md') && !name.startsWith('.') ? [name.slice(0, -3)] : []
+    names = location ? await api!.storage.list(location).then(entries => entries.filter(entry => entry.kind === 'file').flatMap(entry => notes(entry.name))).finally(() => api!.storage.close(location.handle)) : (await fs.readdir(personalitiesDir(realmRoot), { withFileTypes: true })).filter((d) => d.isFile()).flatMap((d) => notes(d.name))
   } catch (error) {
     if (api && (error as { code?: string }).code !== 'ENOENT') throw error
     return []

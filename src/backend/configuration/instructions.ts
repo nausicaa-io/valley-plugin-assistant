@@ -53,18 +53,13 @@ export async function compileInstructionRoots(roots: string[], read: (path: stri
 export async function compileInstructions(root: string, input: InstructionScope, api: ConfigurationApi = backendApi()): Promise<InstructionBundle> {
   const scope = scopeSchema.parse(input), settings = await effectiveSettings(root, api)
   const roots = [settings.instructions.global]
-  const rulesPath = configurationPath(root, 'rules')
-  try {
-    const fs = await import('../filesystem')
-    for (const entry of (await fs.readdir(rulesPath, { withFileTypes: true }, api)).sort((a, b) => a.name.localeCompare(b.name))) if (entry.isFile() && entry.name.endsWith('.md')) roots.push(relativeAssistantNote(`rules/${entry.name}`))
-  } catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error }
   roots.push(...await dropInInstructionNotes(root, settings, api))
   const profileId = scope.profileId || settings.defaultProfileId || 'default'
   if (!/^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(profileId) || profileId.includes('..')) throw new Error('Invalid personality reference')
   if (!scope.channelReplacesPersonality) {
     const { readPersonality } = await import('../store')
     if (!await readPersonality(root, profileId, api)) throw new Error(`Personality not found: ${profileId}`)
-    roots.push(relativeAssistantNote(`personalities/${profileId}/instructions.md`))
+    roots.push(relativeAssistantNote(`personalities/${profileId}.md`))
   }
   if (scope.source) roots.push(settings.instructions[scope.source])
   if (scope.channelInstruction) roots.push(scope.channelInstruction)

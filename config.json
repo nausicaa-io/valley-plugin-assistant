@@ -9404,21 +9404,30 @@
       }
     },
     {
+      "id": "commands.md",
+      "kind": "files",
+      "store": "durable",
+      "location": {
+        "area": "metadata",
+        "path": "plugins/data/assistant/commands.md"
+      }
+    },
+    {
+      "id": "commands",
+      "kind": "directory",
+      "store": "durable",
+      "location": {
+        "area": "metadata",
+        "path": "plugins/data/assistant/commands"
+      }
+    },
+    {
       "id": "projects",
       "kind": "directory",
       "store": "durable",
       "location": {
         "area": "metadata",
         "path": "plugins/data/assistant/projects"
-      }
-    },
-    {
-      "id": "config",
-      "kind": "directory",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/config"
       }
     },
     {

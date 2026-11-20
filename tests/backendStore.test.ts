@@ -24,7 +24,9 @@ import {
   readConfig,
   saveChat,
   saveCommands,
-  savePersonality
+  savePersonality,
+  readRules,
+  writeRule
 } from '../src/backend/store'
 
 let root: string
@@ -43,12 +45,21 @@ afterEach(async () => {
 })
 
 describe('assistant store', () => {
-  it('scaffolds linked Markdown defaults and a usable personality', async () => {
+  it('scaffolds linked Markdown defaults and a usable personality, and nothing else', async () => {
     await ensureScaffold(root)
     const dir = join(root, '.valley', 'plugins', 'data', 'assistant')
-    expect(await fs.readFile(join(dir, 'README.md'), 'utf8')).toContain('.valley/plugins/data/assistant')
-    expect(await fs.readFile(join(dir, 'rules', 'tone.md'), 'utf8')).toContain('Be concise and direct')
-    expect(await fs.readFile(join(dir, 'personalities/default/instructions.md'), 'utf8')).toContain('schemaVersion: 1')
+    expect(await fs.readFile(join(dir, 'personalities', 'default.md'), 'utf8')).toContain('schemaVersion: 1')
+    expect(await fs.readFile(join(dir, 'instructions', 'global.md'), 'utf8')).toContain('includes')
+    // No home note and no rules folder: the tree is documented in the plugin README and rules are instruction notes.
+    for (const gone of ['README.md', 'rules', 'runtime', 'config']) await expect(fs.access(join(dir, gone))).rejects.toThrow()
+  })
+  it('keeps rules as drop-in notes in instructions/ and refuses a built-in note name', async () => {
+    await ensureScaffold(root)
+    await writeRule(root, 'tone', 'Be concise and direct.', 0)
+    const dir = join(root, '.valley', 'plugins', 'data', 'assistant')
+    expect(await fs.readFile(join(dir, 'instructions', 'tone.md'), 'utf8')).toBe('Be concise and direct.')
+    expect((await readRules(root)).map(rule => rule.name)).toEqual(['tone'])
+    await expect(writeRule(root, 'global', 'Replace the global note', 1)).rejects.toThrow()
   })
 
   it('readConfig excludes undiscovered local models without leaking keys', async () => {
@@ -199,7 +210,7 @@ describe('assistant store', () => {
     })
     const [def] = await listPersonalities(root)
     expect(def.id).toBe('default')
-    expect(def.instructionsPath).toBe('.valley/plugins/data/assistant/personalities/default/instructions.md')
+    expect(def.instructionsPath).toBe('.valley/plugins/data/assistant/personalities/default.md')
     expect(def.routingPath).toBe(def.instructionsPath)
   })
 

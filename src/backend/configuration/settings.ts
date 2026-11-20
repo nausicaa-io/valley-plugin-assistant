@@ -3,7 +3,7 @@ import { backendApi } from '../runtime'
 import { runExclusive } from '../fileQueue'
 import { readDocument, requireRevision, writeDocument, type ConfigurationApi } from './documents'
 import { trySeed, writeSnapshot, configurationPath, contentHash, formatMarkdown, parseMarkdown, readOptional, relativeAssistantNote } from './markdown'
-import { homeBody, instructionSeeds } from './seeds'
+import { instructionSeeds } from './seeds'
 
 const link = z.string().trim().min(1).max(4096)
 const instructionLinks = z.object({
@@ -50,7 +50,7 @@ export function configurationDiagnostics(): ConfigurationDiagnostic[] { return [
 
 export async function ensureMarkdownConfiguration(root: string, api: ConfigurationApi = backendApi()): Promise<void> {
   return runExclusive(configurationPath(root, 'configuration-bootstrap'), async () => {
-    const seeds: Array<[string, string]> = [['README.md', homeBody]]
+    const seeds: Array<[string, string]> = []
     for (const [name, body] of Object.entries(instructionSeeds)) seeds.push([`instructions/${name}.md`, formatMarkdown({ includes: [] }, body)])
     for (const [relative, source] of seeds) {
       const file = configurationPath(root, relative)

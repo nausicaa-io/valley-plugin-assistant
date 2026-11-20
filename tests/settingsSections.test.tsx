@@ -24,9 +24,9 @@ function createMockValleyApi(options: Parameters<typeof createBaseMock>[0] = {})
     if (method === 'configuration.status') {
       const scope = input as { scope?: string; id?: string }
       const notes = scope.scope === 'conversation' ? [{ id: 'conversation', group: 'instructions', path: `${root}/chats/${scope.id}/settings.md` }]
-        : scope.scope === 'channel' ? [{ id: 'channel', group: 'instructions', path: `${root}/config/channels/${scope.id}.md` }]
+        : scope.scope === 'channel' ? [{ id: 'channel', group: 'instructions', path: `${root}/channels/${scope.id}/channel.md` }]
         : scope.scope === 'chat' ? [{ id: 'defaults', group: 'files', path: `${root}/settings.md` }, { id: 'chatNaming', group: 'instructions', key: 'chatNaming', path: `${root}/instructions/chat-naming.md` }]
-        : [{ id: 'home', group: 'files', path: `${root}/README.md` }, { id: 'global', group: 'instructions', key: 'global', path: `${root}/instructions/global.md` }]
+        : [{ id: 'global', group: 'instructions', key: 'global', path: `${root}/instructions/global.md` }]
       return { notes, diagnostics: [], settingsRevision: 0 }
     }
     return original(method, input)

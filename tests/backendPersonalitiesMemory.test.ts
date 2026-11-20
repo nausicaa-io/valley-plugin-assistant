@@ -32,8 +32,8 @@ describe('personalities', () => {
   it('seeds complete defaults in a canonical Markdown personality', async () => {
     const cfg = await readConfig(root)
     expect(cfg.instructions).toContain('Default personality')
-    expect(await exists(chorus('personalities', 'default', 'profile.json'))).toBe(false)
-    expect(await listPersonalities(root)).toEqual([expect.objectContaining({ id: 'default', instructionsPath: '.valley/plugins/data/assistant/personalities/default/instructions.md' })])
+    expect(await exists(chorus('personalities', 'default.md'))).toBe(true)
+    expect(await listPersonalities(root)).toEqual([expect.objectContaining({ id: 'default', instructionsPath: '.valley/plugins/data/assistant/personalities/default.md' })])
   })
 
   it('readConfig reads instructions/routing from the default personality', async () => {

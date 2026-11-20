@@ -8,7 +8,7 @@ AI Providers and Usage & Tokens live in main Settings beside Accounts. Core owns
 
 Every turn runs inside the plugin backend (`src/backend/runtimes/`): a model step through core AI, its tool calls one after another, the next step, until a step makes no tool calls. A turn stops after 40 model steps or 15 minutes, a transient provider failure that streamed nothing is retried twice with backoff, and an empty answer once. Turns of different conversations run concurrently and Stop cancels only its own. The loop follows the DeepSeek Harness agent loop (MIT, see `THIRD_PARTY_NOTICES.md`); nothing native ships and no process starts per turn. New chats remain in memory until their first submitted message or queued turn; empty stored conversations are hidden without deleting their data.
 
-Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Every Markdown file in `instructions/` other than the built-in notes is a drop-in instruction applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
+Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Every Markdown file in `instructions/` other than the built-in notes is a drop-in instruction (a rule) applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
 
 ## Data
 
@@ -16,10 +16,14 @@ Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK
 
 ```text
 assistant/
-├── settings.md, instructions/, personalities/, commands.md, commands/   settings and instruction notes (Markdown)
-├── config/channels.md, config/channels/<id>.md, config/channel-policies.json   connection notes and policies
+├── settings.md                    all plugin settings (frontmatter) and instruction links
+├── instructions/                  built-in instruction notes plus drop-in notes (rules) applied to every conversation
+├── personalities/<id>.md          one note per personality (frontmatter name and routing, body = instructions)
+├── commands.md, commands/<name>.md   custom slash commands
 ├── projects/<project id>.md       name, source-folder grant ids and times in frontmatter, shared instructions in the body
+├── channels/index.md, policies.json   the enabled connections and their Guard layers
 ├── channels/<channel id>/
+│   ├── channel.md                 connection settings and instructions (credentials stay in core)
 │   ├── inbound.jsonl              provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
 │   └── outbound.jsonl             deliveries with provider receipts, reply and button projections, button handles
 ├── chats/<chat id>/               everything of one conversation, app chat or Telegram/WhatsApp mirror

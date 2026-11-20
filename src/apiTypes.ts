@@ -112,7 +112,7 @@ export interface AiDriver {
   /** Set a provider's base URL (Ollama / self-host / OpenAI-compatible gateway). */
   /** Read the aggregate Assistant config (default personality, rules, Guard, providers). */
   getConfig(): Promise<AiConfigResult>
-  /** Create/overwrite a rule file `rules/<name>.md`. */
+  /** Create or overwrite a rule: the drop-in instruction note `instructions/<name>.md`. */
   writeRule(name: string, content: string, expectedRevision?: number): Promise<DriverResult>
   /** Read the Guard policy (`guards.json`) — the single permission rule set. */
   getGuard(): Promise<AiGuardResult>

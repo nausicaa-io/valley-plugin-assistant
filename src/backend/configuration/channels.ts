@@ -19,12 +19,15 @@ type StoredChannel = z.infer<typeof channelSchema> & { guard?: unknown }
 
 export function channelConfigurationNote(id: string): string {
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) throw new Error('Invalid channel configuration identity')
-  return `config/channels/${id}.md`
+  return `channels/${id}/channel.md`
 }
 
 const observed = new WeakMap<object, Record<string, number>>()
-const indexPath = 'config/channels.md'
-const policiesPath = 'config/channel-policies.json'
+// Each connection is its folder `channels/<id>/` (channel.md beside its inbound and outbound logs); the index lists the
+// enabled connections and the policies hold their Guard layers.
+export const CHANNEL_INDEX = 'channels/index.md'
+const indexPath = CHANNEL_INDEX
+const policiesPath = 'channels/policies.json'
 export function channelConfigurationRevisions(record: object): Record<string, number> {
   const revisions = observed.get(record)
   if (!revisions) throw new Error('Read the channel configuration before changing it')

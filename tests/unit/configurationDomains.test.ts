@@ -75,15 +75,15 @@ describe('reviewed Assistant configuration domains', () => {
     expect((await readPersonality(root, selected.id))?.instructions).toBe('Updated')
   })
 
-  it('keeps deleted profile tombstones authoritative without deleting unreviewed legacy files', async () => {
+  it('keeps deleted personality tombstones authoritative without deleting files it does not own', async () => {
     await savePersonality(root, { id: 'legacy', name: 'Legacy', isDefault: false, routing: DEFAULT_ROUTING, instructions: 'Reviewed', configurationRevision: 0 })
-    const file = configurationPath(root, 'personalities/legacy/profile.json')
+    const file = configurationPath(root, 'personalities/legacy.notes.json')
     await fs.writeFile(file, JSON.stringify({ name: 'Legacy metadata edited externally' }))
     const profile = await readPersonality(root, 'legacy')
     await deletePersonality(root, 'legacy', profile!.configurationRevision!)
     expect(await readPersonality(root, 'legacy')).toBeNull()
     expect(await fs.readFile(file, 'utf8')).toContain('edited externally')
-    expect((await readDocument(configurationPath(root, 'personalities/legacy/instructions.md'))).revision).toBeGreaterThan(profile!.configurationRevision!)
+    expect((await readDocument(configurationPath(root, 'personalities/legacy.md'))).revision).toBeGreaterThan(profile!.configurationRevision!)
   })
 
   it('stops the old transport after commit and reports enabled restart as deferred', async () => {
