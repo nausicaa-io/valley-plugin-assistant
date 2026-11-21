@@ -1049,6 +1049,7 @@
   "assistant.command.reply.busy": "Warte, bis der Durchgang dieses Chats fertig ist, oder stoppe ihn, bevor du /{{command}} verwendest.",
   "assistant.command.reply.noUsage": "Dieser Chat hat noch keinen Verbrauch.",
   "assistant.command.reply.copyFailed": "Die Unterhaltung konnte nicht kopiert werden.",
+  "assistant.command.reply.copied": "Unterhaltung als Markdown kopiert.",
   "assistant.command.reply.channelOnly": "/{{command}} ist ein Telegram- und WhatsApp-Befehl.",
   "assistant.command.reply.unknownHere": "Unbekannter Befehl /{{command}}. Tippe /, um die Befehle zu sehen.",
   "assistant.command.reply.skillNeeds.web": "/{{command}} braucht ein Modell, das im Web suchen kann; wähle eines mit /model.",
