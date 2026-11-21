@@ -243,6 +243,11 @@ class AssistantStore {
       if (session.state === 'FAILED' || session.state === 'INTERRUPTED' && session.error) this.erroredChats.add(session.conversationId)
       else this.unreadChats.add(session.conversationId)
     }
+    // The title in a session snapshot can be older than one the chat file already has (a generated title or a rename lands
+    // in chat.json while the run's copy keeps the first-message title): the higher title revision wins.
+    const known = this.state.active?.id === session.conversationId ? this.state.active : previous?.thread
+    if (session.thread && known && (known.titleRevision ?? 0) > (session.thread.titleRevision ?? 0)) session = { ...session, thread: { ...session.thread, title: known.title, titleOrigin: known.titleOrigin, titleRevision: known.titleRevision } }
+    this.sessions.set(session.conversationId, session)
     if (session.thread && this.state.active?.id === session.conversationId) this.state.active = { ...session.thread, pendingMessages: session.queue.map(turn => ({ id: turn.id, text: turn.text, attachments: turn.attachments })) }
     if (!['IDLE', 'FAILED', 'INTERRUPTED'].includes(session.state)) this.deliveryErrors.delete(session.conversationId)
     if (['IDLE', 'FAILED', 'AWAITING_QUESTION', 'INTERRUPTED'].includes(session.state)) void this.reloadThreads().catch(() => {})

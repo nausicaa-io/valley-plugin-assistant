@@ -55,3 +55,27 @@ describe('event-driven chat list reloads', () => {
     expect(threads.map(thread => thread.updatedAt)).toEqual([...chats.map(chat => chat.updatedAt)].sort((a, b) => b - a))
   })
 })
+
+describe('the chat title in the header', () => {
+  it('keeps a generated title when a later session snapshot still carries the first-message title', async () => {
+    const backend = sessionBackendFixture(); fixtures.push(backend)
+    let changed: ((value: unknown) => void) | undefined
+    const on = backend.api.backend.on
+    backend.api.backend.on = ((name: string, listener: (value: unknown) => void) => { if (name === 'conversations.changed') changed = listener; return on(name, listener) }) as typeof on
+    const store = getStore(backend.api)
+    await store.whenReady
+    await store.send('Reply with exactly the word moss')
+    const id = store.getSnapshot().active!.id
+    await vi.waitFor(() => expect(backend.coordinator.snapshot(id)?.state).toBe('IDLE'))
+    // Chat naming writes the generated title into the chat file and announces it; the run's copy keeps the old one.
+    const saved = backend.chatThreads.get(id)!
+    backend.chatThreads.set(id, { ...saved, title: 'Markdown parity check', titleOrigin: 'generated', titleRevision: (saved.titleRevision ?? 0) + 1 })
+    changed!({ id })
+    await vi.waitFor(() => expect(store.getSnapshot().active?.title).toBe('Markdown parity check'))
+    expect(backend.coordinator.snapshot(id)?.thread?.title).not.toBe('Markdown parity check')
+    await store.send('And once more')
+    await vi.waitFor(() => expect(backend.model).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(backend.coordinator.snapshot(id)?.state).toBe('IDLE'))
+    expect(store.getSnapshot().active?.title).toBe('Markdown parity check')
+  })
+})
