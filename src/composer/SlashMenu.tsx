@@ -31,14 +31,16 @@ const GROUP_TITLE: Record<MenuGroup, string> = { commands: 'assistant.command.sl
  * menu surface, grouped Commands / Skills / Custom, each row the name, its argument hint and its description.
  */
 export function SlashMenu({ entries, selected, onSelect, onHover }: { entries: readonly MenuEntry[]; selected: number; onSelect(entry: MenuEntry): void; onHover(index: number): void }) {
-  const menu = React.useRef<HTMLDivElement>(null)
-  useOccluderBounds(menu, entries.map(entry => entry.id).join('|'))
+  const menu = React.useRef<HTMLDivElement>(null), occluder = React.useRef<HTMLDivElement>(null)
+  useOccluderBounds(occluder, entries.map(entry => entry.id).join('|'))
   React.useLayoutEffect(() => {
     const row = menu.current?.querySelector<HTMLElement>('[aria-selected="true"]')
     row?.scrollIntoView?.({ block: 'nearest' })
   }, [selected, entries])
   let previous: MenuGroup | undefined
-  return <div ref={menu} className="assistant-slash-menu" id="assistant-slash-menu" role="listbox" aria-label={uiText('assistant.slash.title')} data-plugin-widget-occluder="">
+  // The occluder is the menu plus 2px on every side (21 Nov): host-drawn replies were painting through its border at
+  // the left and right edges, where the host's hole rounds a fractional width inward (brief C-R7).
+  return <div ref={occluder} className="assistant-slash-occluder" data-plugin-widget-occluder=""><div ref={menu} className="assistant-slash-menu" id="assistant-slash-menu" role="listbox" aria-label={uiText('assistant.slash.title')}>
     {entries.map((entry, index) => {
       const heading = entry.group !== previous ? <div className="assistant-slash-group" role="presentation" key={`group:${entry.group}`}>{uiText(GROUP_TITLE[entry.group])}</div> : null
       previous = entry.group
@@ -48,5 +50,5 @@ export function SlashMenu({ entries, selected, onSelect, onHover }: { entries: r
         {entry.description && <span className="assistant-slash-description">{entry.description}</span>}
       </button></React.Fragment>
     })}
-  </div>
+  </div></div>
 }

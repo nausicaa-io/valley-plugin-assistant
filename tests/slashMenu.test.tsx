@@ -44,14 +44,22 @@ it('opens the grouped slash menu inside the composer box, opaque and declared as
   await waitFor(() => expect(options()).toContain('/summarize [note]'))
   const list = view.getByRole('listbox', { name: 'Commands' })
   // Inside the composer box, so its edges are the box's edges at every pane width (main pane and right sidebar alike).
-  expect(list.parentElement!.classList.contains('assistant-composer')).toBe(true)
-  expect(list.hasAttribute('data-plugin-widget-occluder')).toBe(true)
+  // The occluder wraps the menu with 2px on every side so host content cannot paint into its border (21 Nov).
+  const occluder = list.parentElement!
+  expect(occluder.classList.contains('assistant-slash-occluder')).toBe(true)
+  expect(occluder.parentElement!.classList.contains('assistant-composer')).toBe(true)
+  expect(occluder.hasAttribute('data-plugin-widget-occluder')).toBe(true)
+  expect(list.hasAttribute('data-plugin-widget-occluder')).toBe(false)
   expect([...list.querySelectorAll('.assistant-slash-group')].map(group => group.textContent)).toEqual(['Commands', 'Skills', 'Custom'])
   expect(options()).toEqual(['/plan [goal]', '/new', '/clear', '/compact [focus]', '/model [name]', '/effort <level|default>', '/rename <title>', '/usage', '/stop', '/copy', '/export', '/skills', '/help', '/summarize [note]', '/fieldlog <species>'])
   expect(list.querySelector('[aria-selected="true"]')!.textContent).toContain('Plan first')
   const styles = [...document.querySelectorAll('style')].map(element => element.textContent).join('\n')
-  const rule = styles.match(/\.assistant-slash-menu \{[^}]*\}/)![0]
-  expect(rule).toContain('left:-1px; right:-1px')
+  const rule = styles.match(/\.assistant-slash-menu \{[^}]*\}/)![0], frame = styles.match(/\.assistant-slash-occluder \{[^}]*\}/)![0]
+  // The menu's edges stay on the composer box's edges: the occluder sits 3px outside them with 2px padding.
+  expect(frame).toContain('left:-3px; right:-3px')
+  expect(frame).toContain('padding:2px')
+  expect(rule).toContain('left:0; right:0')
+  expect(styles).toMatch(/\.assistant-jump-latest \{[^}]*border-radius:6px/)
   expect(rule).toContain('background:var(--menu-bg)')
   expect(rule).not.toMatch(/glass-bg|transparent|opacity/)
 })
@@ -63,7 +71,7 @@ it('re-announces its bounds when it opens, when the filter changes its rows and 
   try {
     const { view, type } = await mount()
     type('/')
-    const list = await view.findByRole('listbox', { name: 'Commands' })
+    const list = (await view.findByRole('listbox', { name: 'Commands' })).parentElement!
     const first = list.dataset.occluderRevision
     expect(first).toBeTruthy()
     type('/co')
