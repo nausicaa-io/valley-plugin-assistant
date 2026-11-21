@@ -90,3 +90,31 @@ it('extracts synthetic PDF text through the split PDF pipeline and its packaged 
   expect(await inRealm(readPdf, { url: missingWorker, pdf })).toMatchObject({ error: expect.stringMatching(/ENOENT|file|module/i) })
 }, 30_000)
 
+
+// A scanned page: no text, one 40×30 RGB picture painted over the whole page (hex-encoded, so the PDF stays ASCII).
+function scannedPdf(): Uint8Array {
+  const pixels = Array.from({ length: 40 * 30 }, (_, index) => (index % 40 < 20 ? 'ff0000' : '0000ff')).join('') + '>'
+  const page = 'q 300 0 0 144 0 0 cm /Im1 Do Q'
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>', `<< /Type /XObject /Subtype /Image /Width 40 /Height 30 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${pixels.length} >>\nstream\n${pixels}\nendstream`, `<< /Length ${page.length} >>\nstream\n${page}\nendstream`]
+  let pdf = '%PDF-1.4\n'
+  const offsets = [0]
+  for (const [index, object] of objects.entries()) { offsets.push(Buffer.byteLength(pdf)); pdf += `${index + 1} 0 obj\n${object}\nendobj\n` }
+  const xref = Buffer.byteLength(pdf)
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`
+  return new Uint8Array(Buffer.from(pdf))
+}
+
+it('reads a scanned page from the picture pdf.js decoded for it, without a canvas', async () => {
+  const pdfRoot = path.join(root, 'node_modules/pdfjs-dist')
+  const url = await splitProbe('pdf-scan', 'src/backend/attachments/pdfPipeline.ts', async runtime => {
+    const assets = path.join(runtime, 'assets/pdf')
+    await mkdir(assets, { recursive: true })
+    await cp(path.join(pdfRoot, 'build/pdf.worker.min.mjs'), path.join(assets, 'pdf.worker.min.mjs'))
+    await cp(path.join(pdfRoot, 'standard_fonts'), path.join(assets, 'standard_fonts'), { recursive: true })
+  })
+  const script = `const module = await import(input.url); let seen = null; const result = await module.readPdf(Uint8Array.from(input.pdf), { pages: async (pixels, page) => { seen = { width: pixels.width, height: pixels.height, kind: pixels.kind, first: Array.from(pixels.data.slice(0, 3)), page }; return { method: 'image', text: '[Scanned page attached]' } } }); const none = await module.readPdf(Uint8Array.from(input.pdf), {}); return { seen, result: JSON.parse(JSON.stringify(result)), none: JSON.parse(JSON.stringify(none)) }`
+  const answer = await inRealm(script, { url, pdf: [...scannedPdf()] })
+  expect(answer.value.seen).toEqual({ width: 40, height: 30, kind: 2, first: [255, 0, 0], page: 1 })
+  expect(answer.value.result.pages).toEqual([{ page: 1, method: 'image', text: '[Scanned page attached]' }])
+  expect(answer.value.none.pages[0]).toMatchObject({ method: 'unreadable', warning: expect.stringContaining('cannot see images') })
+}, 30_000)

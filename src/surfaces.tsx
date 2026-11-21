@@ -192,7 +192,6 @@ export function registerAssistantSurfaces(pluginApi: ValleyPluginApi): () => voi
         { id: 'pinned', label: uiText('assistant.surface.pinned'), value: thread.pinned === true, type: 'boolean' },
         { id: 'model', label: uiText('auto.6dcf16e1c5d3'), value: thread.model ? { ...thread.model } : null, type: 'json' },
         { id: 'profileId', label: uiText('auto.ed58f29743f8'), value: thread.profileId ?? '', type: 'text' },
-        { id: 'attachmentParser', label: uiText('auto.909447ccca66'), value: thread.attachmentParser ?? '', type: 'text' },
         { id: 'commands', label: uiText('auto.633cad38d705'), value: (thread.commands ?? []).map((command) => ({ ...command })), type: 'json' }
       ]
     },

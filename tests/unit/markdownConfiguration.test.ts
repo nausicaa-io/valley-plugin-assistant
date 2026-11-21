@@ -84,7 +84,7 @@ describe('canonical Markdown configuration', () => {
     await call('configuration.link', { key: 'global', path: '.valley/plugins/data/assistant/instructions/tools.md', expectedRevision: settings.revision })
     await saveChat(root, thread())
     const conversation = await call('configuration.conversation', { id: 'chat-1' })
-    await call('configuration.conversation.set', { id: 'chat-1', expectedRevision: conversation.revision, patch: { attachmentParser: 'reviewed-parser' } })
+    await call('configuration.conversation.set', { id: 'chat-1', expectedRevision: conversation.revision, patch: { profileId: 'reviewed' } })
     const id = crypto.randomUUID()
     // A project is its note: identity, folders and times in the frontmatter, shared instructions in the body.
     const file = configurationPath(root, `projects/${id}.md`)
@@ -199,18 +199,18 @@ describe('canonical Markdown configuration', () => {
 
   it('keeps a chat\'s settings in chat.json and its own instructions in an instructions.md that exists only while used', async () => {
     await ensureScaffold(root)
-    const original = thread({ attachmentParser: 'parser-a', reasoningEffort: 'high' })
+    const original = thread({ profileId: 'profile-a', reasoningEffort: 'high' })
     await saveChat(root, original)
     const dir = configurationPath(root, `chats/${original.id}`)
     expect((await fs.readdir(dir)).sort()).toEqual(['chat.json', 'events.jsonl'])
     const saved = JSON.parse(await fs.readFile(join(dir, 'chat.json'), 'utf8'))
-    expect(saved).toMatchObject({ attachmentParser: 'parser-a', reasoningEffort: 'high', configurationRevision: 1 })
+    expect(saved).toMatchObject({ profileId: 'profile-a', reasoningEffort: 'high', configurationRevision: 1 })
     const current = (await readChat(root, original.id))!
-    expect(current).toMatchObject({ attachmentParser: 'parser-a', reasoningEffort: 'high', configurationRevision: 1, instructionsPath: '.valley/plugins/data/assistant/chats/chat-1/instructions.md' })
+    expect(current).toMatchObject({ profileId: 'profile-a', reasoningEffort: 'high', configurationRevision: 1, instructionsPath: '.valley/plugins/data/assistant/chats/chat-1/instructions.md' })
     // A settings change needs the revision that was read and raises it; a stale one is refused.
-    await expect(saveChat(root, { ...current, attachmentParser: 'parser-b', configurationRevision: 0 })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })
-    await saveChat(root, { ...current, attachmentParser: 'parser-b' })
-    expect(await readChat(root, original.id)).toMatchObject({ attachmentParser: 'parser-b', configurationRevision: 2 })
+    await expect(saveChat(root, { ...current, profileId: 'profile-b', configurationRevision: 0 })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })
+    await saveChat(root, { ...current, profileId: 'profile-b' })
+    expect(await readChat(root, original.id)).toMatchObject({ profileId: 'profile-b', configurationRevision: 2 })
     // The Conversation tab writes the chat's own instructions; only then does instructions.md exist and apply.
     const handlers = configurationHandlers(root), target = { scope: 'conversation', id: original.id, noteId: 'conversation' }
     const scope = { conversationId: original.id, mode: 'execute' as const, context: 'REALM' as const, conversationInstruction: current.instructionsPath }

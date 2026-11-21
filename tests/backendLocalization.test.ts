@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest'
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { initBackend, t } from '../src/backend/runtime'
-import { runSkill } from '../src/backend/skills'
 import en from '../locales/en.json'
 import de from '../locales/de.json'
 import fr from '../locales/fr.json'
@@ -16,5 +15,5 @@ it('owns complete error catalogs and resolves errors and worker messages in the 
   }
   initBackend({ i18n: { t: (key: string) => (de as Record<string, string>)[key] ?? key } } as unknown as PluginBackendApi)
   expect(t('assistant.backend.backendUnavailable')).toBe('Das Assistant-Backend ist nicht verfügbar')
-  await expect(runSkill('/realm', 'unsupported', {})).rejects.toThrow(de['assistant.backend.unknownRunnable'])
+  expect(t('assistant.backend.attachmentLimit')).toBe((de as Record<string, string>)['assistant.backend.attachmentLimit'])
 })

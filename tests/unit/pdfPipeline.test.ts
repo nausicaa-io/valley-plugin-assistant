@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { extractPdf, needsVisualReading, rasterScale } from '../../src/backend/attachments/pdfPipeline'
+import { extractPdf, needsVisualReading } from '../../src/backend/attachments/pdfPipeline'
 describe('PDF page reading', () => {
-  it('uses one density heuristic and caps rasters at four megapixels', () => {
+  it('uses one density heuristic for scanned pages', () => {
     expect(needsVisualReading('Moss', 612, 792)).toBe(true)
     expect(needsVisualReading('Moss '.repeat(500), 612, 792)).toBe(false)
-    const scale = rasterScale(5000, 5000)
-    expect(Math.floor(scale * 5000) ** 2).toBeLessThanOrEqual(4000000)
-    expect(rasterScale(72, 72)).toBe(150 / 72)
+  })
+  it('sends a scanned page to the page reader as its largest picture and keeps a page without one as unreadable', async () => {
+    const small = { width: 10, height: 10, kind: 2, data: new Uint8Array(300) }, large = { width: 400, height: 500, kind: 3, data: new Uint8Array(800000) }
+    const document = { numPages: 2, getPage: async (page: number) => ({
+      getViewport: () => ({ width: 612, height: 792 }), getTextContent: async () => ({ items: [] }), cleanup: () => {},
+      getOperatorList: async () => page === 1 ? { fnArray: [85, 86], argsArray: [['img_1'], [large]] } : { fnArray: [], argsArray: [] },
+      objs: { get: (_id: string, callback: (value: unknown) => void) => callback(small) }, commonObjs: { get: () => null }
+    }) } as unknown as PDFDocumentProxy
+    const seen: Array<[number, number]> = []
+    const result = await extractPdf(document, { pages: async (pixels, page) => { seen.push([pixels.width, page]); return { method: 'image', text: '[Scanned page attached]' } } })
+    expect(seen).toEqual([[400, 1]])
+    expect(result.pages).toEqual([{ page: 1, method: 'image', text: '[Scanned page attached]' }, expect.objectContaining({ page: 2, method: 'unreadable' })])
+    expect(result.warnings[0]).toContain('no picture to read')
   })
   it('returns specific unread-page warnings and a continuation after ten pages', async () => {
     let active = 0, maximum = 0

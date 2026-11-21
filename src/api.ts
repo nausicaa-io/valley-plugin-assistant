@@ -71,9 +71,7 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         deletePersonality: (id, expectedRevision) => driverCall('ai', 'deletePersonality', { id, expectedRevision }),
         listCommands: () => driverCall('ai', 'listCommands', {}) as Promise<AiCommandsResult>,
         saveCommands: (commands, expectedRevisions) => driverCall('ai', 'saveCommands', { commands, expectedRevisions }),
-        onStream: (cb) => api.backend.on('stream', (payload) => cb(payload as AiStreamEvent)),
-        ingestAttachment: (request) =>
-          driverCall('ai', 'ingestAttachment', request) as Promise<DriverResult & { data?: { text: string } }>
+        onStream: (cb) => api.backend.on('stream', (payload) => cb(payload as AiStreamEvent))
       },
       channels: {
         list: () => driverCall('channels', 'list', {}) as Promise<ChannelsResult>,

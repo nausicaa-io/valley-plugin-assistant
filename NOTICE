@@ -3,5 +3,6 @@ Copyright 2026 nausicaa
 Licensed under the Apache License, Version 2.0 (LICENSE).
 
 This package contains code adapted from DeepSeek Harness (Copyright (c) 2026 DeepSeek, MIT License) and bundles
-PDF.js (Apache License 2.0) and KaTeX (MIT License). THIRD_PARTY_NOTICES.md lists every adapted file and where each
-license text ships.
+PDF.js (Apache License 2.0), KaTeX (MIT License) and, compiled into runtime/assets/reader.wasm, the Rust crates
+office_oxide, image, zip, quick-xml and their dependencies (MIT, Apache-2.0, BSD, Zlib and compatible licences).
+THIRD_PARTY_NOTICES.md lists every adapted file, every crate and where each license text ships.

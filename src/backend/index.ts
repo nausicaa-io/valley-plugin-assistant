@@ -12,7 +12,8 @@ import { projectRequest, resumeProjectCleanup } from './projects'
 import { activityRequest } from './activity'
 import { importAttachmentFile, resumeAttachmentCleanup, discardAttachment } from './attachments'
 import type { PluginBackendApi, PluginBackendOperationContext } from '@valley/plugin-sdk'
-import { runSkill, skillRequestSchema, toolboxRequest } from './skills'
+import { runReaderJob, READER_OPERATION } from './attachments/reader'
+import { imageReading } from './attachments/imageReading'
 import { aiDriver, chatThread } from './aiRpc'
 import { channelsDriver } from './channelsRpc'
 import { initBackend, backendApi, REALM_ROOT, t, closeBackend, drainBackgroundOperations } from './runtime'
@@ -198,6 +199,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   const uploads = new Map<string, { metadata: { fileName: string; mime?: string; kind: 'image' | 'pdf' | 'audio' | 'file'; folder?: string; chatId?: string }; bytes: number; spool: string; createdAt: number }>()
   const uploadSchema = z.object({ fileName: z.string().min(1).max(256), mime: z.string().max(128).optional(), kind: z.enum(['image', 'pdf', 'audio', 'file']), folder: z.string().max(4096).optional(), chatId: z.string().min(1).max(256).optional() }).strict()
   const offAttachments = [
+    api.rpc.handle('attachments.imageReading', () => accepted(() => imageReading())),
     api.rpc.handle('attachments.discard', input => accepted(async () => {
       const { id, chatId } = z.object({ id: z.string().uuid(), chatId: z.string().min(1).max(256).optional() }).strict().parse(input); await discardAttachment(id, chatId, api) })),
     api.rpc.handle('attachments.begin', input => accepted(async () => {
@@ -248,12 +250,8 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     if (['create', 'update', 'addFolder', 'removeFolder', 'delete'].includes(method)) api.rpc.emit('projects.changed', { method, id: (payload as { id?: string } | undefined)?.id })
     return result
   }))
-  const offToolbox = api.rpc.handle('skills.toolbox', input => accepted(() => toolboxRequest(input)))
-  const offSkills = api.rpc.handle('skills.run', (input) => accepted(async () => {
-    const parsed = skillRequestSchema.safeParse(input)
-    if (!parsed.success) throw new Error(t('assistant.backend.invalidRequest'))
-    return { output: await runSkill(REALM_ROOT, parsed.data.runnable, parsed.data.args) }
-  }))
+  // Reader calls get the 500 ms call budget of an operation; a caller outside one runs its reader work here (attachments/reader.ts).
+  const offReader = workflow.operation(READER_OPERATION, (input, context) => runReaderJob(input, context))
   const offTrajectory = Object.entries(trajectoryHandlers(async id => (await readChat(REALM_ROOT, id))?.messages ?? [])).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
   const ratingTarget = z.object({ conversationId: z.string().min(1).max(256) })
   const offRatings = [
@@ -285,7 +283,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     offTrajectory.forEach(dispose => dispose())
     offRatings.forEach(dispose => dispose())
     const processes = stopProjectProcesses()
-    offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offToolbox(); offSkills(); disposers.forEach(dispose => dispose())
+    offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offReader(); disposers.forEach(dispose => dispose())
     const runs = cancelAllRuns()
     offChannelKeepAlive()
     const channels = Promise.allSettled([channelManager.stopAll()])

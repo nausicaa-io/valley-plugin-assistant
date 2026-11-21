@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { startRun, cancelRun } from './exports'
 import { readCommandsSnapshot } from './store'
 import { clearChat, deleteChat, deletePersonality, listChatPage, listPersonalities, readChat, readConfig, readGuardOverrides, readPersonality, renameChat, saveChat, saveCommands, saveGuardOverrides, savePersonality, setChatPinned, writeRule } from './exports'
-import { ingestAttachment } from './exports'
 import { addPending, listPending, removePending } from './exports'
 import { backendApi } from './runtime'
 import type { GuardAuditEntry } from '@valley/plugin-sdk/guard/types'
@@ -144,7 +143,6 @@ export const chatThread = z.object({
   reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
   profileId: z.string().optional(),
   pinned: z.boolean().optional(),
-  attachmentParser: z.string().optional(),
   messages: z.array(aiMessage),
   source: z.enum(['telegram', 'whatsapp']).optional(),
   channelId: z.string().optional(),
@@ -171,14 +169,6 @@ export const aiDriver = defineDriver({
       return { requestId: req.requestId }
     }),
   cancel: defineDriverMethod(z.object({ requestId: z.string() }), (_root, payload) => cancelRun(payload.requestId)),
-  ingestAttachment: defineDriverMethod(z.object({
-      path: z.string().min(1),
-      kind: z.enum(['image', 'pdf', 'audio', 'file']),
-      parser: z.string().optional()
-    }), async (root, payload) => {
-      const p = payload
-      return ingestAttachment(root, p)
-    }),
   // `baseUrl` overrides the saved value so the settings "Test connection" button can
   // probe exactly what's in the input box (live, before Save). `noCache`/`strict` make
   // Test meaningful: both bypass the cache (a cached OK must not mask a now-broken

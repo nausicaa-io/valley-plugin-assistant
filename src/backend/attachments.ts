@@ -11,6 +11,7 @@ import { detectType } from './attachments/detectType'
 import { effectiveSettings } from './configuration/settings'
 import { ASSISTANT_DATA, chatStore, isChatId, type ChatAttachment, type ChatStore } from './persistence/chatStore'
 import { channelStore } from './persistence/channelStore'
+import { cacheKey, extractFile, imagesDir, turnExtractionFile } from './attachments/cacheKeys'
 
 // ── Attachments ───────────────────────────────────────────────────────────────
 // A file belongs to exactly one chat and is recorded in that chat's history (`attachment` events). It lives in the chat's
@@ -243,6 +244,15 @@ export async function deleteChatData(id: string, api: OwnerApi = backendApi(), r
     await finishDeletion(store, id, dir, api)
   }, api)
 }
+/** The chat's entries in `cache/`: Office readings and model-sized images of its files, and the text its turns read. */
+async function removeChatCache(store: ChatStore, id: string, dir: string): Promise<void> {
+  const log = await store.logAt(dir)
+  const keys = [...log.attachments.values()].flatMap(record => record.sha256 ? [cacheKey(id, record.sha256)] : [])
+  for (const key of keys) await store.files.remove(extractFile(key))
+  for (const extraction of log.extractions.keys()) await store.files.remove(turnExtractionFile(id, extraction))
+  const prefixes = new Set([...keys, ...log.messages.flatMap(message => message.images ?? []).map(ref => ref.key.replace(/-(?:model|p\d+)$/, ''))])
+  for (const entry of await store.files.list(imagesDir)) if ([...prefixes].some(prefix => entry.name.startsWith(`${prefix}-`))) await store.files.remove(`${imagesDir}/${entry.name}`)
+}
 // A failure keeps the renamed folder, so the next start tries again; a file the user changed is kept and reported once.
 async function finishDeletion(store: ChatStore, id: string, dir: string | null, api: OwnerApi): Promise<void> {
   const failures: string[] = [], preserved: string[] = [], folders = new Set<string>()
@@ -255,6 +265,7 @@ async function finishDeletion(store: ChatStore, id: string, dir: string | null, 
   for (const folder of folders) if (path.basename(folder) === id) await step(async () => { if (!(await store.files.list(folder)).length) await store.files.remove(folder) })
   await step(() => channelStore(api).purge(id))
   await step(() => store.files.remove(`${store.base}/plans/${id}`))
+  if (dir) await step(() => removeChatCache(store, id, dir))
   if (failures.length) throw new Error(failures.join('\n'))
   if (dir) await store.files.remove(dir)
   await store.dropEmptyTrash()

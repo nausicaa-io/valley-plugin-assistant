@@ -58,8 +58,6 @@ interface ChannelConfig {
   guard?: GuardOverrides
   /** Custom slash-commands shared by every chat on this connection. */
   commands?: CustomCommand[]
-  /** How inbound attachments are read for this connection (markitdown | provider:model). */
-  attachmentParser?: string
   phoneNumberId?: string
   graphVersion?: string
   webhookPort?: number
@@ -76,7 +74,6 @@ export interface ChannelConfigPatch {
   defaultRouting?: RoutingConfig | null
   guard?: GuardOverrides | null
   commands?: CustomCommand[] | null
-  attachmentParser?: string | null
   phoneNumberId?: string | null
   graphVersion?: string | null
   webhookPort?: number | null
@@ -394,7 +391,6 @@ class ChannelManager {
         ...(cfg?.defaultRouting ? { defaultRouting: cfg.defaultRouting } : {}),
         ...(cfg?.guard ? { guard: cfg.guard } : {}),
         ...(cfg?.commands?.length ? { commands: cfg.commands } : {}),
-        ...(cfg?.attachmentParser ? { attachmentParser: cfg.attachmentParser } : {}),
         ...(cfg?.phoneNumberId ? { phoneNumberId: cfg.phoneNumberId } : {}),
         ...(cfg?.type === 'whatsapp' ? { graphVersion: cfg.graphVersion ?? DEFAULT_WHATSAPP_GRAPH_VERSION } : {}),
         ...(cfg?.type === 'whatsapp' ? { webhookPort: cfg.webhookPort ?? DEFAULT_WHATSAPP_WEBHOOK_PORT } : {}),
@@ -466,7 +462,6 @@ class ChannelManager {
       const next = patch.commands ? normalizeCommands(patch.commands) : []
       cfg.commands = next.length ? next : undefined
     }
-    if (patch.attachmentParser !== undefined) cfg.attachmentParser = patch.attachmentParser?.trim() || undefined
     if (patch.phoneNumberId !== undefined) cfg.phoneNumberId = patch.phoneNumberId?.trim() || undefined
     if (patch.graphVersion !== undefined) cfg.graphVersion = patch.graphVersion?.trim() || undefined
     if (patch.webhookPort !== undefined) cfg.webhookPort = patch.webhookPort ?? undefined

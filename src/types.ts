@@ -119,6 +119,22 @@ export interface AiMessage {
     spill?: { file: string; bytes: number; chars: number }
     /** The runtime context a request carries after the history; never stored. */
     runtimeContext?: boolean
+    /** Images this message shows the model (attached pictures, scanned PDF pages); each request sends only the newest few as image blocks. */
+    images?: AiImageRef[]
+}
+
+/** An image a message shows the model: its model-sized copy is `cache/images/<key>.<ext>`, rebuilt from `path` when the cache is cleared. */
+export interface AiImageRef {
+  name: string
+  /** Realm-relative path of the attachment it comes from (the picture itself, or the PDF of a scanned page). */
+  path: string
+  key: string
+  mime: 'image/png' | 'image/jpeg' | 'image/webp'
+  width: number
+  height: number
+  bytes: number
+  /** The page of a PDF the image shows. */
+  page?: number
 }
 
 export interface QuestionChoice {
@@ -303,7 +319,6 @@ export interface AiChatThread {
     channelName?: string
   channelIdentity?: string
     commands?: CustomCommand[]
-    attachmentParser?: string
     question?: OpenQuestion | null
     pinned?: boolean
 }
@@ -355,7 +370,6 @@ export interface ChannelInfo {
     defaultRouting?: RoutingConfig
     guard?: GuardOverrides
     commands?: CustomCommand[]
-    attachmentParser?: string
   phoneNumberId?: string
   graphVersion?: string
   webhookPort?: number

@@ -27,8 +27,8 @@ assistant/
 │   ├── inbound.jsonl              provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
 │   └── outbound.jsonl             deliveries with provider receipts, reply and button projections, button handles
 ├── chats/<chat id>/               everything of one conversation, app chat or Telegram/WhatsApp mirror
-│   ├── chat.json                  title, source, project, settings (model, effort, personality, parser, commands and
-│   │                              their revision), pinned, guard overrides, ratings: the only copy of each value
+│   ├── chat.json                  title, source, project, settings (model, effort, personality, commands and their
+│   │                              revision), pinned, guard overrides, ratings: the only copy of each value
 │   ├── instructions.md            only once the user writes instructions for this chat (Conversation tab); removed when emptied
 │   ├── events.jsonl               append-only history: messages by position, context usage and its metering anchor, turns,
 │   │                              tool executions, questions, plans and approvals, compaction steps, errors, extractions,
@@ -44,10 +44,49 @@ assistant/
 ├── state/instructions-last-valid/ one last valid copy per instruction note, used to compile again while a note is invalid
 ├── state/pending-approvals.json   channel approvals still open
 ├── state/unclaimed/<id>/          an import whose chat is not known yet (channel downloads); it moves into the chat
-└── cache/                         may be deleted at any time: document extractions, the upload spool
+└── cache/                         may be deleted at any time and is rebuilt; named from the chat, removed with it:
+    ├── extract/<sha256>.md        Office readings and the text each turn read from an attachment
+    ├── images/<sha256>-<variant>  model-sized images (`-model` for a picture, `-p<n>` for a scanned PDF page) + .json
+    └── uploads/                   the composer upload spool
 ```
 
 A conversation is read only when it is used: the chat list comes from the `chat.json` files, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
+
+## Reading attachments
+
+Attachments are read by type, with nothing to install: text, Markdown, code, CSV and JSON as they are (32,000-character
+pages; `attachment_read` reads on from an offset); PDF through pdf.js, ten pages at a time; Word, Excel and PowerPoint
+(docx, xlsx, pptx and the legacy doc, xls, ppt) and OpenDocument (odt, ods, odp) through the reader module as Markdown
+with headings, lists, tables, every sheet and every slide; audio through core's default transcription model. Anything
+else is answered plainly with where the file is saved. A turn shows the model the first page of each attachment and how
+to read on.
+
+The reader module is Rust compiled to WebAssembly in this package (`src/wasm`, built by `valley-plugin build` into
+`runtime/assets/reader.wasm`, declared with its sha256 in `config.json`), on `office_oxide` for the Office formats and
+an own OpenDocument reader. It runs inside the backend under the host's limits: files above 16 MiB are refused before
+it is called, a zip bomb is refused by its declared size, its inflate ratio or the bytes it actually inflates, a
+spreadsheet's repeated rows and columns are never expanded, the Markdown is capped at 2 million characters, every call
+has a work budget (bytes it may allocate) calibrated against its 500 ms CPU budget, and a call that traps becomes an error
+for that file while the next file gets a new instance. Its only import is the host's memory (no randomness, no clock: zip's
+randomness dependency is built with a backend that refuses, see `src/wasm/Cargo.toml`).
+
+Images go to the conversation's model as image blocks when its connection accepts images. Otherwise the model chosen
+under Settings → Assistant → Chat → Read images with describes them (that field appears only when the default model of
+new chats cannot see images); with none chosen the model is told where the image is saved and that it was not read.
+A scanned PDF page (too little text for its size) is read from the picture pdf.js decoded for it, the same way.
+
+## Images
+
+Pasted, dropped and channel images (and, from stage 2b, a captured Valley window) all pass one function,
+`normaliseImage` in `src/backend/attachments/images.ts`: the reader module decodes the image within bounds (24 MiB file,
+40 MB decoded), turns it upright, drops its metadata and sizes it to a long edge of at most 2,048 px and at most 4 MP;
+a transparent image or one whose PNG stays within 1 MiB is sent as PNG, any other as JPEG at quality 85, 75 or 60,
+the first within 4 MiB (after DeepSeek's attachment-local policy). An image already within every limit and without
+metadata passes unchanged. The attachment keeps its original bytes and name; the model-sized copy is made once into
+`cache/images/` and rebuilt from the attachment when the cache was cleared.
+
+Each request sends only the newest three images as image blocks (`REQUEST_IMAGE_LIMIT`); every older image is a one-line
+reference with its name, size and saved path, and the model can look at one again with `attachment_view`.
 
 ## Long conversations
 

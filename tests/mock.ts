@@ -190,10 +190,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
         onStream: (cb) => {
           aiStreamListeners.add(cb)
           return () => aiStreamListeners.delete(cb)
-        },
-        ingestAttachment: async (request) => {
-          await recordDriver('ai', 'ingestAttachment', request)
-          return { ok: true, data: { text: '' } }
         }
       },
       channels: {

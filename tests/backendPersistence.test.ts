@@ -592,12 +592,12 @@ describe('Assistant package persistence', () => {
 
   it('reads a saved conversation when writes are denied and writes nothing', async () => {
     const directory = '.valley/plugins/data/assistant/chats/read-only'
-    files.set(`${directory}/chat.json`, encoder.encode(JSON.stringify({ id: 'read-only', title: 'Canopy', createdAt: 1, updatedAt: 2, attachmentParser: 'parser-a' })))
+    files.set(`${directory}/chat.json`, encoder.encode(JSON.stringify({ id: 'read-only', title: 'Canopy', createdAt: 1, updatedAt: 2, profileId: 'profile-a' })))
     files.set(`${directory}/events.jsonl`, encoder.encode(JSON.stringify({ type: 'message', at: 1, index: 0, message: { role: 'user', content: 'Forest inventory' } }) + '\n'))
     const original = vi.mocked(api.storage.open).getMockImplementation()!
     vi.mocked(api.storage.open).mockImplementation(async request => { if (request.mode === 'write') throw new Error('Write access denied'); return original(request) })
     try {
-      expect(await readChat('/realm', 'read-only')).toMatchObject({ title: 'Canopy', attachmentParser: 'parser-a', messages: [{ role: 'user', content: 'Forest inventory' }] })
+      expect(await readChat('/realm', 'read-only')).toMatchObject({ title: 'Canopy', profileId: 'profile-a', messages: [{ role: 'user', content: 'Forest inventory' }] })
       expect(files.has(`${directory}/settings.md`)).toBe(false)
       expect(files.size).toBe(2)
       await expect(saveChat('/realm', { id: 'read-only', title: 'Replacement', createdAt: 1, updatedAt: 3, messages: [] })).rejects.toThrow()

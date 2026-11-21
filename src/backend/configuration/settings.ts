@@ -24,7 +24,8 @@ export const settingsSchema = z.object({
   telegramChronological: z.boolean().default(false), whatsappChronological: z.boolean().default(false),
   defaultProfileId: z.string().max(256).default('default'),
   defaultModel: z.string().max(512).default(''),
-  attachmentParser: z.string().max(512).default('markitdown'),
+  /** The vision model that reads images and scanned PDF pages for a chat whose own model cannot see images: `<connection id>:<model>`, empty for none. */
+  imageReader: z.string().max(512).default(''),
   attachmentFolder: z.string().max(4096).refine(value => !value || !value.startsWith('/') && !value.includes('\\') && value.split('/').every(part => part && part !== '.' && part !== '..' && part !== '.valley'), 'Use a realm-relative attachment folder').default(''),
   sendOnEnter: z.boolean().default(true), showTimestamps: z.boolean().default(true),
   automaticChatNaming: z.boolean().default(true),

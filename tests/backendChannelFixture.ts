@@ -24,7 +24,7 @@ vi.mock('../src/backend/store', () => ({
   readConfig: async () => ({ routing: { auto: false, default: { provider: 'openai', model: 'test-model' }, rules: [] }, providers: [{ provider: 'openai', configured: true, models: [{ id: 'test-model', contextWindow: 32000 }] }], connections: [{ id: 'openai', provider: 'openai', configured: true, models: [{ id: 'test-model' }] }] }),
   readPersonality: async () => null, readMemory: async () => [], readCommands: async () => fixtureHooks.commands, listPersonalities: async () => fixtureHooks.profiles
 }))
-vi.mock('../src/backend/configuration/settings', () => ({ effectiveSettings: async () => ({ importMaxBytes: 32 * 1024 * 1024, attachmentParser: 'test-parser', ...fixtureHooks.settings }) }))
+vi.mock('../src/backend/configuration/settings', () => ({ effectiveSettings: async () => ({ importMaxBytes: 32 * 1024 * 1024, imageReader: '', ...fixtureHooks.settings }) }))
 vi.mock('../src/backend/configuration/instructions', () => ({ compileInstructions: (...args: unknown[]) => fixtureHooks.compile(...args) }))
 vi.mock('../src/backend/projects', () => ({ executionContext: async () => ({ cwd: '/realm', home: '/test-home', root: { id: 'root', path: '/realm' }, roots: [{ id: 'root', path: '/realm' }] }), executionFile: (_access: unknown, rootId: string, path: string) => ({ rootId, path }) }))
 vi.mock('../src/backend/chatNaming', () => ({ scheduleChatNaming: vi.fn() }))
@@ -32,7 +32,7 @@ vi.mock('../src/backend/attachments', () => ({
   referenceAttachments: vi.fn(async () => {}), importAttachmentFile: fixtureHooks.importFile, listConversationAttachments: fixtureHooks.attachments, conversationAttachmentMetadata: fixtureHooks.attachment,
   assertChatWritable: async (id: string) => { if (fixtureHooks.deleted.has(id)) throw new Error('Conversation deleted') }
 }))
-vi.mock('../src/backend/ingest', () => ({ ingestAttachment: (...args: unknown[]) => fixtureHooks.ingest(...args) }))
+vi.mock('../src/backend/ingest', () => ({ ingestAttachment: (...args: unknown[]) => fixtureHooks.ingest(...args), readBytes: async () => new Uint8Array() }))
 vi.mock('../src/backend/channels/manager', () => ({ channelManager: { list: async () => fixtureHooks.channels, dispatch: (...args: unknown[]) => (args[1] as { type?: string })?.type === 'activity' ? fixtureHooks.activity(...args) : fixtureHooks.dispatch(...args) } }))
 vi.mock('../src/backend/runtimes', () => ({ runTurn: (...args: unknown[]) => fixtureHooks.infer(...args), steerRuntime: vi.fn() }))
 

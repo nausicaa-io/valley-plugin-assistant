@@ -19,6 +19,7 @@ export default async function ({ root, outDir }) {
   for (const directory of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) await fs.cp(path.join(pdfRoot, directory), path.join(pdfTarget, directory), { recursive: true })
   await fs.mkdir(path.join(outDir, 'assets/licenses'), { recursive: true })
   await fs.copyFile(path.join(root, 'licenses/DeepSeek-LICENSE'), path.join(outDir, 'assets/licenses/DeepSeek-LICENSE'))
+  await fs.copyFile(path.join(root, 'licenses/reader-crates.txt'), path.join(outDir, 'assets/licenses/reader-crates.txt'))
   await fs.mkdir(path.join(outDir, 'assets/math'), { recursive: true })
   await fs.copyFile(path.join(root, 'node_modules/katex/LICENSE'), path.join(outDir, 'assets/math/LICENSE'))
   return {

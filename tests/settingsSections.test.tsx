@@ -91,7 +91,7 @@ describe('assistant settings — parent pane', () => {
     expect([...container.querySelectorAll('.settings-label')].map(label => label.textContent)).toEqual(['Conversations', 'Chat channels', 'Data'])
     expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.queryByLabelText('Attachment reader')).toBeNull()
+    expect(screen.queryByLabelText('Read images with')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Telegram/ }))
     expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#telegram')
     fireEvent.keyDown(rows[1], { key: 'Enter' })
@@ -244,6 +244,32 @@ describe('assistant settings — channel list page', () => {
 })
 
 describe('assistant settings — chat pane', () => {
+  it('shows "Read images with" only while the default model cannot see images, with the vision models by name, and saves a choice', async () => {
+    let needed = false
+    const reading = () => ({ needed, defaultSeesImages: !needed, value: '', choices: [{ value: 'anthropic:claude-haiku-4-5', label: 'claude-haiku-4-5' }, { value: 'gemini:gemini-2.5-flash', label: 'gemini-2.5-flash' }] })
+    const hidden = createMockValleyApi()
+    const call = hidden.api.backend.call
+    hidden.api.backend.call = vi.fn(async (method: string, input?: unknown) => method === 'attachments.imageReading' ? reading() : call(method, input)) as typeof call
+    initRuntime(hidden.api); getStore(hidden.api)
+    const first = render(<Settings section="chat" />)
+    await screen.findByLabelText('Attachment folder')
+    await waitFor(() => expect(hidden.api.backend.call).toHaveBeenCalledWith('attachments.imageReading'))
+    expect(screen.queryByLabelText('Read images with')).toBeNull()
+    first.unmount()
+    needed = true
+    const shown = createMockValleyApi()
+    const shownCall = shown.api.backend.call
+    shown.api.backend.call = vi.fn(async (method: string, input?: unknown) => method === 'attachments.imageReading' ? reading() : shownCall(method, input)) as typeof shownCall
+    initRuntime(shown.api); getStore(shown.api)
+    render(<Settings section="chat" />)
+    const select = await screen.findByLabelText('Read images with')
+    expect(screen.getByText("Used for pictures and scanned PDF pages when the chat's own model cannot see images.")).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/MarkItDown/i)
+    expect([...select.querySelectorAll('option')].map(option => option.textContent)).toEqual(["The conversation's model", 'claude-haiku-4-5', 'gemini-2.5-flash'])
+    await act(async () => { fireEvent.change(select, { target: { value: 'gemini:gemini-2.5-flash' } }) })
+    await waitFor(() => expect(shown.api.backend.call).toHaveBeenCalledWith('configuration.set', expect.objectContaining({ key: 'imageReader', value: 'gemini:gemini-2.5-flash' })))
+  })
+
   it('embeds the host field access control without saving an empty chat or mutating Guards', async () => {
     const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
     initRuntime(mock.api)

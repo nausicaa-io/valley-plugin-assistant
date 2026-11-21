@@ -1,23 +1,22 @@
-import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex } from '@noble/hashes/utils.js'
+import { turnExtractionFile } from './cacheKeys'
 import type { ChatStore, Extraction } from '../persistence/chatStore'
 import { runExclusive } from '../fileQueue'
 
-type Result = { text: string; warnings?: string[]; nextPage?: number }
+type Result = { text: string; warnings?: string[]; nextPage?: number; nextOffset?: number | null; total?: number; images?: import('../../types').AiImageRef[] }
 
 /**
  * Text read from an attachment for one turn. Its state is an `extraction` record in the chat's history; the text of a
- * finished extraction is kept in `cache/extract/<sha256>.md`, which may be deleted at any time and is then read again.
+ * finished extraction is kept in `cache/extract/<sha256>.md` (named from the chat and the record, see cacheKeys.ts), which
+ * may be deleted at any time and is then read again, and goes with the chat.
  * An extraction that was cut short has an unknown provider outcome and is not retried automatically.
  */
 export class AttachmentExtractions {
   constructor(private store: ChatStore) {}
-  private cacheFile(id: string): string { return `${this.store.base}/cache/extract/${bytesToHex(sha256(new TextEncoder().encode(id)))}.md` }
   async read(id: string, conversationId: string, extract: () => Promise<Result>): Promise<Result> {
     return runExclusive(`extraction:${id}`, async () => {
       const existing = (await this.store.log(conversationId)).extractions.get(id)
       if (existing?.state === 'COMPLETED') {
-        const text = await this.store.files.read(this.cacheFile(id))
+        const text = await this.store.files.read(turnExtractionFile(conversationId, id))
         if (text !== null) return { ...existing.result, text }
       } else if (existing) throw new Error(existing.error ?? 'Extraction was interrupted and its provider outcome is unknown; automatic retry is blocked.')
       const value: Extraction = { id, state: 'RUNNING' }
@@ -25,8 +24,8 @@ export class AttachmentExtractions {
       await persist()
       try {
         const result = await extract()
-        await this.store.files.write(this.cacheFile(id), result.text)
-        value.state = 'COMPLETED'; value.result = { ...(result.warnings ? { warnings: result.warnings } : {}), ...(result.nextPage ? { nextPage: result.nextPage } : {}) }
+        await this.store.files.write(turnExtractionFile(conversationId, id), result.text)
+        value.state = 'COMPLETED'; value.result = { ...(result.warnings ? { warnings: result.warnings } : {}), ...(result.nextPage ? { nextPage: result.nextPage } : {}), ...(result.nextOffset ? { nextOffset: result.nextOffset, total: result.total } : {}), ...(result.images?.length ? { images: result.images } : {}) }
         await persist()
         return result
       } catch (error) {

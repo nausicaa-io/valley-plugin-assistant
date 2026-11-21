@@ -132,12 +132,27 @@ export function ChatPreferences() {
       {select('commandReporting', ['context', 'descriptive', 'concise'].map(value => ({ value, label: words(value) })), words('commandReportingHelp'))}
     </Section>
     <Section title={words('attachments')}>
-      {select('attachmentParser', [{ value: 'markitdown', label: 'MarkItDown' }, ...modelOptions(choices.value?.connections ?? [], settings.attachmentParser).filter(option => option.value && option.value !== 'markitdown')], uiText('assistant.settings.parserDescription'))}
+      <ImageReader settings={settings} pending={state.pending} save={value => save('imageReader', value)} />
       <Row title={words('attachmentFolder')} description={words('attachmentFolderHelp')}><SavedText label={words('attachmentFolder')} value={settings.attachmentFolder} disabled={state.pending} onSave={value => save('attachmentFolder', value.trim())} /></Row>
       <Row title={words('importMaxBytes')} description={words('importMaxBytesHelp')}><SavedText label={words('importMaxBytes')} value={String(settings.importMaxBytes / 1048576)} disabled={state.pending} onSave={value => save('importMaxBytes', Number(value) * 1048576)} /></Row>
     </Section>
     <Section title={words('history')}><Storage path=".valley/plugins/data/assistant/chats" /></Section>
   </>}</>
+}
+
+/**
+ * "Read images with": shown only when it matters, that is when the default model of new chats cannot see images (or a
+ * reader is already chosen). It offers the conversation's model and the models of connections that accept images.
+ */
+export function ImageReader({ settings, pending, save }: { settings: MarkdownSettings; pending: boolean; save(value: string): unknown }) {
+  // Read again whenever the default model or the saved choice changes.
+  const read = React.useCallback(() => api.backend.call<{ needed: boolean; value: string; choices: Array<{ value: string; label: string }> }>('attachments.imageReading'), [settings.defaultModel, settings.imageReader])
+  const [reading, setReading] = React.useState<{ needed: boolean; value: string; choices: Array<{ value: string; label: string }> } | null>(null)
+  React.useEffect(() => { let live = true; void read().then(value => { if (live) setReading(value) }, () => { if (live) setReading(null) }); return () => { live = false } }, [read])
+  if (!reading?.needed) return null
+  const options = [{ value: '', label: uiText('assistant.settings.imageReaderConversation') }, ...reading.choices]
+  if (settings.imageReader && !options.some(option => option.value === settings.imageReader)) options.push({ value: settings.imageReader, label: `${settings.imageReader} · ${words('unavailable')}` })
+  return <Row title={words('imageReader')} description={uiText('assistant.settings.imageReaderDescription')}><Select ariaLabel={words('imageReader')} value={settings.imageReader} options={options} disabled={pending} onChange={value => { void save(value) }} /></Row>
 }
 
 /** The "Show in sidebar" switch of one channel, on that channel's own page. */
@@ -148,7 +163,7 @@ export function ChannelVisibility({ type }: { type: 'telegram' | 'whatsapp' }) {
 
 export function AttachmentFolder({ compact }: { compact?: boolean }) {
   const state = useMarkdownSettings()
-  return <div className={compact ? 'assistant-attachment-defaults' : undefined}><Status loading={!state.value && !state.error} pending={state.pending} error={state.error} />{state.settings && <><p className="settings-description">{words('sharedAttachmentFolder')}</p><SavedText label={words('attachmentFolder')} value={state.settings.attachmentFolder} disabled={state.pending} onSave={value => state.set('attachmentFolder', value.trim())} /><p className="assistant-instruction-path">{state.settings.attachmentFolder || '.valley/plugins/data/assistant/attachment'}</p></>}</div>
+  return <div className={compact ? 'assistant-attachment-defaults' : undefined}><Status loading={!state.value && !state.error} pending={state.pending} error={state.error} />{state.settings && <><p className="settings-description">{words('sharedAttachmentFolder')}</p><SavedText label={words('attachmentFolder')} value={state.settings.attachmentFolder} disabled={state.pending} onSave={value => state.set('attachmentFolder', value.trim())} /><p className="assistant-instruction-path">{state.settings.attachmentFolder || '.valley/plugins/data/assistant/chats/<chat>/attachments'}</p></>}</div>
 }
 
 export const Storage = ({ path = '.valley/plugins/data/assistant' }: { path?: string }) => <Row title={words('storage')} description={path}><Button variant="ghost" onClick={() => api.files.revealInFinder(path)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{words('openFolder')}</span></Button></Row>

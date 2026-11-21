@@ -33,3 +33,15 @@ it('keeps the release archive within its lock budget and ships no native executa
   }
   expect(release, `release archive ~${(release / MiB).toFixed(1)} MiB`).toBeLessThanOrEqual(releaseBudget)
 }, 180000)
+
+it('ships no external document converter: no setting, string or code path names MarkItDown', () => {
+  const shipped = [...releaseFiles().filter(file => /\.(js|json|md|css|svg)$/.test(file)), 'README.md', 'AGENTS.md', ...fs.readdirSync(path.join(root, 'locales')).map(name => `locales/${name}`)]
+  const walk = (directory: string): string[] => fs.readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? walk(`${directory}/${entry.name}`) : [`${directory}/${entry.name}`])
+  for (const file of [...shipped, ...walk('src').filter(name => !name.startsWith('src/wasm/patches/'))]) {
+    if (file.startsWith('src/wasm/target/')) continue
+    const text = fs.readFileSync(path.join(root, file), 'utf8')
+    expect(/markitdown|attachmentParser|nativeTools|toolbox/i.test(text), `${file} still names the external converter`).toBe(false)
+  }
+  const config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')) as { permissions: Record<string, unknown> }
+  expect(config.permissions.nativeTools).toBeUndefined()
+}, 60000)

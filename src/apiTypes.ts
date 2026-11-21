@@ -157,16 +157,6 @@ export interface AiDriver {
   /** Subscribe to streamed run chunks; returns an unsubscribe fn. */
   onStream(cb: (event: AiStreamEvent) => void): () => void
   /** Token/cost usage aggregates (metered in main, stored encrypted outside the realm). */
-  /**
-   * Turn an inbound file into text the agent can act on. `parser` is `'markitdown'`
-   * (Toolbox extraction/OCR) or a `'<provider>:<model>'` vision model; audio always
-   * uses OpenAI Whisper. Returns the extracted/transcribed text.
-   */
-  ingestAttachment(request: {
-    path: string
-    kind: 'image' | 'pdf' | 'audio' | 'file'
-    parser?: string
-  }): Promise<DriverResult & { data?: { text: string } }>
 }
 
 /** `DriverResult` whose `data` carries the available channels + their status. */
@@ -209,8 +199,6 @@ export interface ChannelDriver {
       commands?: CustomCommand[] | null
       /** Realm-relative path to a markdown system-prompt file (`null` clears it). */
       instructionsPath?: string | null
-      /** Inbound-attachment parser for this connection (`null` clears it). */
-      attachmentParser?: string | null
       phoneNumberId?: string | null
       graphVersion?: string | null
       webhookPort?: number | null

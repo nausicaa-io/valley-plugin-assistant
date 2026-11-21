@@ -41,7 +41,6 @@ export interface ChatFile {
   projectId?: string
   model?: AiChatThread['model']
   reasoningEffort?: AiChatThread['reasoningEffort']
-  attachmentParser?: string
   profileId?: string
   source?: AiChatSource
   channelId?: string
@@ -78,7 +77,7 @@ export interface ToolExecution { id: string; signature: string; state: 'PENDING'
 export interface PlanReservation { id: string; revision: number; conversationId: string; status: 'draft'; createdAt: number }
 export type PlanRecord = SavedPlan | PlanReservation
 export interface PlanApproval { planId: string; revision: number; artifactHash: string; instructionSnapshotId: string; actor: string; approvedAt: number }
-export interface Extraction { id: string; state: 'RUNNING' | 'COMPLETED' | 'UNKNOWN'; result?: { warnings?: string[]; nextPage?: number }; error?: string }
+export interface Extraction { id: string; state: 'RUNNING' | 'COMPLETED' | 'UNKNOWN'; result?: { warnings?: string[]; nextPage?: number; nextOffset?: number | null; total?: number; images?: import('../../types').AiImageRef[] }; error?: string }
 /** A file the chat owns: in its `attachments/` folder, or in its folder of the configured attachment folder. */
 export interface ChatAttachment { id: string; path: string; fileName: string; mime: string; kind: InboundAttachment['kind']; sha256: string; createdAt: number; state: 'ready' | 'removed' }
 
@@ -130,7 +129,7 @@ function messagePreview(messages: readonly AiMessage[]): string {
 }
 
 /** The settings a chat keeps in `chat.json`; a change raises `configurationRevision`. */
-export const CHAT_SETTING_KEYS = ['model', 'reasoningEffort', 'profileId', 'attachmentParser', 'commands'] as const
+export const CHAT_SETTING_KEYS = ['model', 'reasoningEffort', 'profileId', 'commands'] as const
 export type ChatSettings = Pick<AiChatThread, typeof CHAT_SETTING_KEYS[number]>
 /** The set settings of a chat or thread, in a fixed order (an unset model counts as no model). */
 export function chatSettingsOf(value: Partial<AiChatThread> | Partial<ChatFile>): ChatSettings {

@@ -33,14 +33,14 @@ export async function readConversation(api: ValleyPluginApi, id: string): Promis
 
 function chatPatch(raw: unknown): Partial<AiChatThread> {
   const values = object(raw)
-  if (!Object.keys(values).length || Object.keys(values).some((key) => !['title', 'pinned', 'model', 'profileId', 'attachmentParser', 'commands'].includes(key))) throw invalid(uiText('assistant.error.editableProperties'))
+  if (!Object.keys(values).length || Object.keys(values).some((key) => !['title', 'pinned', 'model', 'profileId', 'commands'].includes(key))) throw invalid(uiText('assistant.error.editableProperties'))
   const patch: Partial<AiChatThread> = {}
   if ('title' in values) patch.title = text(values.title, 'title')
   if ('pinned' in values) {
     if (typeof values.pinned !== 'boolean') throw invalid(uiText('assistant.error.pinnedBoolean'))
     patch.pinned = values.pinned
   }
-  for (const key of ['profileId', 'attachmentParser'] as const) if (key in values) {
+  for (const key of ['profileId'] as const) if (key in values) {
     if (typeof values[key] !== 'string' && values[key] !== null) throw invalid(uiText('assistant.error.nullableString', { field: key }))
     patch[key] = typeof values[key] === 'string' && values[key] ? values[key] : undefined
   }
@@ -101,7 +101,7 @@ export function registerAssistantCommands(api: ValleyPluginApi): () => void {
   const save = (thread: AiChatThread): Promise<void> => saveConversation(api, thread)
   const update = (id: string, patch: Partial<AiChatThread>) => updateConversation(api, id, patch)
   const idInput = { schema: schema({ id: stringSchema }, ['id']), parse: (raw: unknown) => ({ id: text(object(raw).id, 'id') }), fromCli: (args: string[]) => ({ id: args[0] }) }
-  const patchSchema = schema({ title: stringSchema, pinned: { type: 'boolean' }, model: { anyOf: [{ type: 'null' }, schema({ provider: stringSchema, model: stringSchema, connectionId: stringSchema }, ['provider', 'model'])] }, profileId: { type: ['string', 'null'] }, attachmentParser: { type: ['string', 'null'] }, commands: { type: 'array', items: schema({ name: stringSchema, prompt: stringSchema, description: { type: 'string' } }, ['name', 'prompt']) } })
+  const patchSchema = schema({ title: stringSchema, pinned: { type: 'boolean' }, model: { anyOf: [{ type: 'null' }, schema({ provider: stringSchema, model: stringSchema, connectionId: stringSchema }, ['provider', 'model'])] }, profileId: { type: ['string', 'null'] }, commands: { type: 'array', items: schema({ name: stringSchema, prompt: stringSchema, description: { type: 'string' } }, ['name', 'prompt']) } })
   const offs = [
     commandRegistrar(api)({
       id: 'providers-reload', outputSchema: assistantResults['providers-reload'],

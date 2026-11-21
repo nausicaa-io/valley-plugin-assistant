@@ -46,7 +46,6 @@ const channelConfigPatch: z.ZodType<ChannelConfigPatch> = z.object({
     blocked: z.array(z.string()).optional()
   }).nullable().optional(),
   commands: z.array(z.object({ name: z.string(), description: z.string().optional(), prompt: z.string() })).nullable().optional(),
-  attachmentParser: z.string().nullable().optional(),
   phoneNumberId: z.string().nullable().optional(),
   graphVersion: z.string().nullable().optional(),
   webhookPort: z.number().nullable().optional(),

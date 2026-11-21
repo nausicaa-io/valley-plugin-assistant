@@ -2356,7 +2356,7 @@
                     "defaultModel": {
                       "type": "string"
                     },
-                    "attachmentParser": {
+                    "imageReader": {
                       "type": "string"
                     },
                     "attachmentFolder": {
@@ -2427,7 +2427,7 @@
                     "automaticChatNaming",
                     "defaultProfileId",
                     "defaultModel",
-                    "attachmentParser",
+                    "imageReader",
                     "attachmentFolder",
                     "importMaxBytes",
                     "commandReporting",
@@ -2499,7 +2499,7 @@
                       "type": "string",
                       "maxLength": 512
                     },
-                    "attachmentParser": {
+                    "imageReader": {
                       "type": "string",
                       "maxLength": 512
                     },
@@ -2576,7 +2576,7 @@
                     "defaultModel": {
                       "type": "string"
                     },
-                    "attachmentParser": {
+                    "imageReader": {
                       "type": "string"
                     },
                     "attachmentFolder": {
@@ -2647,7 +2647,7 @@
                     "automaticChatNaming",
                     "defaultProfileId",
                     "defaultModel",
-                    "attachmentParser",
+                    "imageReader",
                     "attachmentFolder",
                     "importMaxBytes",
                     "commandReporting",
@@ -2799,7 +2799,7 @@
                     "defaultModel": {
                       "type": "string"
                     },
-                    "attachmentParser": {
+                    "imageReader": {
                       "type": "string"
                     },
                     "attachmentFolder": {
@@ -2870,7 +2870,7 @@
                     "automaticChatNaming",
                     "defaultProfileId",
                     "defaultModel",
-                    "attachmentParser",
+                    "imageReader",
                     "attachmentFolder",
                     "importMaxBytes",
                     "commandReporting",
@@ -3422,10 +3422,6 @@
                         "max"
                       ]
                     },
-                    "attachmentParser": {
-                      "type": "string",
-                      "maxLength": 512
-                    },
                     "commands": {
                       "type": "array",
                       "items": {
@@ -3556,10 +3552,6 @@
                         "max"
                       ]
                     },
-                    "attachmentParser": {
-                      "type": "string",
-                      "maxLength": 512
-                    },
                     "commands": {
                       "type": "array",
                       "items": {
@@ -3666,10 +3658,6 @@
                         "xhigh",
                         "max"
                       ]
-                    },
-                    "attachmentParser": {
-                      "type": "string",
-                      "maxLength": 512
                     },
                     "commands": {
                       "type": "array",
@@ -5054,10 +5042,6 @@
                         },
                         "maxItems": 100
                       },
-                      "attachmentParser": {
-                        "type": "string",
-                        "maxLength": 512
-                      },
                       "phoneNumberId": {
                         "type": "string",
                         "maxLength": 256
@@ -5387,10 +5371,6 @@
                         },
                         "maxItems": 100
                       },
-                      "attachmentParser": {
-                        "type": "string",
-                        "maxLength": 512
-                      },
                       "phoneNumberId": {
                         "type": "string",
                         "maxLength": 256
@@ -5701,10 +5681,6 @@
                           "additionalProperties": false
                         },
                         "maxItems": 100
-                      },
-                      "attachmentParser": {
-                        "type": "string",
-                        "maxLength": 512
                       },
                       "phoneNumberId": {
                         "type": "string",
@@ -9375,7 +9351,28 @@
       "idle": {
         "stopAfterMs": 600000
       }
-    }
+    },
+    "backgroundOperations": [
+      "reader.run"
+    ],
+    "wasm": [
+      {
+        "id": "reader",
+        "path": "runtime/assets/reader.wasm",
+        "sha256": "5d5afd83234f46133d53ae5e12cf839862e6ab3ff16912548e08965fb6a6a7df",
+        "target": "backend",
+        "memoryPagesMax": 1024,
+        "exports": [
+          "reader_document",
+          "reader_image_open",
+          "reader_image_encode",
+          "reader_pixels_begin",
+          "reader_pixels_rows",
+          "reader_pixels_end",
+          "reader_reset"
+        ]
+      }
+    ]
   },
   "assets": "runtime/assets",
   "permissions": {
@@ -9406,9 +9403,6 @@
       ],
       "datasets": true
     },
-    "nativeTools": [
-      "markitdown"
-    ],
     "incomingHttp": {
       "ports": [
         8787

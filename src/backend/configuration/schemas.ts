@@ -8,7 +8,6 @@ export const conversationSettingsSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   model: modelSchema.nullable().optional(), profileId: z.string().max(256).optional(),
   reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
-  attachmentParser: z.string().max(512).optional(),
   commands: z.array(commandSchema).max(100).optional(),
   includes: includesSchema,
 }).strict()
