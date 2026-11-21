@@ -236,6 +236,7 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
 
   async function backoffSleep(): Promise<void> {
     await new Promise<void>(resolve => {
+      // valley-plugin: timeout of the poll backoff while a Telegram channel is on (the backend keep-alive holds: Messaging channel on)
       const timer = setTimeout(() => { wakeBackoff = undefined; resolve() }, backoff)
       wakeBackoff = () => { clearTimeout(timer); wakeBackoff = undefined; resolve() }
     })
@@ -248,6 +249,7 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
       const current = ctx
       const controller = new AbortController()
       polling = controller
+      // valley-plugin: timeout of one long-poll request while a Telegram channel is on, cleared when the request settles
       const abortTimer = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS)
       try {
         const res = await telegramFetch(

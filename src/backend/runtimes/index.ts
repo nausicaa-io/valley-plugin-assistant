@@ -64,6 +64,7 @@ export async function runTurn(input: TurnInput, context: PluginBackendOperationC
   context.cancellation.addEventListener('abort', cancelled, { once: true })
   if (context.cancellation.aborted) cancelled()
   const release = trackProcessScope(input.chatId, cancelled)
+  // valley-plugin: timeout of the turn limit (15 min) while the turn runs, cleared when it ends
   const timer = setTimeout(() => stop(Object.assign(new Error('The turn ran longer than its time limit and was stopped.'), { code: 'TURN_TIMEOUT' })), input.timeoutMs ?? TURN_TIMEOUT_MS)
   const root = { runId: input.runId, callId: input.runId, name: TURN_ACTIVITY, state: 'running' as const, timestamp: Date.now(), arguments: { model: request.model } }
   const system = request.messages.filter(message => message.role === 'system')

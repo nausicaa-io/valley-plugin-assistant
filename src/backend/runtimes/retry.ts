@@ -25,6 +25,7 @@ export function sleep(ms: number, cancellation: ValleyCancellation): Promise<voi
     if (cancellation.aborted) { reject(new Error('Model request cancelled')); return }
     const done = () => { cancellation.removeEventListener('abort', cancelled); resolve() }
     const cancelled = () => { clearTimeout(timer); reject(new Error('Model request cancelled')) }
+    // valley-plugin: timeout of a retry backoff while its turn waits to retry; aborting the turn clears it
     const timer = setTimeout(done, ms)
     cancellation.addEventListener('abort', cancelled, { once: true })
   })

@@ -57,6 +57,7 @@ export async function listConnections(_root: string, api: ConfigurationApi = bac
     try {
       const models = await Promise.race([
         ai.models({ provider: connection.provider, connectionId: connection.id, requestId }),
+        // valley-plugin: timeout of one local model discovery call (3 s), cleared when it settles
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Local model discovery timed out')), 3000) })
       ])
       return { ...connection, models, configured: models.length > 0 }

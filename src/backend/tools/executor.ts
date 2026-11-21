@@ -68,6 +68,7 @@ export class ToolExecutor {
       const cancel = () => stop('INTERRUPTED', 'The operation was interrupted. Inspect any pending effect before retrying.')
       context.operation.cancellation.addEventListener('abort', cancel, { once: true })
       if (context.operation.cancellation.aborted) cancel()
+      // valley-plugin: timeout of one tool call (its declared budget, at most 5 min), cleared when the call settles
       const timer = setTimeout(() => stop('TIMEOUT', 'Tool execution timed out. Inspect any pending effect before retrying.'), Math.min(300000, Math.max(1, tool.timeoutMs)))
       const running = Promise.resolve().then(() => { context.operation.cancellation.throwIfAborted(); return tool.execute(parsed.data, { ...context, operation: { ...context.operation, cancellation: valleyCancellationOf(controller) } }) })
       settlement = running.then(output => ({ success: true, value: tool.output.parse(output) }) as ToolResult).catch(error => {

@@ -218,6 +218,7 @@ export class TrajectoryRecorder implements ModelTrace {
   /** Waits for queued writes, at most `timeoutMs`; never rejects. */
   async flush(timeoutMs = 2000): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
+    // valley-plugin: timeout bounding the trajectory flush at the end of a turn, cleared when it settles
     await Promise.race([this.chain, new Promise<void>(resolve => { timer = setTimeout(resolve, timeoutMs) })])
     clearTimeout(timer)
   }

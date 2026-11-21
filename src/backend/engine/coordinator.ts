@@ -392,6 +392,7 @@ export class SessionCoordinator {
   // A durable write that stops answering must not hold the conversation: the caller gets a plain error after a bound while the write keeps its place in order.
   private bounded<T>(work: Promise<T>, message: string): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
+    // valley-plugin: timeout bounding one conversation save, cleared when the write settles
     const stall = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new StalledSave(message)), this.saveTimeoutMs) })
     void work.catch(() => {})
     return Promise.race([work, stall]).finally(() => clearTimeout(timer))

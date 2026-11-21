@@ -35,6 +35,7 @@ export async function admitTurn<T>(work: (admission: TurnAdmission) => Promise<T
   const arm = (name: string) => {
     clearTimeout(timer)
     stage = name; deadline = performance.now() + 10000
+    // valley-plugin: timeout of a turn's admission step (10 s without progress), cleared when the step ends
     timer = setTimeout(() => stop(expired()), 10000)
   }
   const abort = () => stop(new Error('Conversation admission cancelled'))
@@ -60,7 +61,9 @@ export async function runResponsiveTurn(controls: RunControls, work: (controls: 
   const overdue = () => timeout > 0 && performance.now() >= deadline
   const arm = () => {
     armedAt = performance.now(); deadline = armedAt + timeout; clearTimeout(timer); clearTimeout(short); shortElapsed = false; capped = false
+    // valley-plugin: timeout of a running turn's stage deadline, re-armed on progress and cleared when the turn ends
     if (!finished && !controller.signal.aborted && timeout) timer = setTimeout(expire, timeout)
+    // valley-plugin: timeout of the 10 s progress check inside a longer stage, cleared with the stage deadline
     if (!finished && !controller.signal.aborted && timeout > 10000) short = setTimeout(() => { shortElapsed = true; if (capped) expire() }, 10000)
   }
   const abort = () => stop(new Error('Conversation cancelled'))

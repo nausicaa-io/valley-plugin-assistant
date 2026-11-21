@@ -36,6 +36,7 @@ export async function generateChatName(root: string, chatId: string, model?: AiM
   try {
     const response = await Promise.race([
       api.ai.complete(providerRequest({ provider: model.provider, connectionId: model.connectionId, model: model.model, requestId, messages: [{ role: 'system', content: instructions.text }, { role: 'user', content: `Name the conversation described by this source data:\n${JSON.stringify({ request: content })}` }], maxTokens: 512, temperature: 0.2, origin: 'harness', operation: 'assistant.chat-name', conversationId: chatId })),
+      // valley-plugin: timeout of one chat-naming request after a turn (30 s), cleared when it settles
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Automatic chat naming timed out')), 30000) }),
     ])
     const title = normalizeGeneratedTitle(response.text)

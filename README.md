@@ -219,4 +219,4 @@ Workflow output collections are explicit: `listChats` → `$.chats`, `readChat` 
 
 ## When the backend runs
 
-The Assistant backend starts on first use. While a messaging channel is enabled (Telegram long-poll, WhatsApp webhook) or a turn runs it holds a keep-alive, so Valley keeps it running and starts it at the next launch; otherwise it stops after ten idle minutes. The chat search index is reconciled on the first call after a start.
+The Assistant backend starts on first use. While a messaging channel is enabled (Telegram long-poll, WhatsApp webhook) or a turn runs it holds a keep-alive, so Valley keeps it running and starts it at the next launch; otherwise it stops after ten idle minutes. The chat search index is reconciled on the first call after a start. Every timer of the backend is a timeout or interval bound to a call, a turn or an enabled channel, and says so in a `valley-plugin:` comment (`tests/backendLifetime.test.ts`); the slash menu and the fence report reach the backend only from a mounted chat page, never at launch.
