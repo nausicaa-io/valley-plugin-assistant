@@ -158,6 +158,9 @@ describe('Assistant package persistence', () => {
     try {
       const command = (name: string) => rpc.handleOperation.mock.calls.find(([method]) => method === name)![1]
       const read = (name: string) => rpc.handle.mock.calls.find(([method]) => method === name)![1]
+      // Ratings were removed (21 Nov): no backend method reads or writes them.
+      expect(rpc.handle.mock.calls.filter(([method]) => String(method).startsWith('ratings.'))).toEqual([])
+      expect(rpc.handle.mock.calls.some(([method]) => method === 'session.compactions')).toBe(true)
       const result = Promise.resolve(command('command.session.submit')({ id: 'wire-turn', conversationId: id, text: 'Create one note' }, operation()))
       await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
       expect(wire(await command('command.session.snapshot')({ conversationId: id }, operation()))).toMatchObject({ state: 'INFERRING', streamingText: 'Note created' })

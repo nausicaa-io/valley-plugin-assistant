@@ -92,6 +92,18 @@ describe('in-backend turn loop', () => {
     expect(requests).toHaveLength(1)
   })
 
+  it('announces a retry with its attempt, limit and start time, and clears it when the attempt runs', async () => {
+    script = (_request, index) => { if (index === 0) throw Object.assign(new Error('busy'), { code: 'PROVIDER_BUSY' }); return { text: 'Moss', toolCalls: [] } }
+    const turn = hooks(), notices: unknown[] = []
+    const before = Date.now()
+    await runTurn({ runId: crypto.randomUUID(), chatId: 'fern', request: request() }, context(), { ...turn.value, retry: notice => { notices.push(notice) } })
+    expect(notices).toHaveLength(2)
+    expect(notices[0]).toMatchObject({ attempt: 1, max: 2, reason: 'PROVIDER_BUSY' })
+    expect((notices[0] as { until: number }).until).toBeGreaterThanOrEqual(before)
+    expect(notices[1]).toBeUndefined()
+    expect(turn.messages().at(-1)).toMatchObject({ content: 'Moss' })
+  })
+
   it('ends the turn after a tool that saved its own reply and skips the rest of that step', async () => {
     const runId = crypto.randomUUID()
     script = () => ({ text: '', toolCalls: [call('ask'), call('later')] })

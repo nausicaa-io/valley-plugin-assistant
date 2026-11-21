@@ -15,7 +15,8 @@ export const openingFallback = 'Working on it.'
 /** A failed turn ends with a plain reply saying so, in the app and on Telegram and WhatsApp, so a failure is never silent. */
 export function failureReply(runId: string | null, error: unknown): AiMessage {
   const raw = String(error)
-  return { id: `failure:${runId ?? crypto.randomUUID()}`, role: 'assistant', content: `This request failed and did not finish: ${raw.replace(/^Error:\s*/, '')}`, failure: raw, error: true, ts: Date.now() }
+  const code = (error as { code?: unknown } | null)?.code
+  return { id: `failure:${runId ?? crypto.randomUUID()}`, role: 'assistant', content: `This request failed and did not finish: ${raw.replace(/^Error:\s*/, '')}`, failure: raw, ...(typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,}$/.test(code) ? { failureCode: code } : {}), error: true, ts: Date.now() }
 }
 
 type Send = (input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent }) => Promise<unknown>

@@ -8,7 +8,7 @@ import type { AiChatThread } from '../src/types'
 
 
 
-import { CHAT_PAGE_SIZE, clearChat, listChatPage, rateMessage, readRatings } from '../src/backend/threads'
+import { CHAT_PAGE_SIZE, listChatPage } from '../src/backend/threads'
 import {
   deleteChat,
   ensureScaffold,
@@ -116,23 +116,6 @@ describe('assistant store', () => {
     expect(await readChat(root, 'chat-1')).toBeNull()
   })
 
-  it('keeps one rating per reply beside the chat, never in its thread, and drops them on clear', async () => {
-    const thread: AiChatThread = { id: 'rated-chat', title: 'Ferns', createdAt: 1, updatedAt: 2, messages: [{ id: 'u1', role: 'user', content: 'Name a fern' }, { id: 'a1', role: 'assistant', content: 'Bracken' }, { id: 'a2', role: 'assistant', content: 'Maidenhair' }] }
-    await saveChat(root, thread)
-    expect(await readRatings(root, 'rated-chat')).toEqual({})
-    expect(await rateMessage(root, 'rated-chat', 'a1', 'up')).toEqual({ a1: 'up' })
-    expect(await rateMessage(root, 'rated-chat', 'a1', 'down')).toEqual({ a1: 'down' })
-    await rateMessage(root, 'rated-chat', 'a2', 'up')
-    expect(await rateMessage(root, 'rated-chat', 'a2', null)).toEqual({ a1: 'down' })
-    expect(await readRatings(root, 'rated-chat')).toEqual({ a1: 'down' })
-    const dir = join(root, '.valley', 'plugins', 'data', 'assistant', 'chats', 'rated-chat')
-    expect(JSON.parse(await fs.readFile(join(dir, 'chat.json'), 'utf8')).ratings).toEqual({ a1: 'down' })
-    expect(await fs.readFile(join(dir, 'events.jsonl'), 'utf8')).not.toContain('down')
-    expect((await readChat(root, 'rated-chat'))?.messages.map(message => Object.keys(message).sort())).toEqual([['content', 'id', 'role'], ['content', 'id', 'role'], ['content', 'id', 'role']])
-    await clearChat(root, 'rated-chat')
-    expect(await readRatings(root, 'rated-chat')).toEqual({})
-    await expect(rateMessage(root, 'missing-chat', 'a1', 'up')).rejects.toThrow()
-  })
 
   it('refuses an unsafe chat id', async () => {
     await expect(saveChat(root, { id: '../escape', title: 'x', createdAt: 1, updatedAt: 1, messages: [] })).rejects.toThrow()

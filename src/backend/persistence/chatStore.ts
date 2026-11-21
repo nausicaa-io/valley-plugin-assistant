@@ -55,7 +55,6 @@ export interface ChatFile {
   /** Remembered approval choices for this chat; they can only narrow the global policy. */
   guardOverrides?: GuardOverrides
   /** Thumbs on assistant replies by message id; never part of a model request. */
-  ratings?: Record<string, 'up' | 'down'>
 }
 
 /** The live run (`run.json`): what crash recovery needs. Streaming text is never here. */
@@ -95,7 +94,7 @@ export type CompactionEvent =
   | { id: string; stage: 'end'; outcome: 'completed' | 'failed' | 'cancelled'; contextTokens: number | null; userTurns: number; error?: string }
   | { id: string; stage: 'reset' }
 /** What the UI's compaction marker needs about one compaction, folded from its events. */
-export interface CompactionRecord { id: string; reason: 'threshold' | 'manual'; startedAt: number; endedAt?: number; outcome?: 'completed' | 'failed' | 'cancelled'; contextBefore: number | null; contextAfter?: number | null; trimmed: number; summarized: number; keepFromId?: string; error?: string }
+export interface CompactionRecord { id: string; reason: 'threshold' | 'manual'; startedAt: number; endedAt?: number; outcome?: 'completed' | 'failed' | 'cancelled'; contextBefore: number | null; contextAfter?: number | null; trimmed: number; summarized: number; keepFromId?: string; summary?: string; error?: string }
 export interface ChatError { source: 'compaction'; id: string; message: string }
 
 export type ChatEvent =
@@ -153,20 +152,20 @@ export function chatFileOf(thread: AiChatThread): ChatFile {
  * and the open question comes from `run.json`.
  */
 export function threadOf(meta: ChatFile, messages: AiMessage[], run?: Pick<ChatRun, 'question'> | null): AiChatThread {
-  const { preview: _preview, messageCount: _count, guardOverrides: _overrides, ratings: _ratings, ...thread } = meta as ChatFile & { question?: unknown }
+  const { preview: _preview, messageCount: _count, guardOverrides: _overrides, ...thread } = meta as ChatFile & { question?: unknown }
   delete (thread as { question?: unknown }).question
   return { ...structuredClone(thread), commands: meta.commands?.length ? structuredClone(meta.commands) : undefined, instructionsPath: chatInstructionsNote(meta.id), ...(run?.question ? { question: structuredClone(run.question) } : {}), messages } as AiChatThread
 }
 
 /**
  * The chat file to write when `next` replaces `prior`: a manual title, or a generated one at least as new, is kept; another
- * title change from a client counts as manual; the fields only the chat file holds (guard overrides, ratings) stay; the
+ * title change from a client counts as manual; the fields only the chat file holds (guard overrides) stay; the
  * settings change only with a newer `configurationRevision` (see `saveChat`), so a running turn's older copy of the chat
  * never undoes a model or effort the user picked meanwhile.
  */
 export function mergeChatFile(prior: ChatFile | null, next: ChatFile): ChatFile {
   if (!prior) return next
-  const merged: ChatFile = { ...next, guardOverrides: prior.guardOverrides, ratings: prior.ratings }
+  const merged: ChatFile = { ...next, guardOverrides: prior.guardOverrides }
   if ((next.configurationRevision ?? 0) <= (prior.configurationRevision ?? 0)) {
     for (const key of CHAT_SETTING_KEYS) delete merged[key]
     Object.assign(merged, chatSettingsOf(prior), { model: prior.model ?? null, configurationRevision: prior.configurationRevision, configurationHash: prior.configurationHash })
@@ -225,7 +224,7 @@ export class ChatLog {
     switch (event.stage) {
       case 'start': state.records.push({ id: event.id, reason: event.reason, startedAt: at, contextBefore: event.contextTokens, trimmed: 0, summarized: 0 }); if (state.records.length > 100) state.records.shift(); return
       case 'trim': for (const id of event.messageIds) state.trimmed.add(id); if (record) record.trimmed += event.messageIds.length; return
-      case 'summary': state.summary = { id: event.id, keepFromId: event.keepFromId, text: event.summary }; if (record) Object.assign(record, { summarized: event.summarized, keepFromId: event.keepFromId }); return
+      case 'summary': state.summary = { id: event.id, keepFromId: event.keepFromId, text: event.summary }; if (record) Object.assign(record, { summarized: event.summarized, keepFromId: event.keepFromId, summary: event.summary }); return
       case 'end':
         state.failedAtTurns = event.outcome === 'failed' ? event.userTurns : null
         if (record) Object.assign(record, { endedAt: at, outcome: event.outcome, contextAfter: event.contextTokens, ...(event.error ? { error: event.error } : {}) })

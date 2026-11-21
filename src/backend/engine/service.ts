@@ -708,6 +708,7 @@ export class AssistantRuntime {
           return JSON.stringify({ ...result, ...(target ? { target, reporting: settings.commandReporting === 'context' ? target.kind === 'REALM' ? 'descriptive' : 'concise' : settings.commandReporting } : {}) })
         },
         trajectory,
+        retry: notice => { events = events.then(() => controls.retry?.(notice)); void events.catch(() => controller.abort()) },
         prepare: async request => {
           progress.stage('preparing model context')
           await events

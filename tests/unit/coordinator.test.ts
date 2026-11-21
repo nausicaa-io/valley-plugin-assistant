@@ -61,6 +61,28 @@ describe('durable session coordinator', () => {
       expect(restored.snapshot(input.conversationId)?.queue[0]?.id).toBe(input.id)
     } finally { await restored.close() }
   })
+  it('publishes a retry notice without saving it and clears it when the reply arrives', async () => {
+    const store = memoryStore(), publish = vi.fn()
+    let release!: () => void, controlsOf!: Parameters<CoordinatorPorts['run']>[2]
+    const coordinator = new SessionCoordinator(store, { publish, project: async () => {}, run: async (_session, _turn, controls) => {
+      controlsOf = controls
+      await controls.state('INFERRING')
+      await controls.retry!({ attempt: 1, max: 2, until: 5000, reason: 'PROVIDER_BUSY' })
+      await new Promise<void>(resolve => { release = resolve })
+      await controls.message({ id: 'reply', role: 'assistant', content: 'Moss', ts: 1 })
+    } })
+    await coordinator.enqueue(submission('retry'))
+    await until(() => Boolean(release) && coordinator.snapshot('retry')?.retry !== undefined)
+    expect(coordinator.snapshot('retry')?.retry).toEqual({ attempt: 1, max: 2, until: 5000, reason: 'PROVIDER_BUSY' })
+    assertCommandOutput('command.session.snapshot', {}, coordinator.snapshot('retry'))
+    expect(publish.mock.calls.some(([session, event]) => event.type === 'retry' && session.retry?.attempt === 1 && session.thread === undefined)).toBe(true)
+    expect(JSON.stringify(await durable(store, 'retry'))).not.toContain('PROVIDER_BUSY')
+    release()
+    await until(() => coordinator.snapshot('retry')?.state === 'IDLE')
+    expect(coordinator.snapshot('retry')?.retry).toBeUndefined()
+    expect(controlsOf).toBeTruthy()
+    await coordinator.close()
+  })
   it('streams separate conversations simultaneously and stops only the selected conversation', async () => {
     const controlsByChat = new Map<string, Parameters<CoordinatorPorts['run']>[2]>()
     let finishFern!: () => void

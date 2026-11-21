@@ -36,8 +36,12 @@ export interface SessionSnapshot {
   paused: boolean
   error: string | null
   context: ContextUsage | null
+  /** A model request that failed and is tried again: shown as the retry row while it waits; never saved. */
+  retry?: RetryNotice
   thread?: AiChatThread
 }
+/** Attempt `attempt` of `max` retries of a model request starts at `until` (epoch ms). */
+export interface RetryNotice { attempt: number; max: number; until: number; reason?: string }
 export interface SessionEvent {
   id: string
   conversationId: string

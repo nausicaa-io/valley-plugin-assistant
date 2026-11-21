@@ -9,7 +9,7 @@ import { listSkills, skillEntry, userSkillsNote } from './skills'
 import { installedPlugins, updateFences } from './fences'
 import { conversationMarkdown, exportFileName, transcriptMessages } from '../commands/transcript'
 import { configurationPath, relativeAssistantNote } from './configuration/markdown'
-import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, captureChat, chatRevision, restoreChat, readRatings, rateMessage } from './threads'
+import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, captureChat, chatRevision, restoreChat } from './threads'
 import { z } from 'zod'
 import { executeProjectCommand, stopProjectProcesses } from './projectExecution'
 import { projectRequest, resumeProjectCleanup } from './projects'
@@ -293,16 +293,6 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   // Reader calls get the 500 ms call budget of an operation; a caller outside one runs its reader work here (attachments/reader.ts).
   const offReader = workflow.operation(READER_OPERATION, (input, context) => runReaderJob(input, context))
   const offTrajectory = Object.entries(trajectoryHandlers(async id => (await readChat(REALM_ROOT, id))?.messages ?? [])).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
-  const ratingTarget = z.object({ conversationId: z.string().min(1).max(256) })
-  const offRatings = [
-    api.rpc.handle('ratings.read', input => accepted(() => readRatings(REALM_ROOT, ratingTarget.strict().parse(input).conversationId))),
-    api.rpc.handle('ratings.set', input => accepted(async () => {
-      const value = ratingTarget.extend({ messageId: z.string().min(1).max(256), rating: z.enum(['up', 'down']).nullable() }).strict().parse(input)
-      const ratings = await rateMessage(REALM_ROOT, value.conversationId, value.messageId, value.rating)
-      api.rpc.emit('ratings.changed', { conversationId: value.conversationId, ratings })
-      return ratings
-    }))
-  ]
   const disposers = Object.entries({ ai: aiDriver, channels: channelsDriver }).flatMap(([namespace, methods]) => Object.entries(methods).map(([name, method]) => {
     return api.rpc.handle(`${namespace}.${name}`, (input) => accepted(async () => {
     const parsed = method.schema.safeParse(input)
@@ -321,7 +311,6 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     closeBackend(api)
     offProjectOperations.forEach(dispose => dispose())
     offTrajectory.forEach(dispose => dispose())
-    offRatings.forEach(dispose => dispose())
     const processes = stopProjectProcesses()
     offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offReader(); disposers.forEach(dispose => dispose())
     const runs = cancelAllRuns()

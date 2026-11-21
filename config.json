@@ -447,6 +447,29 @@
                         }
                       ]
                     },
+                    "retry": {
+                      "type": "object",
+                      "properties": {
+                        "attempt": {
+                          "type": "number"
+                        },
+                        "max": {
+                          "type": "number"
+                        },
+                        "until": {
+                          "type": "number"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "attempt",
+                        "max",
+                        "until"
+                      ],
+                      "additionalProperties": false
+                    },
                     "thread": {
                       "type": "object",
                       "properties": {
@@ -936,6 +959,29 @@
                       "type": "null"
                     }
                   ]
+                },
+                "retry": {
+                  "type": "object",
+                  "properties": {
+                    "attempt": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    },
+                    "until": {
+                      "type": "number"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "attempt",
+                    "max",
+                    "until"
+                  ],
+                  "additionalProperties": false
                 },
                 "thread": {
                   "type": "object",
@@ -6249,6 +6295,29 @@
                                     }
                                   ]
                                 },
+                                "retry": {
+                                  "type": "object",
+                                  "properties": {
+                                    "attempt": {
+                                      "type": "number"
+                                    },
+                                    "max": {
+                                      "type": "number"
+                                    },
+                                    "until": {
+                                      "type": "number"
+                                    },
+                                    "reason": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "attempt",
+                                    "max",
+                                    "until"
+                                  ],
+                                  "additionalProperties": false
+                                },
                                 "thread": {
                                   "type": "object",
                                   "properties": {
@@ -6730,6 +6799,29 @@
                                 }
                               ]
                             },
+                            "retry": {
+                              "type": "object",
+                              "properties": {
+                                "attempt": {
+                                  "type": "number"
+                                },
+                                "max": {
+                                  "type": "number"
+                                },
+                                "until": {
+                                  "type": "number"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "attempt",
+                                "max",
+                                "until"
+                              ],
+                              "additionalProperties": false
+                            },
                             "thread": {
                               "type": "object",
                               "properties": {
@@ -7209,6 +7301,29 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "retry": {
+                          "type": "object",
+                          "properties": {
+                            "attempt": {
+                              "type": "number"
+                            },
+                            "max": {
+                              "type": "number"
+                            },
+                            "until": {
+                              "type": "number"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "attempt",
+                            "max",
+                            "until"
+                          ],
+                          "additionalProperties": false
                         },
                         "thread": {
                           "type": "object",
@@ -7694,6 +7809,29 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "retry": {
+                      "type": "object",
+                      "properties": {
+                        "attempt": {
+                          "type": "number"
+                        },
+                        "max": {
+                          "type": "number"
+                        },
+                        "until": {
+                          "type": "number"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "attempt",
+                        "max",
+                        "until"
+                      ],
+                      "additionalProperties": false
                     },
                     "thread": {
                       "type": "object",

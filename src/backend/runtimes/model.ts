@@ -1,6 +1,7 @@
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { AiChatRequest, AiMessage, AiStreamEvent, AiToolCall } from '../../types'
 import type { ModelStep, ModelTrace } from '../trajectory/recorder'
+import type { RetryNotice } from '../../contracts/execution'
 import { retryDelay, retryableModelFailure, sleep } from './retry'
 
 export function recoverInterruptedTools(messages: AiMessage[]): AiMessage[] {
@@ -53,6 +54,8 @@ export interface ModelStepInput {
   onText(text: string): void
   /** Provider output that counts as progress: non-empty text deltas and new tool calls. */
   onProgress?(event: AiStreamEvent): void
+  /** Called before a retry's backoff with the attempt about to run, and with `undefined` once it runs. */
+  onRetry?(notice: RetryNotice | undefined): void
   /** Called when the provider request starts or is retried under a new identity. */
   onRequest?(requestId: string): void
   prepare?(request: AiChatRequest): Promise<AiChatRequest>
@@ -82,7 +85,10 @@ export async function modelStep(input: ModelStepInput): Promise<AiMessage> {
       if (context.cancellation.aborted) throw error
       const streamed = (error as { streamed?: boolean }).streamed === true
       if (streamed || !retryableModelFailure(error) || attempt >= MODEL_RETRIES) throw error
-      await sleep(retryDelay(attempt), context.cancellation)
+      const delay = retryDelay(attempt)
+      const code = (error as { code?: unknown } | null)?.code
+      input.onRetry?.({ attempt: attempt + 1, max: MODEL_RETRIES, until: Date.now() + delay, ...(typeof code === 'string' ? { reason: code } : {}) })
+      try { await sleep(delay, context.cancellation) } finally { input.onRetry?.(undefined) }
     }
   }
 }

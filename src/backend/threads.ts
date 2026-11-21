@@ -242,7 +242,7 @@ export async function clearChat(realmRoot: string, id: string, api: OwnerApi = b
     // The cleared messages' full tool results go with them.
     for (const file of spilled) await store.files.remove(`${store.outputsDir(id)}/${file}`)
     clearTrajectoryCache(id, store)
-    const cleared = { ...meta, preview: '', messageCount: 0, ratings: undefined, updatedAt: Date.now() }
+    const cleared = { ...meta, preview: '', messageCount: 0, updatedAt: Date.now() }
     await store.writeMeta(id, cleared)
     await updateChatSearch(() => indexChat(threadOf(cleared, []), api), api)
   }, api)
@@ -305,7 +305,7 @@ export async function restoreChat(realmRoot: string, raw: unknown, expectedRevis
   }, api)
 }
 
-// ── Per-chat guard overrides and ratings (fields of chat.json) ────────────────
+// ── Per-chat guard overrides (a field of chat.json) ───────────────────────────
 // Remembered approval choices ("Always allow/ask/block here", in-app or remote channel) can only narrow the global policy
 // or pre-approve a globally pre-approvable `confirm`; the shared resolver enforces that and main re-enforces the ceiling.
 
@@ -321,25 +321,5 @@ export async function saveGuardOverrides(realmRoot: string, ref: { id: string } 
   return runExclusive(`chat:${ref.id}`, async () => {
     const meta = await existingChat(store, ref.id, api)
     await store.writeMeta(ref.id, { ...meta, guardOverrides: overrides })
-  }, api)
-}
-
-export type MessageRating = 'up' | 'down'
-export type MessageRatings = Record<string, MessageRating>
-
-export async function readRatings(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<MessageRatings> {
-  return { ...(await chatStore(api, realmRoot).meta(id))?.ratings }
-}
-
-/** Sets or clears (`null`) one message's rating and returns the chat's ratings. */
-export async function rateMessage(realmRoot: string, id: string, messageId: string, rating: MessageRating | null, api: OwnerApi = backendApi()): Promise<MessageRatings> {
-  const store = chatStore(api, realmRoot)
-  return runExclusive(`chat:${id}`, async () => {
-    const meta = await existingChat(store, id, api)
-    const ratings: MessageRatings = { ...meta.ratings }
-    if (rating) ratings[messageId] = rating
-    else delete ratings[messageId]
-    await store.writeMeta(id, { ...meta, ratings: Object.keys(ratings).length ? ratings : undefined })
-    return ratings
   }, api)
 }

@@ -7,6 +7,7 @@ import { appendActivity } from '../activity'
 import { assertChatWritable } from '../attachments'
 import { modelStep, recoverInterruptedTools } from './model'
 import type { TrajectoryRecorder } from '../trajectory/recorder'
+import type { RetryNotice } from '../../contracts/execution'
 
 /** The activity name of a turn's root row; the work timeline hangs every tool row of the turn under it. */
 export const TURN_ACTIVITY = 'turn'
@@ -35,6 +36,8 @@ export interface RuntimeHooks {
   usage?(request: AiChatRequest, inputTokens: number | undefined): void
   /** Turns an oversized tool result into the preview the model sees, storing the whole result (see context/spill.ts). */
   spill?(call: AiToolCall, content: string): Promise<{ content: string; spill?: AiMessage['spill'] }>
+  /** A model request waits to be tried again (`undefined` once the attempt runs). */
+  retry?(notice: RetryNotice | undefined): void
   trajectory?: TrajectoryRecorder
 }
 
@@ -85,6 +88,7 @@ export async function runTurn(input: TurnInput, context: PluginBackendOperationC
         onProgress: hooks.progress,
         prepare: hooks.prepare,
         onUsage: hooks.usage,
+        onRetry: hooks.retry,
         trace: hooks.trajectory
       }).catch(error => { throw stopReason ?? error })
       const settled: AiMessage = { ...message, activityRunId: input.runId, ...(message.toolCalls?.length ? { toolCalls: uniqueCallIds(message.toolCalls, [...history, ...turn]) } : {}) }

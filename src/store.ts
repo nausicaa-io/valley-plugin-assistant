@@ -86,6 +86,10 @@ export interface AssistantSnapshot {
   streamingText: string
   /** Phase of the active-thread run, for the thinking-label. */
   phase: 'thinking' | 'working'
+  /** A model request of the active thread's run waiting to be tried again (the transcript's retry row). */
+  retry: SessionSnapshot['retry'] | null
+  /** The turn the active thread's run is working on (its user message has this id once recorded). */
+  currentTurnId?: string
   lastModel: RouteResult | null
   /** The in-app approval card for the active thread, if one is pending. */
   pending: PermissionRequest | null
@@ -345,6 +349,8 @@ class AssistantStore {
       streaming: activeStreaming,
       streamingText: activeStreaming ? session?.streamingText ?? '' : '',
       phase: session?.state === 'EXECUTING_TOOLS' ? 'working' : 'thinking',
+      retry: sessionBusy ? session?.retry ?? null : null,
+      currentTurnId: sessionBusy ? session?.currentTurn?.id : undefined,
       lastModel: this.state.lastModel,
       pending,
       dangerous: this.state.config?.guard.dangerousMode ?? null,

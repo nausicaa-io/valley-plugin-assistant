@@ -2,7 +2,7 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 type OwnerApi = PluginBackendOperationContext['api']
 import type { AiChatThread, AiMessage } from '../../types'
 import type { ContextAnchor, ContextUsage } from '../../contracts/context'
-import type { QueuedTurn, SessionEvent, SessionSnapshot, SessionState, TurnSubmission } from '../../contracts/execution'
+import type { QueuedTurn, RetryNotice, SessionEvent, SessionSnapshot, SessionState, TurnSubmission } from '../../contracts/execution'
 import { chatFileOf, threadOf, type ChatEvent, type ChatRun, type ChatStore } from '../persistence/chatStore'
 import { assertTransition } from './stateMachine'
 import { transportValue } from '../transport'
@@ -17,6 +17,8 @@ export interface RunControls {
   state(state: SessionState, tool?: string): Promise<void>
   message(message: AiMessage): Promise<void>
   stream(text: string): Promise<void>
+  /** Shows (or with `undefined` clears) the retry row of a model request waiting to be tried again; never saved. */
+  retry?(notice: RetryNotice | undefined): Promise<void>
   /** Publishes and saves the context usage; `anchor` is the provider report later requests are metered from. */
   context(usage: ContextUsage, anchor?: ContextAnchor): Promise<void>
   update(change: (thread: AiChatThread) => void): Promise<void>
@@ -213,7 +215,8 @@ export class SessionCoordinator {
    * A streaming update is only published: streamed text stays in memory and is never written.
    */
   private async commit(session: SessionSnapshot, type: string, payload: unknown, effects: CommitEvents = [], api?: OwnerApi, publish = true): Promise<SessionEvent> {
-    const stream = type === 'stream'
+    // Streaming text and a retry notice change only what the view shows: published, never saved, no new revision.
+    const stream = type === 'stream' || type === 'retry'
     const event: SessionEvent = { id: crypto.randomUUID(), conversationId: session.conversationId, revision: stream ? session.revision : session.revision + 1, type, payload, createdAt: Date.now() }
     try {
       await this.hydrate(session, api)
@@ -459,9 +462,10 @@ export class SessionCoordinator {
         message: message => {
           const value = { ...message, id: message.id ?? crypto.randomUUID() }
           if (touchesEffects(value, session.thread!.messages)) active.untouched = false
-          return change('message', value, () => { if (!session.thread!.messages.some(item => item.id === value.id)) session.thread!.messages.push(value); session.streamingText = '' })
+          return change('message', value, () => { if (!session.thread!.messages.some(item => item.id === value.id)) session.thread!.messages.push(value); session.streamingText = ''; delete session.retry })
         },
-        stream: text => change('stream', {}, () => { session.streamingText = text }),
+        stream: text => change('stream', {}, () => { session.streamingText = text; delete session.retry }),
+        retry: notice => change('retry', {}, () => { if (notice) session.retry = notice; else delete session.retry }),
         context: (usage, anchor) => this.serial(id, async () => { session.context = usage; await this.commit(session, 'context', usage, anchor ? [{ type: 'anchor', anchor }] : [], api) }),
         update: update => change('conversation.updated', {}, () => update(session.thread!))
       })
@@ -485,6 +489,7 @@ export class SessionCoordinator {
         if (!active.steer && !active.controller.signal.aborted) session.thread?.messages.push(failureReply(session.runId, error))
         if (!active.steer && active.controller.signal.aborted) { const stopped = session.thread?.messages.find(message => message.role === 'user' && message.id === session.currentTurn?.id); if (stopped) stopped.stopped = true }
         session.streamingText = ''
+        delete session.retry
         session.state = active.steer ? 'QUEUED' : active.controller.signal.aborted ? 'INTERRUPTED' : 'FAILED'
         session.paused = !active.steer
         if (active.steer) session.currentTurn = undefined
