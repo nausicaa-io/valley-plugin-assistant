@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BUILTIN_COMMANDS, commandKey, completion, effortChoice, expandCommand, filterMenu, helpText, matchModel, menuEntries, parseCommand, resolveCommand, resolveCustomCommand, telegramMenu, telegramName, type SkillEntry } from '../src/commands/registry'
 import { APP_COMMANDS } from '../src/composer/appCommands'
+import { supportedEfforts } from '../src/models'
 import type { CustomCommand } from '../src/types'
 import { t } from '../src/backend/runtime'
 import en from '../locales/en.json'
@@ -101,5 +102,14 @@ describe('the command registry', () => {
     expect(effortChoice('MAX', ['low', 'high'])).toEqual({ kind: 'unsupported', levels: ['low', 'high'] })
     expect(effortChoice('default', [])).toEqual({ kind: 'default' })
     expect(effortChoice('', ['low'])).toEqual({ kind: 'missing', levels: ['low'] })
+  })
+
+  it('offers and accepts exactly the levels the selected model declares: DeepSeek V4.1 Flash declares low, high and max (21 Nov live test)', () => {
+    const connections = [{ id: 'deepseek', provider: 'deepseek', configured: true, models: [{ id: 'deepseek-flash' }] }] as never
+    const levels = supportedEfforts({ provider: 'deepseek', model: 'deepseek-flash', connectionId: 'deepseek' }, connections)
+    expect(levels).toEqual(['low', 'high', 'max'])
+    expect(effortChoice('max', levels)).toEqual({ kind: 'set', effort: 'max' })
+    expect(effortChoice('medium', levels)).toEqual({ kind: 'unsupported', levels })
+    expect(supportedEfforts({ provider: 'anthropic', model: 'claude-haiku-4-5', connectionId: 'anthropic' }, [{ id: 'anthropic', provider: 'anthropic', configured: true, models: [{ id: 'claude-haiku-4-5' }] }] as never)).toEqual([])
   })
 })
