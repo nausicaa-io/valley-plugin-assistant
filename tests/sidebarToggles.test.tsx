@@ -346,10 +346,14 @@ it.each([false, true])('keeps stopped feedback with its current turn (has work: 
   vi.spyOn(store, 'getSnapshot').mockReturnValue(snapshot)
   const { container } = render(<Page navigation={{ setController: vi.fn() }} />)
   await act(async () => { await Promise.resolve() })
+  // Stopped is a quiet tag in the footer of the stopped turn only, never above the composer or on the earlier turn.
   const status = screen.getByText('Stopped')
-  expect(status.closest(hasWork ? '.assistant-work-stopped' : '.assistant-message-content .assistant-msg.theirs')).toBeTruthy()
+  const turns = [...container.querySelectorAll('.assistant-turn')]
+  expect(status.closest('.assistant-turn-footer')).toBeTruthy()
+  expect(status.closest('.assistant-turn')).toBe(turns.at(-1))
+  expect(turns[0].querySelector('.assistant-stopped-tag')).toBeNull()
   expect(container.querySelector('.assistant-composer-dock')!.textContent).not.toContain('Stopped')
-  expect(container.querySelector('details')?.querySelector('.assistant-work-stopped')).toBeNull()
+  expect(Boolean(turns.at(-1)!.querySelector('.assistant-turn-control'))).toBe(hasWork)
 })
 
 
@@ -368,10 +372,12 @@ it('shows a stopped turn\'s partial text as an ordinary reply with Stopped besid
   vi.spyOn(store, 'getSnapshot').mockReturnValue({ ...store.getSnapshot(), stopped: true, activeBusy: false })
   const { container } = render(<Page navigation={{ setController: vi.fn() }} />)
   await act(async () => { await Promise.resolve() })
-  expect(screen.getByText('Stopped').closest('.assistant-work-stopped')).toBeTruthy()
-  // The partial text is a reply bubble; no error notice holds it (the mock's own missing-handler notice is unrelated).
-  expect([...container.querySelectorAll('.assistant-error-notice')].some(notice => notice.textContent?.includes('Unfurling'))).toBe(false)
-  expect([...container.querySelectorAll('.assistant-msg.theirs .assistant-bubble')].some(bubble => !bubble.classList.contains('assistant-stopped'))).toBe(true)
+  expect(screen.getByText('Stopped').closest('.assistant-turn-footer')).toBeTruthy()
+  // The partial text is an ordinary reply; no error notice or card holds it (the mock's own missing-handler notice is unrelated).
+  expect([...container.querySelectorAll('.assistant-error-notice, .assistant-error-card')].some(notice => notice.textContent?.includes('Unfurling'))).toBe(false)
+  expect([...container.querySelectorAll('.assistant-reply .markdown-body')].some(reply => reply.textContent?.includes('The Unfurling began at dawn'))).toBe(true)
+  // A stopped turn keeps its process open.
+  expect(container.querySelector('.assistant-turn-control')?.querySelector('button')).toHaveAttribute('aria-expanded', 'true')
 })
 
 it.each(['Telegram', 'WhatsApp'])('keeps %s compact without Recents and preserves date grouping and last-chat time', async name => {

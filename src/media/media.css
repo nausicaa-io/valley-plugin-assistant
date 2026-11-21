@@ -16,3 +16,14 @@
 .assistant-media-placeholder { display:flex; gap:8px; align-items:center; color:var(--text-secondary); }
 .assistant-media-placeholder svg { width:22px; height:22px; }
 .assistant-media-actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+.assistant-msg.mine .assistant-message-media { justify-content:flex-end; margin:0; gap:8px; }
+/* A file the user sent is a 240×64 card (28px glyph tile, name, type and size); a picture is a tile of its own proportions. */
+.assistant-media-card.is-file { flex-direction:row; align-items:center; gap:10px; min-width:240px; min-height:64px; max-width:min(320px,100%); padding:10px 12px; border-radius:8px; background:transparent; }
+.assistant-media-card.is-file > .assistant-media-placeholder { flex:0 0 28px; width:28px; height:28px; justify-content:center; border-radius:6px; background:var(--tint-gray-bg); color:var(--tint-gray-text); }
+.assistant-media-card.is-file > .assistant-media-placeholder svg { width:16px; height:16px; }
+.assistant-media-card.is-file figcaption { flex:1; gap:1px; }
+.assistant-media-card.is-file .assistant-media-name { font-size:var(--small-font-size); line-height:1.5; color:var(--title-color); }
+.assistant-media-card.is-file .assistant-media-actions { margin-top:2px; }
+.assistant-media-card.is-image { padding:0; gap:0; min-width:0; max-width:min(240px,100%); border-radius:8px; }
+.assistant-media-card.is-image > img { max-height:240px; border-radius:0; }
+.assistant-media-card.is-image figcaption { padding:6px 8px; }

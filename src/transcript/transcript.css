@@ -1,0 +1,137 @@
+/* Chat transcript (21 Nov): turn, turn control, 24px process rows, tool cards, replies, footer, states.
+   Structure after the DeepSeek Harness transcript; every colour, font and radius is a Valley token. */
+.assistant-turn { display:flex; flex-direction:column; gap:10px; min-width:0; width:100%; }
+.assistant-turn > .assistant-msg.mine { margin-bottom:2px; }
+.assistant-turn > .assistant-row + .assistant-row { margin-top:-8px; }
+.assistant-reply + .assistant-row, .assistant-row + .assistant-reply { margin-top:-2px; }
+
+/* Turn control: one quiet full-width row with a hairline, folding every process group of the turn. */
+.assistant-turn-control { display:flex; min-width:0; border-bottom:1px solid var(--border-light); }
+.assistant-turn-control-button { display:flex; align-items:center; gap:6px; min-width:0; height:28px; padding:0; border:0; background:transparent; color:var(--text-tertiary); font:inherit; font-size:calc(0.875rem - 1px); cursor:pointer; transition:color 100ms ease; }
+.assistant-turn-control-button:hover, .assistant-turn-control.is-open .assistant-turn-control-button { color:var(--text-secondary); }
+.assistant-turn-control-label { font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.assistant-turn-control-chevron { width:14px; height:14px; flex:0 0 14px; transition:transform var(--duration-fast, 120ms) var(--ease-out, ease); }
+.assistant-turn-control.is-open .assistant-turn-control-chevron { transform:rotate(180deg); }
+
+/* The 24px disclosure row: [16px leading] 6px title · summary; tertiary at rest, secondary on hover. */
+.assistant-row { display:flex; flex-direction:column; width:100%; min-width:0; }
+.assistant-row-header { display:flex; align-items:center; gap:8px; min-width:0; }
+.assistant-row-head { position:relative; display:flex; align-items:center; flex:0 1 auto; min-width:0; max-width:100%; height:24px; padding:0; border:0; background:transparent; color:var(--text-tertiary); font:inherit; font-size:calc(0.875rem - 1px); line-height:24px; text-align:left; cursor:pointer; transition:color 100ms ease; }
+.assistant-row-head.is-static { cursor:default; }
+.assistant-row-head:hover, .assistant-row.is-open > .assistant-row-header > .assistant-row-head { color:var(--text-secondary); }
+.assistant-row-head:focus-visible { outline:2px solid var(--accent-color); outline-offset:1px; border-radius:var(--radius-sm); }
+.assistant-row-leading { position:relative; flex:0 0 16px; width:16px; height:16px; margin-right:6px; display:inline-flex; align-items:center; justify-content:center; }
+.assistant-row-leading svg { width:14px; height:14px; }
+.assistant-row-icon { display:inline-flex; transition:opacity 100ms ease; }
+.assistant-row-chevron { position:absolute; inset:0; margin:auto; opacity:0; transition:opacity 100ms ease, transform var(--duration-fast, 120ms) var(--ease-out, ease); }
+.assistant-row-head:hover > .assistant-row-leading > .assistant-row-icon, .assistant-row.is-open > .assistant-row-header > .assistant-row-head > .assistant-row-leading > .assistant-row-icon { opacity:0; }
+.assistant-row-head:hover > .assistant-row-leading > .assistant-row-chevron, .assistant-row.is-open > .assistant-row-header > .assistant-row-head > .assistant-row-leading > .assistant-row-chevron { opacity:1; }
+.assistant-row.is-open > .assistant-row-header > .assistant-row-head > .assistant-row-leading > .assistant-row-chevron { transform:rotate(90deg); }
+.assistant-row-head > .assistant-shimmer { display:flex; align-items:baseline; min-width:0; overflow:hidden; white-space:nowrap; }
+.assistant-row-title { display:flex; align-items:baseline; gap:0; min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.assistant-row-title > span:first-child { flex:0 0 auto; }
+.assistant-row-summary { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.assistant-row-detail { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre; }
+.assistant-row-detail.is-code { font-family:var(--mono-font); font-size:calc(0.875rem - 2px); }
+.assistant-row-file { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; text-decoration:underline dotted; text-underline-offset:3px; cursor:pointer; }
+.assistant-row-file:hover { color:var(--title-color); }
+.assistant-row-file:focus-visible { outline:2px solid var(--accent-color); outline-offset:1px; border-radius:2px; }
+.assistant-row-totals { display:inline-flex; gap:6px; margin-left:8px; font-family:var(--mono-font); font-size:calc(0.875rem - 2px); }
+.assistant-row-totals > .is-add { color:var(--tint-green-text); }
+.assistant-row-totals > .is-del { color:var(--tint-red-text); }
+.assistant-tool.is-failed > .assistant-row-header > .assistant-row-head .assistant-row-summary { color:var(--tint-red-text); }
+.assistant-row-body { display:flex; flex-direction:column; gap:6px; min-width:0; padding:4px 0 6px 22px; }
+.assistant-group > .assistant-row-body { gap:0; padding-top:2px; padding-bottom:2px; }
+.assistant-group-rows { display:flex; flex-direction:column; gap:0; min-width:0; }
+.assistant-tool-children { display:flex; flex-direction:column; margin-left:7px; padding-left:14px; border-left:1px solid var(--border-light); }
+.assistant-row-action { display:inline-flex; align-items:center; gap:4px; flex:0 0 auto; height:20px; padding:0 6px; border:0; border-radius:4px; background:transparent; color:var(--text-tertiary); font:inherit; font-size:var(--smaller-font-size); cursor:pointer; opacity:0; transition:opacity 100ms ease, background-color 100ms ease; }
+.assistant-row-action svg { width:12px; height:12px; }
+.assistant-row-header:hover > .assistant-row-action, .assistant-row-header:focus-within > .assistant-row-action { opacity:1; }
+.assistant-row-action:hover { background:var(--hover-bg); color:var(--text-color); }
+.assistant-row-action:focus-visible { opacity:1; outline:2px solid var(--accent-color); outline-offset:1px; }
+
+/* Running titles: one light sweep across the text, 1.5 s, stepped; still with reduced motion. */
+.assistant-shimmer { min-width:0; }
+.assistant-shimmer.is-active { background:linear-gradient(105deg, currentColor 0 40%, var(--title-color) 50%, currentColor 60% 100%) 100% 0 / 300% 100% no-repeat; -webkit-background-clip:text; background-clip:text; color:transparent; animation:assistant-shimmer 1.5s steps(48, end) .3s infinite; }
+.assistant-shimmer.is-active * { color:inherit; }
+@keyframes assistant-shimmer { 0% { background-position:100% 0; } 66.6667%, 100% { background-position:0 0; } }
+@media (prefers-reduced-motion: reduce) { .assistant-shimmer.is-active { animation:none; background:none; color:inherit; } }
+
+/* Reasoning: compact, secondary, indented under its row. */
+.assistant-reasoning-body { min-width:0; padding:2px 0 4px; color:var(--text-secondary); }
+.md-embedded.assistant-reasoning-markdown :is(.md-note, .markdown-body) { --md-note-size:calc(0.875rem - 1px); --md-note-line:1.6; --md-block-gap:.6em; color:var(--text-secondary); }
+
+/* Tool cards: bordered, never an inner scroll area; head and tail lines with the toggle between them. */
+.assistant-card { min-width:0; border:1px solid var(--border-light); border-radius:6px; overflow:hidden; font-family:var(--mono-font); font-size:calc(0.875rem - 2px); line-height:1.55; color:var(--text-secondary); }
+.assistant-card-head { display:flex; align-items:baseline; gap:8px; min-width:0; padding:5px 10px; border-bottom:1px solid var(--border-light); color:var(--text-color); }
+.assistant-card-prompt { flex:0 0 auto; color:var(--text-tertiary); }
+.assistant-card-command { min-width:0; font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; background:transparent; padding:0; }
+.assistant-card-rows { display:flex; flex-direction:column; padding:5px 0; min-width:0; }
+.assistant-card-line { padding:0 10px; white-space:pre-wrap; overflow-wrap:anywhere; min-width:0; }
+.assistant-card-line.has-gutter, .assistant-card-diff .assistant-card-line { display:grid; grid-template-columns:3.5ch minmax(0, 1fr); gap:8px; }
+.assistant-card-gutter { color:var(--text-tertiary); text-align:right; user-select:none; }
+.assistant-card-line.is-stderr { color:var(--tint-red-text); }
+.assistant-card-line.is-add { background:var(--tint-green-bg); color:var(--tint-green-text); }
+.assistant-card-line.is-del { background:var(--tint-red-bg); color:var(--tint-red-text); }
+.assistant-card-line.is-add > .assistant-card-gutter, .assistant-card-line.is-del > .assistant-card-gutter { color:inherit; }
+.assistant-card-line.is-gap { color:var(--text-tertiary); }
+.assistant-card-more { align-self:flex-start; margin:2px 10px; padding:0 6px; height:20px; border:0; border-radius:4px; background:transparent; color:var(--text-tertiary); font-family:var(--interface-font); font-size:var(--smaller-font-size); cursor:pointer; }
+.assistant-card-more:hover:not(:disabled) { background:var(--hover-bg); color:var(--text-color); }
+.assistant-card-more:disabled { opacity:.6; cursor:default; }
+.assistant-card-note { padding:4px 10px; color:var(--text-tertiary); font-family:var(--interface-font); font-size:var(--smaller-font-size); }
+.assistant-row-body > .assistant-card-note { padding:0; }
+.assistant-card-foot { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:5px 10px; border-top:1px solid var(--border-light); font-family:var(--interface-font); font-size:var(--smaller-font-size); }
+.assistant-card-meta { color:var(--text-tertiary); font-family:var(--interface-font); font-size:var(--smaller-font-size); }
+.assistant-card-section { display:grid; grid-template-columns:4ch minmax(0, 1fr); min-width:0; }
+.assistant-card-section + .assistant-card-section { border-top:1px solid var(--border-light); }
+.assistant-card-label { padding:5px 0 5px 10px; color:var(--text-tertiary); font-family:var(--interface-font); font-size:var(--smaller-font-size); font-weight:600; letter-spacing:.04em; }
+.assistant-card-section-body { min-width:0; }
+.assistant-card-section.is-error .assistant-card-line { color:var(--tint-red-text); }
+.assistant-card-stop { align-self:flex-start; display:inline-flex; align-items:center; gap:4px; height:22px; padding:0 8px; border:1px solid var(--border-light); border-radius:4px; background:transparent; color:var(--text-secondary); font:inherit; font-size:var(--smaller-font-size); cursor:pointer; }
+.assistant-card-stop svg { width:12px; height:12px; }
+.assistant-card-stop:hover { background:var(--hover-bg); color:var(--text-color); }
+
+/* Small status chips: exit code, failure code. */
+.assistant-badge { display:inline-flex; align-items:center; flex:0 0 auto; height:18px; padding:0 6px; border-radius:4px; background:var(--tint-gray-bg); color:var(--tint-gray-text); font-family:var(--mono-font); font-size:var(--smaller-font-size); line-height:18px; white-space:nowrap; }
+.assistant-badge.is-error { background:var(--tint-red-bg); color:var(--tint-red-text); }
+.assistant-badge.is-warn { background:var(--tint-amber-bg); color:var(--tint-amber-text); }
+
+/* The error card that ends a failed turn: state dot, title and message, code chip, folded details. */
+.assistant-error-card { display:grid; grid-template-columns:10px minmax(0, 1fr) auto; column-gap:8px; align-items:start; min-width:0; padding:10px 12px; border:1px solid var(--border-light); border-radius:6px; font-size:var(--small-font-size); }
+.assistant-state-dot { width:6px; height:6px; margin:6px 2px 0; border-radius:50%; background:var(--text-tertiary); }
+.assistant-state-dot.is-error { background:var(--tint-red-text); }
+.assistant-error-card-body { min-width:0; }
+.assistant-error-card-body > strong { display:block; color:var(--title-color); font-weight:600; }
+.assistant-error-card-body > p { margin:2px 0 0; color:var(--text-secondary); white-space:pre-wrap; overflow-wrap:anywhere; }
+.assistant-error-card-body details { margin-top:6px; }
+.assistant-error-card-body summary { cursor:pointer; color:var(--text-tertiary); font-size:var(--smaller-font-size); }
+.assistant-error-card-body pre { margin:6px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text-secondary); font-family:var(--mono-font); font-size:var(--smaller-font-size); }
+
+/* "Working for 12s ···" under a running turn. */
+.assistant-tail { display:flex; align-items:center; gap:6px; min-height:24px; color:var(--text-tertiary); font-size:calc(0.875rem - 1px); font-variant-numeric:tabular-nums; }
+.assistant-tail-dots { letter-spacing:1px; }
+.assistant-retry-row .assistant-row-head { color:var(--tint-amber-text); }
+
+/* The turn footer (the meta row of the reply that ends a turn): visible on the latest turn, on hover or focus elsewhere. */
+.assistant-turn-footer { margin-top:-4px; }
+.assistant-turn-footer.is-latest > *, .assistant-turn:hover > .assistant-turn-footer > *, .assistant-turn-footer:focus-within > * { opacity:1; }
+.assistant-turn-footer > .assistant-stopped-tag { opacity:1; }
+.assistant-stopped-tag { display:inline-flex; align-items:center; height:18px; margin-left:4px; padding:0 7px; border:1px solid var(--border-medium); border-radius:4px; color:var(--text-secondary); font-size:var(--tiny-font-size); line-height:18px; }
+
+/* Compaction marker between turns. */
+.assistant-compaction { margin:2px 0; }
+.assistant-compaction.is-failed > .assistant-row-header > .assistant-row-head { color:var(--tint-amber-text); }
+
+/* The plan of a planning conversation. */
+.assistant-plan-review { display:flex; flex-direction:column; gap:8px; min-width:0; padding:10px 12px; border:1px solid var(--border-light); border-radius:6px; font-size:var(--small-font-size); }
+.assistant-plan-head { display:flex; align-items:center; gap:8px; color:var(--title-color); font-weight:500; }
+.assistant-plan-head > svg { width:16px; height:16px; flex:0 0 16px; color:var(--text-secondary); }
+.assistant-plan-files { display:flex; flex-wrap:wrap; gap:4px; }
+.assistant-plan-file { height:22px; padding:0 8px; border:1px solid var(--border-light); border-radius:4px; background:transparent; color:var(--text-secondary); font-family:var(--mono-font); font-size:var(--smaller-font-size); cursor:pointer; }
+.assistant-plan-file:hover { background:var(--hover-bg); color:var(--text-color); }
+.assistant-plan-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.assistant-plan-actions > button { font-size:var(--small-font-size); padding:5px 10px; }
+
+/* A harmless command outcome, as a quiet line at the end of the conversation. */
+.assistant-command-notice { display:flex; align-items:center; gap:6px; min-height:24px; color:var(--text-tertiary); font-size:calc(0.875rem - 1px); }
+.assistant-command-notice > svg { width:14px; height:14px; flex:0 0 14px; }

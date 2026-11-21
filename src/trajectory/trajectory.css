@@ -76,9 +76,6 @@
 .assistant-stat-measure { position:fixed; left:0; top:0; box-sizing:content-box; width:max-content; padding:var(--popover-padding, 6px); border:var(--chrome-border-width, 1px) solid transparent; visibility:hidden; pointer-events:none; }
 
 /* Message footer: rating buttons share the copy button; the usage chip is a smaller chip. */
-.assistant-msg.theirs .assistant-msg-meta > .assistant-rate-btn, .assistant-msg.theirs .assistant-msg-meta > .assistant-usage-chip { opacity:1; }
-.assistant-rate-btn[aria-pressed="true"] { color:var(--text-color); }
-.assistant-rate-btn[aria-pressed="true"] .assistant-thumb-fill { fill:currentColor; }
 .assistant-msg-meta > .assistant-usage-chip { height:20px; gap:4px; padding:0 4px; font-size:inherit; color:var(--text-secondary); }
 .assistant-msg-meta > .assistant-usage-chip:hover, .assistant-msg-meta > .assistant-usage-chip[aria-expanded="true"] { background:var(--hover-bg); color:var(--text-color); }
 .assistant-msg-meta > .assistant-usage-chip > svg { width:12px; height:12px; flex-basis:12px; }

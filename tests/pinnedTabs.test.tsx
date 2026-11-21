@@ -7,7 +7,8 @@ import { createMockValleyApi } from './mock'
 import config from '../config.json'
 import { register } from '../src/index'
 import { getStore } from '../src/store'
-import { ActivityLabel } from '../src/ToolActivity'
+import { Transcript } from '../src/transcript/Transcript'
+import { buildTranscript } from '../src/transcript/model'
 
 let dispose: (() => unknown) | undefined
 afterEach(async () => { cleanup(); await dispose?.(); dispose = undefined })
@@ -83,10 +84,13 @@ describe('Assistant conversation tabs', () => {
 
   it('opens tool-activity files in a new tab on ⌘-click and in place otherwise', async () => {
     const { mock } = await mount()
-    const view = render(<ActivityLabel name="read_file" args={{ path: 'forest/canopy.md' }} />)
-    fireEvent.click(view.getByRole('button', { name: 'canopy.md' }), { metaKey: true, ctrlKey: true })
+    const messages = [{ role: 'user' as const, content: 'Read it', ts: 1 }, { role: 'assistant' as const, content: '', ts: 2, toolCalls: [{ id: 'read', name: 'read', arguments: { file_path: 'forest/canopy.md' } }] }, { role: 'tool' as const, toolCallId: 'read', name: 'read', content: 'ok', ts: 3 }, { role: 'assistant' as const, content: 'Read.', ts: 4 }]
+    const view = render(<Transcript items={buildTranscript({ messages })} messages={messages} busy={false} phase="working" readOnly={false} showTimestamps={false} questionStates={new Map()} searchIndex={new Map()} onAnswer={() => {}} onStop={() => {}} />)
+    fireEvent.click(view.getByRole('button', { name: /Worked for/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Read files' }))
+    fireEvent.click(view.getByRole('link', { name: 'canopy.md' }), { metaKey: true, ctrlKey: true })
     expect(mock.api.workspace.openFile).toHaveBeenLastCalledWith('forest/canopy.md', undefined, { newTab: true })
-    fireEvent.click(view.getByRole('button', { name: 'canopy.md' }))
+    fireEvent.click(view.getByRole('link', { name: 'canopy.md' }))
     expect(mock.api.workspace.openFile).toHaveBeenLastCalledWith('forest/canopy.md')
   })
 })

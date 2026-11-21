@@ -23,6 +23,11 @@ used.
 | `src/questions.ts` | `packages/interaction/user-questions/src/types.ts` |
 | `src/backend/tools/files.ts` | `packages/fs/{tool-fs/src/read,tool-fs/src/read-render,tool-fs/src/edit,tool-fs/src/write,fs-observation-policy/src/index}.ts` |
 | `src/backend/tools/fileSearch.ts` | `packages/fs/tool-fs-search/src/{glob,grep,search-core}.ts` |
+| `src/transcript/model.ts` | `packages/client/ui-chat/src/client/conversation-nodes/process-groups.ts` |
+| `src/transcript/tools.ts` | `packages/client/ui-chat/src/client/conversation-nodes/process-activity.ts` |
+| `src/transcript/Transcript.tsx` | `packages/client/{ui-chat/src/client/chat/{ChatGroupSeat.tsx,step-process.ts},ui-primitives/src/{DisclosureRow.tsx,TextShimmer.tsx,UserMessageBubble.tsx}}` |
+| `src/transcript/blocks.tsx` | `packages/client/ui-primitives/src/{head-tail-cap.ts,TerminalBlock.tsx,ReadBlock.tsx,DiffBlock.tsx,SearchBlock.tsx}` |
+| `src/transcript/diff.ts` | `packages/client/ui-primitives/src/DiffBlock.tsx` |
 
 ## PDF.js
 

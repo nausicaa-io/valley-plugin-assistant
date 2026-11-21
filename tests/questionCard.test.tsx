@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { initRuntime } from '../src/runtime'
 import { initLocalization } from '../src/localization'
 import { QuestionCard, questionCardStates, type QuestionFocus } from '../src/QuestionCard'
-import { buildRenderItems } from '../src/Page'
+import { buildTranscript } from '../src/transcript/model'
 import type { AiMessage, MessageQuestion } from '../src/types'
 import { createMockValleyApi } from './mock'
 
@@ -101,12 +101,14 @@ describe('question card', () => {
   })
 
   it('places the asking message after the ask_user call\'s work row', () => {
-    const items = buildRenderItems([
+    const [turn] = buildTranscript({ messages: [
       { role: 'user', content: 'Water' },
       { role: 'assistant', content: '', toolCalls: [{ id: 'call', name: 'ask_user', arguments: {} }] },
       { id: 'question:q1', role: 'assistant', content: 'Which bed?', question },
       { role: 'tool', toolCallId: 'call', name: 'ask_user', content: 'Question shown.' }
-    ])
-    expect(items.map(item => item.kind === 'message' ? item.message.content : `activity:${item.entries.length}:${item.entries[0].result?.content}`)).toEqual(['Water', 'activity:1:Question shown.', 'Which bed?'])
+    ] })
+    if (turn.kind !== 'turn') throw new Error('expected a turn')
+    expect(turn.user?.content).toBe('Water')
+    expect(turn.blocks.map(block => block.kind === 'group' ? `group:${block.rows.length}:${block.rows[0].kind === 'tool' ? block.rows[0].result?.content : ''}` : block.kind === 'reply' ? block.message.content : 'error')).toEqual(['group:1:Question shown.', 'Which bed?'])
   })
 })

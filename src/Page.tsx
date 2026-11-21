@@ -1,5 +1,4 @@
 import { ErrorNotice } from './Preferences'
-import { MessageAttachments } from './media/MessageAttachments'
 import { route } from './router'
 import { SlashMenu, slashOptionId } from './composer/SlashMenu'
 import { completion, filterMenu, menuEntries, nameMatches, resolveCommand, type MenuEntry } from './commands/registry'
@@ -8,48 +7,27 @@ import { useCommandMenu } from './composer/useCommandMenu'
 import { useFenceSync } from './composer/fenceSync'
 import { modelValue, parseModelValue, supportedEfforts } from './models'
 import { contextWindowUsage, modelContextWindow } from './contextUsage'
-import { useToolActivity, ToolActivityRow, toolPresentation, ActivityLabel, WorkDuration, type ActivityStep } from './ToolActivity'
-import { formatIsoDateByPattern } from '@valley/plugin-sdk/datePattern'
+import { useToolActivity } from './ToolActivity'
 import { React, api } from './runtime'
 import type { FC } from 'react'
 import type { MainWorkspaceViewProps, UiMenuItem } from '@valley/plugin-sdk'
-import type { AiMessage, AiToolCall, ReasoningEffort } from './types'
+import type { AiMessage, ReasoningEffort } from './types'
 import type { PermissionRequest } from '@valley/plugin-sdk/guard/types'
 import { assetUrlForRelPath } from '@valley/plugin-sdk/fileTypes'
 import { usePluginSetting, useAssistant, useChannels } from './hooks'
-import {
-  Chat, Steer, Queue, ReadBook, ArrowDown, ReturnKey,
-  Pencil,
-  Plus,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Folder,
-  Hand,
-  Stop,
-  Telegram,
-  ThumbDown,
-  ThumbUp,
-  Trajectory,
-  WhatsApp,
-  X,
-  Search,
-  ChevronUp,
-  ChevronDown
-} from './icons'
+import { Chat, Steer, Queue, ReadBook, ArrowDown, ReturnKey, Pencil, Plus, Check, ChevronLeft, Folder, Hand, Stop, Telegram, Trajectory, WhatsApp, X, Search, ChevronUp, ChevronDown } from './icons'
 import type { InboundAttachment } from './types'
 import { uiText } from './localization'
 import { LuSettings } from './settingsIcons'
-import { fileOpenHandlers } from './tabs'
+import { openFileFrom } from './tabs'
 import { TrajectoryView } from './trajectory/TrajectoryView'
-import { QuestionCard, questionCardStates, type QuestionFocus } from './QuestionCard'
+import { questionCardStates, type QuestionFocus } from './QuestionCard'
 import { STEP_SEGMENT_ID } from './trajectory/StepInspector'
-import { ConversationChip, conversationChipShown, TurnUsageChip } from './trajectory/ConversationStats'
+import { ConversationChip, conversationChipShown } from './trajectory/ConversationStats'
 import { useConversationStats } from './trajectory/client'
-import { messageTurnFor } from './trajectory/stats'
-import type { TrajectoryTurnUsage } from './trajectory/types'
-import { useMessageRatings, type MessageRating } from './ratings'
+import { Transcript, copyText } from './transcript/Transcript'
+import { buildTranscript, searchableMessages } from './transcript/model'
+import { selectToolStep, useCompactions } from './transcript/hooks'
 import { MessageNavigator, NAVIGATOR_MIN_WIDTH, jumpToMessage, navigatorItems, useReadingIndex } from './MessageNavigator'
 
 /** Unsupported formats remain downloadable file attachments. */
@@ -115,160 +93,8 @@ const ApprovalCard: FC<{ request: PermissionRequest; onRespond: (a: ApprovalActi
   )
 }
 
-interface ActivityEntry {
-  step?: ActivityStep
-  message?: AiMessage
-  runId?: string
-  call?: AiToolCall
-  result?: AiMessage
-}
-
-export type RenderItem =
-  | { kind: 'message'; message: AiMessage }
-  | { kind: 'activity'; entries: ActivityEntry[]; startedAt?: number; endedAt?: number }
-
-export function buildRenderItems(messages: AiMessage[], steps: ActivityStep[] = []): RenderItem[] {
-  const items: RenderItem[] = []
-  let i = 0
-  while (i < messages.length) {
-    const message = messages[i]
-    if (message.role === 'system') {
-      i += 1
-      continue
-    }
-
-    if (message.role === 'assistant' && message.toolCalls?.length) {
-      if (message.content.trim()) {
-        items.push({ kind: 'message', message })
-      }
-
-      const callIds = new Set(message.toolCalls.map((call) => call.id))
-      const results: AiMessage[] = [], asked: AiMessage[] = []
-      let j = i + 1
-      // A question `ask_user` shows is saved while the call runs, before its result: it follows the call's work row.
-      while (j < messages.length && (messages[j].role === 'tool' || (messages[j].role === 'assistant' && messages[j].question && !messages[j].toolCalls?.length))) {
-        if (messages[j].role !== 'tool') { asked.push(messages[j]); j += 1; continue }
-        const toolCallId = messages[j].toolCallId
-        if (toolCallId && !callIds.has(toolCallId)) break
-        results.push(messages[j])
-        j += 1
-      }
-
-      const usedResults = new Set<AiMessage>()
-      const entries: ActivityEntry[] = message.toolCalls.map((call) => {
-        const result =
-          results.find((r) => r.toolCallId === call.id && !usedResults.has(r)) ??
-          results.find((r) => r.name === call.name && !usedResults.has(r))
-        if (result) usedResults.add(result)
-        return { call, result, runId: message.activityRunId }
-      })
-      results.filter((result) => !usedResults.has(result)).forEach((result) => entries.push({ result }))
-      items.push({ kind: 'activity', entries })
-      for (const message of asked) items.push({ kind: 'message', message })
-      i = j
-      continue
-    }
-
-    if (message.role === 'tool') {
-      items.push({ kind: 'activity', entries: [{ result: message }] })
-      i += 1
-      continue
-    }
-
-    items.push({ kind: 'message', message })
-    i += 1
-  }
-  const grouped: RenderItem[] = []
-  let turn: RenderItem[] = []
-  const used = new Set<ActivityStep>()
-  const flush = (nextTime = Infinity): void => {
-    if (!turn.length) return
-    const entries: ActivityEntry[] = []
-    const final = [...turn].reverse().find(item => item.kind === 'message' && item.message.role === 'assistant' && !item.message.toolCalls?.length)
-    // The opening line (text written before the first tool call) stays above the work block; later text between tools stays inside it.
-    const first = turn.find(item => item.kind !== 'message' || item.message.role !== 'user')
-    const opening = first?.kind === 'message' && first.message.role === 'assistant' && first.message.toolCalls?.length && first !== final ? first : undefined
-    const runIds = new Set(turn.flatMap(item => item.kind === 'message' ? [item.message.activityRunId] : item.entries.map(entry => entry.runId ?? entry.result?.activityRunId)).filter(Boolean))
-    const firstTime = turn.find(item => item.kind === 'message' && item.message.role === 'user')
-    const start = firstTime?.kind === 'message' ? firstTime.message.ts ?? 0 : 0
-    for (const item of turn) {
-      if (item.kind === 'message' && item.message.role === 'user') grouped.push(item)
-      else if (item.kind === 'message' && item !== final && item !== opening) entries.push({ message: item.message })
-      else if (item.kind === 'activity') for (const entry of item.entries) {
-        const step = steps.find(step => step.callId === (entry.call?.id ?? entry.result?.toolCallId) && (!(entry.runId ?? entry.result?.activityRunId) || step.runId === (entry.runId ?? entry.result?.activityRunId)))
-        if (step) used.add(step)
-        entries.push({ ...entry, step })
-      }
-    }
-    for (const step of steps) {
-      if (used.has(step) || steps.some(parent => parent.runId === step.runId && parent.callId === step.parentCallId) || (step.name === 'turn' && step.state !== 'failed')) continue
-      if (runIds.has(step.runId) || (step.startedAt >= start && step.startedAt < nextTime)) {
-        used.add(step); entries.push({ step })
-      }
-    }
-    const turnSteps = steps.filter(step => runIds.has(step.runId) || (!runIds.size && step.startedAt >= start && step.startedAt < nextTime))
-    const roots = turnSteps.filter(step => step.name === 'turn' && !step.parentCallId)
-    const timestamps = turn.flatMap(item => item.kind === 'message' ? [item.message.ts] : item.entries.map(entry => entry.result?.ts)).filter((time): time is number => time != null && Number.isFinite(time))
-    const starts = roots.length ? roots.map(step => step.startedAt) : [...timestamps, ...turnSteps.map(step => step.startedAt)]
-    const ends = roots.length ? roots.filter(step => step.state !== 'running' && step.state !== 'approval').map(step => step.timestamp) : [...timestamps, ...turnSteps.map(step => step.timestamp)]
-    if (opening) grouped.push(opening)
-    if (entries.length) grouped.push({ kind: 'activity', entries, startedAt: starts.length ? Math.min(...starts) : undefined, endedAt: ends.length ? Math.max(...ends) : undefined })
-    if (final) grouped.push(final)
-    turn = []
-  }
-  for (const item of items) {
-    if (item.kind === 'message' && item.message.role === 'user') flush(item.message.ts ?? Infinity)
-    turn.push(item)
-  }
-  flush()
-  return grouped
-}
-
-const ActivityBlock: FC<{ entries: ActivityEntry[] }> = ({ entries }) => <>{entries.map((entry, index) => {
-  const name = entry.call?.name ?? entry.result?.name ?? 'tool'
-  const { Icon } = toolPresentation(name)
-  return <details className="assistant-activity" key={entry.call?.id ?? index}>
-    <summary><Icon /><ActivityLabel name={name} args={entry.call?.arguments} running={!entry.result} /><ChevronRight className="assistant-activity-caret" /></summary>
-    <div className="assistant-activity-body">
-      {entry.call?.arguments && <pre className="assistant-activity-args">{JSON.stringify(entry.call.arguments, null, 2)}</pre>}
-      {entry.result?.content && <pre className="assistant-activity-output">{entry.result.content}</pre>}
-    </div>
-  </details>
-})}</>
-
-async function copyMessageText(content: string, owner: Document): Promise<boolean> {
-  const focused = owner.activeElement as HTMLElement | null
-  const field = owner.createElement('textarea')
-  field.value = content
-  field.style.cssText = 'position:fixed;opacity:0;pointer-events:none;left:0;top:0'
-  owner.body.append(field)
-  field.select()
-  let copied = false
-  try { copied = owner.execCommand('copy') } catch { /* Use the async clipboard when supported. */ }
-  field.remove()
-  focused?.focus({ preventScroll: true })
-  if (copied) return true
-  try { await owner.defaultView!.navigator.clipboard.writeText(content); return true } catch { return false }
-}
-
-const WorkDisclosure: FC<{ summary: React.ReactNode; children: React.ReactNode }> = ({ summary, children }) => {
-  const [open, setOpen] = React.useState(false)
-  return <details className="assistant-activity-group" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{summary}</summary>
-    {open && children}
-  </details>
-}
-
-/** A sent message of plain lines (no block or inline Markdown that renders wider than its source), whose bubble can hug its text. */
-export const plainLines = (content: string): boolean => !/[`$|<]|!\[|\[\[|^\s*(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|-{3,}\s*$|={3,}\s*$)|^( {4}|\t)/m.test(content)
-
-const BubbleContent: FC<{ content: string; className?: string }> = ({ content, className }) => (
-  <div className="assistant-bubble-md">
-    <api.ui.MarkdownView value={content} context={{}} className={className} />
-  </div>
-)
-
 export { CHAT_TITLE_MAX } from './types'
+export { formatSendTime, plainLines } from './transcript/Transcript'
 import { CHAT_TITLE_MAX, clampChatTitle } from './types'
 
 /** The centred chat title; a click, Enter or F2 renames it in place (Enter or blur saves, Escape or an empty field cancels). */
@@ -299,126 +125,6 @@ export const HeaderTitle: FC<{ title: string; editable: boolean; onRename(title:
     }} />
   return <button ref={buttonRef} type="button" className="assistant-page-title assistant-page-title-button" aria-label={uiText('assistant.header.rename')} data-tooltip={title} onClick={start} onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); start() } }}>{title}</button>
 }
-
-export function formatSendTime(ts: number, dateFormat: string, timeFormat: '24h' | '12h', now = new Date()): { label: string; full: string } {
-  const date = new Date(ts)
-  if (!Number.isFinite(date.getTime())) return { label: '', full: '' }
-  const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-  const formattedDate = formatIsoDateByPattern(iso, dateFormat)
-  const time = new Intl.DateTimeFormat(api.ui.language(), { hour: timeFormat === '12h' ? 'numeric' : '2-digit', minute: '2-digit', hour12: timeFormat === '12h' }).format(date)
-  const full = `${formattedDate} · ${time}`
-  return { label: date.toDateString() === now.toDateString() ? time : full, full }
-}
-
-export interface MessageRatingControl { value?: MessageRating; onRate(value: MessageRating | null): void }
-
-/** Copy, rating and turn usage under the reply that ends a turn (copy only under the user's own), then the send time revealed on hover. */
-const MessageMeta: FC<{ content: string; ts?: number; showTime: boolean; turn?: TrajectoryTurnUsage; rating?: MessageRatingControl }> = ({ content, ts, showTime, turn, rating }) => {
-  const [copied, setCopied] = React.useState(false)
-  const copy = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
-    void copyMessageText(content, event.currentTarget.ownerDocument).then((copied) => {
-      if (!copied) return
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
-  }, [content])
-  const dateFormat = React.useSyncExternalStore(api.subscribe, () => api.getState().dateFormat)
-  const timeFormat = React.useSyncExternalStore(api.subscribe, () => api.getState().timeFormat)
-  const formatted = ts == null ? null : formatSendTime(ts, dateFormat, timeFormat)
-  return (
-    <div className="assistant-msg-meta">
-      <button
-        type="button"
-        className="assistant-copy-btn"
-        onClick={copy}
-        title={uiText('auto.26902efda37d')}
-        aria-label={uiText('auto.26902efda37d')}
-      >
-        {copied ? <Check className="assistant-copy-icon" /> : <Copy className="assistant-copy-icon" />}
-      </button>
-      {rating && (['up', 'down'] as const).map(value => {
-        const label = uiText(`assistant.rating.${value}`)
-        const pressed = rating.value === value
-        return <button key={value} type="button" className="assistant-copy-btn assistant-rate-btn" aria-pressed={pressed} title={label} aria-label={label} onClick={() => rating.onRate(pressed ? null : value)}>
-          {value === 'up' ? <ThumbUp className="assistant-copy-icon" /> : <ThumbDown className="assistant-copy-icon" />}
-        </button>
-      })}
-      <TurnUsageChip turn={turn} />
-      {showTime && ts != null && formatted?.full && <time className="assistant-msg-time" dateTime={new Date(ts).toISOString()} title={formatted?.full}>{formatted?.label}</time>}
-    </div>
-  )
-}
-
-/** One message row: user / assistant text. */
-const MessageRow: FC<{ message: AiMessage; showMeta?: boolean; copyText?: string; showTime: boolean; turn?: TrajectoryTurnUsage; rating?: MessageRatingControl; navTurn?: number; renderIndex?: number; searchCurrent?: boolean; questionCard?: React.ReactNode }> = ({
-  questionCard,
-  renderIndex,
-  searchCurrent,
-  message,
-  showMeta,
-  copyText,
-  showTime,
-  turn,
-  rating,
-  navTurn
-}) => {
-  if (message.role === 'tool') return <ActivityBlock entries={[{ result: message }]} />
-  if (message.role === 'system') return null
-  const mine = message.role === 'user'
-  const content = message.displayContent ?? message.content
-  return (
-    <div className={`assistant-msg ${mine ? 'mine' : 'theirs'}${searchCurrent ? ' is-search-current' : ''}`} data-nav-turn={navTurn} data-render-index={renderIndex}>
-      <MessageAttachments files={message.attachmentFiles} />
-      {content && (message.error ? <ErrorNotice error={content} /> : <div className={`assistant-bubble${mine && plainLines(content) ? ' is-fit' : ''}`}>{mine && plainLines(content) && <span className="assistant-bubble-sizer" aria-hidden="true">{content}</span>}<BubbleContent content={content} className="assistant-message-markdown" /></div>)}
-      {questionCard}
-      {showMeta && <MessageMeta content={copyText ?? content} ts={message.ts} showTime={showTime} turn={mine ? undefined : turn} rating={mine ? undefined : rating} />}
-    </div>
-  )
-}
-
-/**
- * The copy + timestamp row belongs only at the *end of each assistant turn* —
- * one per response, not after every interim message. A turn ends at the last
- * assistant message before the next user message (or the conversation end); its
- * copy yields the whole turn's text. Returns, per render-item index, the joined
- * turn text (or undefined when that item is not a turn end).
- */
-function turnEndCopyText(items: RenderItem[]): (string | undefined)[] {
-  const out: (string | undefined)[] = items.map(() => undefined)
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i]
-    if (it.kind !== 'message' || it.message.role !== 'assistant') continue
-    let isEnd = true
-    for (let j = i + 1; j < items.length; j++) {
-      const nx = items[j]
-      if (nx.kind === 'message' && nx.message.role === 'user') break
-      if (nx.kind === 'message' && nx.message.role === 'assistant') {
-        isEnd = false
-        break
-      }
-    }
-    if (!isEnd) continue
-    // Gather this turn's assistant text: walk back to the previous user message.
-    const parts: string[] = []
-    for (let k = i; k >= 0; k--) {
-      const m = items[k]
-      if (m.kind === 'message' && m.message.role === 'user') break
-      if (m.kind === 'message' && m.message.role === 'assistant' && (m.message.displayContent ?? m.message.content)) parts.unshift(m.message.displayContent ?? m.message.content)
-    }
-    if (parts.length) out[i] = parts.join('\n\n')
-  }
-  return out
-}
-
-/** Claude-style "the model is responding" indicator (pure-CSS, no rAF). */
-const ThinkingIndicator: FC<{ phase: 'thinking' | 'working' }> = ({ phase }) => (
-  <div className="assistant-run-status" role="status">
-    <span className="assistant-run-label">
-      {phase === 'working' ? uiText('auto.3b4dfc971393') : uiText('auto.d08d8da0b3e1')}
-      <span className="assistant-think-dots" aria-hidden="true" />
-    </span>
-  </div>
-)
 
 function QueuedMessage({ item, onEdit, onRemove, onSteer, store }: { store: ReturnType<typeof useAssistant>['store']; item: import('./types').PendingMessage; onEdit(text: string): Promise<void>; onRemove(): Promise<void>; onSteer(): Promise<void> }): React.ReactElement {
   const [editing, setEditing] = React.useState(false)
@@ -545,12 +251,12 @@ export function readableText(source: string): string {
 }
 
 /** Every occurrence of the search, counted in the message text itself: host-rendered Markdown is not in the plugin's DOM. */
-export function searchMatches(items: RenderItem[], needle: string): Array<{ item: number; occurrence: number }> {
+export function searchMatches(messages: readonly AiMessage[], needle: string): Array<{ item: number; occurrence: number }> {
   if (!needle) return []
   const found: Array<{ item: number; occurrence: number }> = []
-  items.forEach((item, index) => {
-    if (item.kind !== 'message' || (item.message.role !== 'user' && item.message.role !== 'assistant') || item.message.error) return
-    const text = readableText(item.message.displayContent ?? item.message.content).toLocaleLowerCase()
+  messages.forEach((message, index) => {
+    if ((message.role !== 'user' && message.role !== 'assistant') || message.failure) return
+    const text = readableText(message.displayContent ?? message.content).toLocaleLowerCase()
     for (let at = text.indexOf(needle), occurrence = 0; at >= 0 && found.length < 2000; at = text.indexOf(needle, at + needle.length)) found.push({ item: index, occurrence: occurrence++ })
   })
   return found
@@ -560,7 +266,7 @@ export function searchMatches(items: RenderItem[], needle: string): Array<{ item
 function textRanges(scope: Element, needle: string): Range[] {
   const ranges: Range[] = []
   const owner = scope.ownerDocument
-  const walker = owner.createTreeWalker(scope, NodeFilter.SHOW_TEXT, { acceptNode: node => node.parentElement?.closest('[aria-hidden="true"], .assistant-msg-meta') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT })
+  const walker = owner.createTreeWalker(scope, NodeFilter.SHOW_TEXT, { acceptNode: node => node.parentElement?.closest('[aria-hidden="true"], .assistant-msg-meta, .assistant-question') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT })
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node.nodeValue?.toLocaleLowerCase() ?? ''
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
@@ -577,7 +283,7 @@ function textRanges(scope: Element, needle: string): Range[] {
  * Text the plugin renders gets overlay marks (the current one stronger); a host-rendered reply that holds the current match
  * is tinted instead, since its words are outside the plugin's DOM.
  */
-function useSearchMatches(root: HTMLElement | null, items: RenderItem[], needle: string, current: number): { count: number; marks: SearchMark[]; currentItem?: number } {
+function useSearchMatches(root: HTMLElement | null, items: readonly AiMessage[], needle: string, current: number): { count: number; marks: SearchMark[]; currentItem?: number } {
   const matches = React.useMemo(() => searchMatches(items, needle), [items, needle])
   const index = matches.length ? ((current % matches.length) + matches.length) % matches.length : -1
   const target = index >= 0 ? matches[index] : undefined
@@ -592,8 +298,8 @@ function useSearchMatches(root: HTMLElement | null, items: RenderItem[], needle:
       const origin = root.getBoundingClientRect()
       const next: SearchMark[] = []
       let currentDrawn = false
-      for (const element of Array.from(root.querySelectorAll<HTMLElement>('.assistant-msg[data-render-index]'))) {
-        const item = Number(element.dataset.renderIndex)
+      for (const element of Array.from(root.querySelectorAll<HTMLElement>('[data-search-index]'))) {
+        const item = Number(element.dataset.searchIndex)
         textRanges(element, needle).forEach((range, occurrence) => {
           const current = target?.item === item && target.occurrence === occurrence
           if (current) currentDrawn = true
@@ -614,7 +320,7 @@ function useSearchMatches(root: HTMLElement | null, items: RenderItem[], needle:
   }, [root, needle, target?.item, target?.occurrence])
   React.useEffect(() => {
     if (!root || !target) return
-    root.querySelector<HTMLElement>(`.assistant-msg[data-render-index="${target.item}"]`)?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+    root.querySelector<HTMLElement>(`[data-search-index="${target.item}"]`)?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
   }, [root, target?.item, target?.occurrence])
   return { count: matches.length, marks, currentItem: tinted }
 }
@@ -693,21 +399,17 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const attachFolder = usePluginSetting('attachmentFolder', '')
 
   const messages = React.useMemo(() => snap.active?.messages ?? [], [snap.active?.messages])
-  const renderItems = React.useMemo(() => buildRenderItems(messages, activity.steps), [messages, activity.steps])
-  const turnCopy = React.useMemo(() => turnEndCopyText(renderItems), [renderItems])
-  const openQuestionId = snap.active?.question?.id
-  const questionStates = React.useMemo(() => questionCardStates(messages, openQuestionId), [messages, openQuestionId])
   const conversationId = snap.active?.id
   const hasTurns = messages.length > 0
+  const compactions = useCompactions(conversationId && hasTurns ? conversationId : undefined)
+  const streamingText = snap.streaming ? snap.streamingText : ''
+  const transcript = React.useMemo(() => buildTranscript({ messages, steps: activity.steps, compactions, busy: snap.activeBusy, stopped: snap.stopped, streamingText, liveTurnId: snap.currentTurnId }), [messages, activity.steps, compactions, snap.activeBusy, snap.stopped, streamingText, snap.currentTurnId])
+  const searchable = React.useMemo(() => searchableMessages(transcript), [transcript])
+  const searchPositions = React.useMemo(() => new Map(searchable.map((message, index) => [message, index])), [searchable])
+  const openQuestionId = snap.active?.question?.id
+  const questionStates = React.useMemo(() => questionCardStates(messages, openQuestionId), [messages, openQuestionId])
   const stats = useConversationStats(conversationId && hasTurns ? conversationId : undefined)
-  const { ratings, rate } = useMessageRatings(conversationId && hasTurns ? conversationId : undefined)
-  const messageIndex = React.useMemo(() => new Map(messages.map((message, index) => [message, index])), [messages])
   const navItems = React.useMemo(() => navigatorItems(messages), [messages])
-  const navTurns = React.useMemo(() => {
-    const turns = new Map<number, number>()
-    renderItems.forEach((item, index) => { if (item.kind === 'message' && item.message.role === 'user') turns.set(index, turns.size) })
-    return turns
-  }, [renderItems])
   const [messageContent, setMessageContent] = React.useState<HTMLDivElement | null>(null)
   const messagesRef = React.useRef<HTMLDivElement | null>(null)
   const [messagesArea, setMessagesArea] = React.useState({ width: 0, height: 0 })
@@ -715,7 +417,6 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const paneView = conversationId && hasTurns ? paneViews[conversationId] ?? 'chat' : 'chat'
   const paneId = `assistant-pane-${React.useId().replace(/:/g, '')}`
   const showPane = (view: 'chat' | 'trajectory'): void => { if (conversationId) setPaneViews(current => ({ ...current, [conversationId]: view })) }
-  const stoppedWork = snap.stopped && !snap.activeBusy ? renderItems.reduce((last, item, index) => item.kind === 'activity' ? index : item.message.role === 'user' ? -1 : last, -1) : -1
   const source = snap.active?.source
   const readOnly = Boolean(source)
   const { channels, error: channelError } = useChannels()
@@ -747,7 +448,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const closeSearch = (): void => { setSearch(''); setSearchOpen(false) }
   const [searchAt, setSearchAt] = React.useState(0)
   React.useEffect(() => setSearchAt(0), [needle])
-  const { count: searchHits, marks: searchMarks, currentItem: searchItem } = useSearchMatches(chatShown ? messageContent : null, renderItems, needle, searchAt)
+  const { count: searchHits, marks: searchMarks, currentItem: searchItem } = useSearchMatches(chatShown ? messageContent : null, searchable, needle, searchAt)
   const searchIndex = searchHits ? ((searchAt % searchHits) + searchHits) % searchHits : -1
   const stepSearch = (by: number): void => { if (searchHits) setSearchAt(current => current + by) }
   React.useLayoutEffect(() => {
@@ -765,6 +466,15 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const jumpToLatest = (): void => {
     requestScroll()
     inputRef.current?.focus({ preventScroll: true })
+  }
+
+  /** A tool row's Open in Trajectory: shows the Trajectory view with that call selected; in the main pane the Step tab opens too. */
+  const openStep = (runId: string | undefined, callId: string): void => {
+    if (!conversationId) return
+    void selectToolStep(conversationId, runId, callId).then(found => {
+      showPane('trajectory')
+      if (found && !sidebar) void api.workspace.showProperties(instanceId, { segmentId: STEP_SEGMENT_ID })
+    }).catch(error => setAttachmentError(String(error)))
   }
 
   const [attachmentError, setAttachmentError] = React.useState('')
@@ -837,7 +547,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     openFile: (path: string) => api.workspace.openFile(path),
     openModelMenu: () => { if (modelLabelRef.current) openModelMenu(modelLabelRef.current) },
     openUsage: () => { const chip = bodyRef.current?.querySelector<HTMLButtonElement>('.assistant-composer-meta .assistant-conversation-chip'); chip?.click(); return Boolean(chip) },
-    copy: (text: string) => copyMessageText(text, inputRef.current?.ownerDocument ?? document),
+    copy: (text: string) => copyText(text, inputRef.current?.ownerDocument ?? document),
     showMenu: (group?: 'skills') => { setDraft('/'); setSlashGroup(group); setSlashDismissed(false); setSlashIndex(0); inputRef.current?.focus() }
   })
 
@@ -856,6 +566,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     if (typed?.kind === 'unavailable') { setAttachmentError(uiText('assistant.command.reply.channelOnly', { command: typed.command.name })); return }
     if (typed?.kind === 'unknown' && commandMenu.loaded) { setAttachmentError(uiText('assistant.command.reply.unknownHere', { command: typed.name })); return }
     const atts = attachments
+    setCommandNotice('')
     setDraft('')
     setAttachments([])
     void store.send(text, atts.length ? atts : undefined).catch(error => setAttachmentError(String(error)))
@@ -1005,42 +716,15 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
             <h2>{uiText('assistant.welcome.prompt')}</h2>
           </div>
         )}
-        {renderItems.map((item, i) =>
-          item.kind === 'message' ? (
-            <MessageRow
-              key={i}
-              message={item.message}
-              showMeta={item.message.role === 'user' || (turnCopy[i] != null && (!snap.activeBusy || i < renderItems.length - 1))}
-              copyText={turnCopy[i]}
-              showTime={showTimestamps}
-              turn={turnCopy[i] != null ? messageTurnFor(stats, messages, messageIndex.get(item.message) ?? -1) : undefined}
-              rating={turnCopy[i] != null && item.message.id ? { value: ratings[item.message.id], onRate: value => rate(item.message.id!, value) } : undefined}
-              navTurn={navTurns.get(i)}
-              renderIndex={i}
-              searchCurrent={searchItem === i}
-              questionCard={item.message.question && questionStates.get(item.message.question.id) ? <QuestionCard question={item.message.question} state={questionStates.get(item.message.question.id)!} readOnly={readOnly || snap.activeBusy} focus={questionFocus.current} onAnswer={option => { void store.answerQuestion(item.message.question!.id, option) }} /> : undefined}
-            />
-          ) : (
-            <WorkDisclosure key={i} summary={<><WorkDuration startedAt={item.startedAt} endedAt={item.endedAt} running={snap.activeBusy && !renderItems.slice(i + 1).some(next => next.kind === 'message' && next.message.role === 'user')} /><ChevronRight className="assistant-activity-caret" />{stoppedWork === i && <span className="assistant-work-stopped" role="status">{uiText('assistant.run.stopped')}</span>}</>}>
-              <api.ui.ScrollPanel maxHeight={340} bodyClassName="assistant-activity-group-body"><div tabIndex={0} role="region" aria-label={uiText('assistant.activity.timeline')}><ol className="assistant-work-timeline">{item.entries.map((entry, index) => <li key={entry.step ? `${entry.step.runId}:${entry.step.callId}` : index}>{entry.message
-                ? <div className="assistant-activity-commentary" key={index}><BubbleContent content={entry.message.displayContent ?? entry.message.content} /></div>
-                : entry.step && snap.active
-                  ? <ToolActivityRow key={`${entry.step.runId}:${entry.step.callId}`} step={entry.step} steps={activity.steps} chatId={snap.active.id} expandAll={false} onStop={() => store.stop(snap.active?.id)} />
-                  : <ActivityBlock key={index} entries={[entry]} />}</li>)}</ol></div></api.ui.ScrollPanel>
-            </WorkDisclosure>
-          )
-        )}
-        {snap.streaming && snap.streamingText && (
-          <div className="assistant-msg theirs">
-            <div className="assistant-bubble assistant-streaming">
-              {snap.streamingText}
-              <span className="assistant-stream-caret" aria-hidden="true" />
-            </div>
-          </div>
-        )}
-        {snap.streaming && !snap.streamingText && !snap.pending && <ThinkingIndicator phase={snap.phase} />}
-
-        {snap.stopped && !snap.activeBusy && stoppedWork < 0 && <div className="assistant-msg theirs" role="status"><div className="assistant-bubble assistant-stopped">{uiText('assistant.run.stopped')}</div></div>}
+        <Transcript items={transcript} messages={messages} conversationId={conversationId} stats={stats} busy={snap.activeBusy} phase={snap.phase} retry={snap.retry}
+          readOnly={readOnly} showTimestamps={showTimestamps} questionStates={questionStates} questionFocus={questionFocus.current} searchCurrent={searchItem} searchIndex={searchPositions}
+          plan={snap.active?.mode === 'plan' && snap.active.plan ? snap.active.plan : undefined} notice={commandNotice || undefined}
+          onAnswer={(questionId, option) => { void store.answerQuestion(questionId, option) }}
+          onStop={() => store.stop(snap.active?.id)}
+          onOpenStep={hasTurns ? openStep : undefined}
+          onOpenPlanFile={(path, event) => openFileFrom(path, event)}
+          onRefinePlan={() => { void store.changePlan(snap.active!.plan!.id).then(() => inputRef.current?.focus()).catch(error => setAttachmentError(String(error))) }}
+          onImplementPlan={() => { void store.implementPlan(snap.active!.plan!.id).catch(error => setAttachmentError(String(error))) }} />
         {snap.pending && <div className="assistant-run-status" role="status"><Hand />{uiText('assistant.run.approval')}</div>}
         {snap.pending && (
           <ApprovalCard request={snap.pending} onRespond={(a) => store.respond(snap.pending!.requestId, a)} />
@@ -1052,12 +736,6 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
       </div>}
 
       <div className="assistant-composer-dock">
-      {!readOnly && snap.active?.mode === 'plan' && snap.active.plan?.status === 'review' && !snap.activeBusy && <div className="assistant-plan-review" role="group" aria-label={uiText('assistant.plan.review')}>
-        <span>{uiText('assistant.plan.review')}</span>
-        {snap.active.plan.directory && <span>{['plan.md', 'tasks.md', 'acceptance.md', 'decisions.md'].map(name => <button className="assistant-btn assistant-btn-ghost" key={name} {...fileOpenHandlers(`${snap.active!.plan!.directory}/${name}`)}>{name}</button>)}</span>}
-        <button className="assistant-btn assistant-btn-ghost" onClick={() => { void store.changePlan(snap.active!.plan!.id).then(() => inputRef.current?.focus()).catch(error => setAttachmentError(String(error))) }}>{uiText('assistant.plan.change')}</button>
-        <button className="assistant-btn" onClick={() => { void store.implementPlan(snap.active!.plan!.id).catch(error => setAttachmentError(String(error))) }}>{uiText('assistant.plan.implement')}</button>
-      </div>}
       {awayFromBottom && paneView === 'chat' && !slashOpen && <button type="button" className="assistant-jump-latest" data-plugin-widget-occluder="" title={uiText('assistant.scroll.latest')} aria-label={uiText('assistant.scroll.latest')} onClick={jumpToLatest}><ArrowDown /></button>}
       {readOnly ? (
         <div className="assistant-channel-banner" role="status">
@@ -1070,7 +748,6 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         >
           {slashOpen && <SlashMenu entries={slashMatches} selected={slashSelected} onSelect={chooseSlash} onHover={setSlashIndex} />}
           {attachmentError && <ErrorNotice error={attachmentError} />}
-          {commandNotice && !attachmentError && <div className="assistant-command-notice" role="status">{commandNotice}</div>}
           {attachments.length > 0 && (
             <div className="assistant-attach-cards" role="list">
               {attachments.map((a, i) => (

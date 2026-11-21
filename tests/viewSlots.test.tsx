@@ -183,8 +183,10 @@ describe('declared Assistant view slots', () => {
     expect(markdown.mock.calls[0][0].onChange).toBeUndefined()
     expect(renderHtml).not.toHaveBeenCalled()
     expect(view.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
+    // The plan card belongs to the conversation (21 Nov), not to the composer dock.
     const dock = view.container.querySelector('.assistant-composer-dock')!
-    expect(dock.querySelector('.assistant-plan-review')).toBeInTheDocument()
+    expect(view.container.querySelector('.assistant-message-content .assistant-plan-review')).toBeInTheDocument()
+    expect(dock.querySelector('.assistant-plan-review')).toBeNull()
     expect(dock.querySelector('.assistant-voice-entry')).toBeNull()
   })
   it('opens the chat from Content Search without sending a message and releases its opener', async () => {
@@ -449,12 +451,13 @@ describe('declared Assistant view slots', () => {
     expect(view.getByRole('textbox', { name: 'Message Assistant' })).toHaveFocus()
   })
 
-  it('unmounts Markdown commentary when work details are collapsed', async () => {
+  it('unmounts the Markdown inside folded process rows and keeps replies outside the fold', async () => {
     const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [
       { role: 'user', content: 'Describe moss.', ts: 1 },
-      { role: 'assistant', content: 'Inspecting the canopy.', ts: 2 },
-      { role: 'assistant', content: 'Moss retains water.', ts: 3 }
+      { role: 'assistant', content: 'Inspecting the canopy.', ts: 2, continuation: { provider: 'fixture', model: 'fixture', reasoningContent: 'Moss holds **water** in its leaves.' }, toolCalls: [{ id: 'look', name: 'read', arguments: { file_path: 'moss.md' } }] },
+      { role: 'tool', content: '{"success":true,"value":"<content>\\n1: Moss\\n</content>"}', toolCallId: 'look', name: 'read', ts: 3 },
+      { role: 'assistant', content: 'Moss retains water.', ts: 4 }
     ] })
     dispose = register(mock.api)
     const store = getStore(mock.api)
@@ -462,12 +465,16 @@ describe('declared Assistant view slots', () => {
     await store.openChat('canopy')
     const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
-    const group = view.container.querySelector<HTMLDetailsElement>('.assistant-activity-group')!
-    expect(view.queryByText('Inspecting the canopy.')).toBeNull()
-    await act(async () => { group.open = true; fireEvent(group, new Event('toggle')) })
     expect(view.getByText('Inspecting the canopy.')).toBeInTheDocument()
-    await act(async () => { group.open = false; fireEvent(group, new Event('toggle')) })
-    expect(view.queryByText('Inspecting the canopy.')).toBeNull()
+    expect(view.getByText('Moss retains water.')).toBeInTheDocument()
+    const control = view.getByRole('button', { name: /Worked for/ })
+    await act(async () => { fireEvent.click(control) })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Thought it through' })) })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Thought' })) })
+    expect(view.container.querySelector('.assistant-reasoning-body .markdown-body')).toHaveTextContent('Moss holds water in its leaves.')
+    await act(async () => { fireEvent.click(control) })
+    expect(view.container.querySelector('.assistant-reasoning-body, .assistant-group')).toBeNull()
+    expect(view.getByText('Inspecting the canopy.')).toBeInTheDocument()
     expect(view.getByText('Moss retains water.')).toBeInTheDocument()
   })
 
@@ -493,22 +500,22 @@ describe('declared Assistant view slots', () => {
     const Main = views.get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
     for (const view of [render(<Sidebar />), render(<Main navigation={{ setController: vi.fn() }} />)]) {
       await act(async () => {})
+      // Every reply, intermediate or final, is prose outside the fold; tool output stays an unrendered card in its group.
       const prose = [...view.container.querySelectorAll('.assistant-msg .markdown-body')]
-      expect(prose.map(element => element.textContent)).toEqual(['Which mosses grow here?', 'Surveying the plots.', expect.stringContaining('Two plots hold Sphagnum.')])
+      expect(prose.map(element => element.textContent)).toEqual(['Which mosses grow here?', 'Surveying the plots.', 'Two plots mention moss.', expect.stringContaining('Two plots hold Sphagnum.')])
       for (const element of prose) expect(element).toHaveClass('assistant-message-markdown')
-      const group = view.container.querySelector<HTMLDetailsElement>('.assistant-activity-group')!
-      await act(async () => { group.open = true; fireEvent(group, new Event('toggle')) })
-      const commentary = within(group).getByText('Two plots mention moss.').closest('.markdown-body')!
-      expect(commentary.closest('.assistant-activity-commentary')).not.toBeNull()
-      expect(commentary).not.toHaveClass('assistant-message-markdown')
-      const tool = group.querySelector('.assistant-activity')!
-      expect(tool.querySelector('.assistant-activity-output')).toHaveTextContent('{"hits":2}')
+      await act(async () => { fireEvent.click(within(view.container).getByRole('button', { name: /Worked for/ })) })
+      const group = view.container.querySelector<HTMLElement>('.assistant-group')!
+      await act(async () => { fireEvent.click(within(group).getByRole('button', { name: 'Ran commands' })) })
+      await act(async () => { fireEvent.click(group.querySelector<HTMLElement>('.assistant-tool .assistant-row-head')!) })
+      const tool = group.querySelector('.assistant-tool')!
+      expect(tool.querySelector('.assistant-card')).toHaveTextContent('{"hits":2}')
       expect(tool.querySelector('.markdown-body')).toBeNull()
       expect(group.querySelector('.assistant-message-markdown')).toBeNull()
       view.unmount()
     }
     const classes = new Map(markdown.mock.calls.map(([props]) => [props.value, props.className]))
-    expect(Object.fromEntries(classes)).toEqual({ 'Which **mosses** grow here?': 'assistant-message-markdown', 'Surveying the plots.': 'assistant-message-markdown', 'Two plots mention moss.': undefined, [reply]: 'assistant-message-markdown' })
+    expect(Object.fromEntries(classes)).toEqual({ 'Which **mosses** grow here?': 'assistant-message-markdown', 'Surveying the plots.': 'assistant-message-markdown', 'Two plots mention moss.': 'assistant-message-markdown', [reply]: 'assistant-message-markdown' })
 
     const sheet = (document.getElementById('assistant-plugin-styles') as HTMLStyleElement).sheet!
     const rules = [...sheet.cssRules].filter((rule): rule is CSSStyleRule => 'selectorText' in rule)
@@ -526,7 +533,7 @@ describe('declared Assistant view slots', () => {
     })
     expect(declarations('.md-embedded.assistant-message-markdown .md-reading')).toEqual({ 'font-family': 'var(--md-note-font)', 'font-size': 'var(--md-note-size)', 'line-height': 'var(--md-note-line)' })
     expect(declarations('.assistant-bubble.assistant-streaming')).toEqual({ 'font-family': 'var(--markdown-font, var(--body-font))', 'font-size': 'var(--markdown-size, var(--text-font-size))', 'line-height': 'var(--markdown-line-height, 1.65)' })
-    expect(rules.filter(rule => rule.selectorText.includes('.md-embedded')).every(rule => rule.selectorText.includes('.assistant-message-markdown'))).toBe(true)
+    expect(rules.filter(rule => rule.selectorText.includes('.md-embedded')).every(rule => /\.assistant-(message|reasoning)-markdown/.test(rule.selectorText))).toBe(true)
   })
 
   it('switches between project navigation and searchable date groups with saved time mode', async () => {

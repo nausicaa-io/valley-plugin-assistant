@@ -94,7 +94,7 @@ function AttachmentCard({ file }: { file: AttachmentFile }) {
   const showPreview = safe && !failed && (!reducedMotion || !animated || reveal)
   const details = [file.metadata?.media ? label(file.metadata.media) : attachmentTypeLabel(file.fileName, file.mime), file.metadata?.duration === undefined ? null : `${Math.round(file.metadata.duration)} s`, file.metadata?.bytes === undefined ? null : `${Math.max(1, Math.round(file.metadata.bytes / 1024))} KB`].filter(Boolean).join(' · ')
   const status = file.warning || file.metadata?.interpretation === 'partial' || file.metadata?.interpretation === 'unavailable'
-  return <figure ref={root} className={`assistant-media-card${sticker ? ' assistant-media-sticker' : ''}`}>
+  return <figure ref={root} className={`assistant-media-card is-${showPreview ? preview : 'file'}${sticker ? ' assistant-media-sticker' : ''}`}>
     {showPreview && preview === 'image' && <img src={source} alt={file.fileName} loading="lazy" decoding="async" onError={() => setFailed(true)} />}
     {showPreview && (preview === 'audio' || preview === 'video') && <AttachmentMedia file={file} kind={preview} onError={() => setFailed(true)} />}
     {(!showPreview || preview === 'file') && <div className="assistant-media-placeholder">{isDocument(file.fileName, file.mime) ? <FileText /> : <Folder />}{sticker && file.metadata?.emoji && <span aria-label={label('stickerEmoji')}>{file.metadata.emoji}</span>}</div>}

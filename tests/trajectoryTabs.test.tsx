@@ -21,11 +21,8 @@ const stats: ConversationStatistics = { turns: 1, steps: 1, inputTokens: 1200, o
 async function mount() {
   const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
   mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow notes', createdAt: 1, updatedAt: 1, messages: [{ id: 'u1', role: 'user', content: 'List the meadow grasses', ts: 1 }, { id: 'a1', role: 'assistant', content: 'Meadow grasses listed.', ts: 2 }] })
-  let ratings: Record<string, string> = { a1: 'down' }
   const original = mock.api.backend.call
   const call = vi.fn(async (method: string, payload: unknown) => {
-    if (method === 'ratings.read') return ratings
-    if (method === 'ratings.set') { const { messageId, rating } = payload as { messageId: string; rating: string | null }; ratings = { ...ratings }; if (rating) ratings[messageId] = rating; else delete ratings[messageId]; return ratings }
     return method === 'trajectory.read' ? { records, total: records.length } : method === 'trajectory.stats' ? stats : method === 'trajectory.detail' ? {} : original(method, payload)
   })
   mock.api.backend.call = call as typeof mock.api.backend.call
@@ -55,7 +52,7 @@ it('switches between Chat and Trajectory, unmounting the message list and keepin
   await waitFor(() => expect([...view.container.querySelectorAll('.assistant-composer-meta .assistant-stat-chip')].map(chip => chip.textContent)).toEqual(['1 turn 1 step']))
   expect(view.container.querySelector('.assistant-composer-meta')!.lastElementChild).toBe(view.container.querySelector('.assistant-conversation-chip'))
   expect(call.mock.calls.filter(([method]) => method === 'trajectory.stats')).toHaveLength(1)
-  expect(view.container.querySelector('.assistant-msg-meta .assistant-usage-chip')?.textContent).toBe('Usage 1.3K tok')
+  expect(view.container.querySelector('.assistant-turn-footer .assistant-usage-chip')?.textContent).toBe('Usage 1.3K tok')
 
   tabs[0].focus()
   fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
@@ -72,23 +69,16 @@ it('switches between Chat and Trajectory, unmounting the message list and keepin
   expect(view.container.querySelector('.assistant-trajectory')).toBeNull()
 })
 
-it('rates the reply that ends a turn: up or down, exclusive, off on a second click, read back from the chat', async () => {
+it('ends a turn with one meta row: copy, the Usage chip, then the time, and never thumbs or a branch button', async () => {
   const { Page, call } = await mount()
   const view = render(<Page navigation={{ setController: vi.fn() }} />)
   await view.findByText('Meadow grasses listed.')
-  const meta = view.container.querySelector('.assistant-msg.theirs .assistant-msg-meta')!
-  const up = within(meta as HTMLElement).getByRole('button', { name: 'Good response' })
-  const down = within(meta as HTMLElement).getByRole('button', { name: 'Bad response' })
-  await waitFor(() => expect(down).toHaveAttribute('aria-pressed', 'true'))
-  expect(up).toHaveAttribute('aria-pressed', 'false')
-  expect([...meta.children].map(child => child.className.split(' ').at(-1))).toEqual(['assistant-copy-btn', 'assistant-rate-btn', 'assistant-rate-btn', 'assistant-usage-chip', 'assistant-msg-time'])
-  await act(async () => { fireEvent.click(up) })
-  expect(up).toHaveAttribute('aria-pressed', 'true')
-  expect(down).toHaveAttribute('aria-pressed', 'false')
-  await act(async () => { fireEvent.click(up) })
-  expect(up).toHaveAttribute('aria-pressed', 'false')
-  expect(call.mock.calls.filter(([method]) => method === 'ratings.set').map(([, payload]) => payload)).toEqual([{ conversationId: 'meadow', messageId: 'a1', rating: 'up' }, { conversationId: 'meadow', messageId: 'a1', rating: null }])
-  expect(view.container.querySelector('.assistant-msg.mine .assistant-rate-btn')).toBeNull()
+  await waitFor(() => expect(view.container.querySelector('.assistant-turn-footer .assistant-usage-chip')).toBeTruthy())
+  const meta = view.container.querySelector('.assistant-turn-footer')!
+  expect(meta.classList.contains('is-latest')).toBe(true)
+  expect([...meta.children].map(child => child.className.split(' ').at(-1))).toEqual(['assistant-copy-btn', 'assistant-usage-chip', 'assistant-msg-time'])
+  expect(within(meta as HTMLElement).queryByRole('button', { name: /Good response|Bad response/ })).toBeNull()
+  expect(call.mock.calls.filter(([method]) => method.startsWith('ratings.'))).toEqual([])
   expect(view.container.querySelector('.assistant-msg-meta [aria-label*="branch" i]')).toBeNull()
 })
 
@@ -151,9 +141,9 @@ it('counts find-in-chat matches in the message text, including Markdown replies 
   const { readableText, searchMatches } = await import('../src/Page')
   expect(readableText('Which **music** service? See [the `player`](https://x.test) and *more*.\n- spotify: Spotify')).toBe('Which music service? See the player and more.\nspotify: Spotify')
   const items = [
-    { kind: 'message', message: { role: 'user', content: 'open music on a new tab', ts: 1 } },
-    { kind: 'message', message: { role: 'assistant', content: 'Which **music** service would you like? Apple Music or other music.', ts: 2 } },
-    { kind: 'message', message: { role: 'tool', content: 'music', ts: 3 } }
+    { role: 'user', content: 'open music on a new tab', ts: 1 },
+    { role: 'assistant', content: 'Which **music** service would you like? Apple Music or other music.', ts: 2 },
+    { role: 'tool', content: 'music', ts: 3 }
   ] as Parameters<typeof searchMatches>[0]
   expect(searchMatches(items, 'which music')).toEqual([{ item: 1, occurrence: 0 }])
   expect(searchMatches(items, 'music')).toEqual([{ item: 0, occurrence: 0 }, { item: 1, occurrence: 0 }, { item: 1, occurrence: 1 }, { item: 1, occurrence: 2 }])
