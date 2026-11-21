@@ -9544,15 +9544,6 @@
       }
     },
     {
-      "id": "plans",
-      "kind": "directory",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/plans"
-      }
-    },
-    {
       "id": "state",
       "kind": "directory",
       "store": "durable",

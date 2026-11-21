@@ -264,7 +264,6 @@ async function finishDeletion(store: ChatStore, id: string, dir: string | null, 
   const step = async (work: () => Promise<unknown>) => { try { await work() } catch (error) { failures.push(error instanceof Error ? error.message : String(error)) } }
   for (const folder of folders) if (path.basename(folder) === id) await step(async () => { if (!(await store.files.list(folder)).length) await store.files.remove(folder) })
   await step(() => channelStore(api).purge(id))
-  await step(() => store.files.remove(`${store.base}/plans/${id}`))
   if (dir) await step(() => removeChatCache(store, id, dir))
   if (failures.length) throw new Error(failures.join('\n'))
   if (dir) await store.files.remove(dir)

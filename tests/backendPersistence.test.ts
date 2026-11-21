@@ -701,13 +701,13 @@ describe('Assistant package persistence', () => {
       await sink.writeSchemas!([{ id: 'schema', conversationId: chat, name: 'files_read', description: 'Read', parameters: {} } as never])
       await channelStore().put('telegram', 'receipt', { id: `inbound:telegram:${chat}`, conversationId: chat, channelId: 'telegram', chatRef: chat, receivedAt: Date.now() })
       await channelStore().put('telegram', 'delivery', { id: `reply:${chat}:a1`, conversationId: chat, destination: { kind: 'telegram', conversationId: chat, channelId: 'telegram', chatRef: chat }, content: { type: 'text', text: 'Forty plots.' }, state: 'ACCEPTED', providerMessageIds: ['p1'] } as never)
-      files.set(`.valley/plugins/data/assistant/plans/${chat}/plan/revisions/1/plan.md`, encoder.encode('# Plan'))
+      files.set(`.valley/plugins/data/assistant/chats/${chat}/plans/r1/plan.md`, encoder.encode('# Plan'))
     }
     const traces = (chat: string) => [...files.keys()].filter(file => file.includes(chat) || decoder.decode(files.get(file)).includes(chat))
     expect(traces(id).map(file => file.replace(/[0-9a-f]{64}/, '<ref>'))).toEqual(expect.arrayContaining([
       `.valley/plugins/data/assistant/chats/${id}/chat.json`, `.valley/plugins/data/assistant/chats/${id}/events.jsonl`, `.valley/plugins/data/assistant/chats/${id}/run.json`,
       `.valley/plugins/data/assistant/chats/${id}/trajectory.jsonl`, `.valley/plugins/data/assistant/chats/${id}/tool-schemas.json`, `.valley/plugins/data/assistant/chats/${id}/attachments/plot.png`,
-      `.valley/plugins/data/assistant/chats/${id}/outputs/<ref>.txt`, `Inbox/${id}/inbox.txt`, '.valley/plugins/data/assistant/channels/telegram/inbound.jsonl', '.valley/plugins/data/assistant/channels/telegram/outbound.jsonl', `.valley/plugins/data/assistant/plans/${id}/plan/revisions/1/plan.md`]))
+      `.valley/plugins/data/assistant/chats/${id}/outputs/<ref>.txt`, `Inbox/${id}/inbox.txt`, '.valley/plugins/data/assistant/channels/telegram/inbound.jsonl', '.valley/plugins/data/assistant/channels/telegram/outbound.jsonl', `.valley/plugins/data/assistant/chats/${id}/plans/r1/plan.md`]))
     expect(await api.data.dataset('chat_search').get({ id })).not.toBeNull()
     await deleteChat('/realm', id)
     expect(traces(id)).toEqual([])

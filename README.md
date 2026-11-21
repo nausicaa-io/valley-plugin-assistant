@@ -39,9 +39,9 @@ assistant/
 │   ├── trajectory.jsonl           trajectory records (latest line of a record wins) and tool-schemas.json
 │   ├── outputs/<call id>.txt      tool results above 16 KiB, stored whole (the history keeps the model's preview)
 │   ├── outputs/<ref>.txt          long activity arguments, results and command output
-│   ├── plans/<plan id>/r<n>/      the instruction snapshot a plan review is bound to
+│   ├── plans/r<n>/                one folder per plan revision, written once by Assistant: plan.md, tasks.md,
+│                                  acceptance.md, decisions.md and instructions.md (the snapshot the review is bound to)
 │   └── attachments/<file name>    the chat's own files under their original names
-├── plans/<chat id>/               plan artifacts Valley core writes for a plan scope (core-owned path)
 ├── state/running/<chat id>        a marker per run still to recover (running, or turns waiting), so a start reads only those
 ├── state/instructions-last-valid/ one last valid copy per instruction note, used to compile again while a note is invalid
 ├── state/pending-approvals.json   channel approvals still open
@@ -163,7 +163,7 @@ What the model sees of a conversation is rebuilt for every request from `events.
 - **Compaction.** When the metered context reaches 80 % of the model's window, older tool results (not those of the two newest turns) are trimmed to their first 4,096 and last 1,024 characters. If that is not enough, the older history is summarised by the conversation's own model with a fixed checkpoint template, sent after the conversation's unchanged prefix so the provider's cache is reused; the newest turns, about 16 % of the request budget, stay verbatim. Nothing a pending plan approval or an open question depends on is trimmed or summarised. Each compaction is recorded as `compaction` events (start, trim, summary, end); a failed or empty summary is an `error` event, leaves the conversation as it was and is not tried again before the next user turn. The backend operation `session.compact` (and the `session.compact` RPC) compacts now, queued like a turn; `session.compactions` lists the recorded compactions.
 - **Request order.** System prompt, tool definitions, the history (with the summary in place of what it covers), then the runtime context (access mode, working directory, roots), so changing context never invalidates the cached prefix.
 
-Each attachment belongs to one chat: it is in that chat's `attachments/` folder, or in `<folder>/<chat id>/` when a Default attachment folder is configured. Deleting a chat first renames its folder into `chats/.deleting/` (so it disappears from every list at once), then removes its attachments in a configured folder (a file the user changed is kept and named), that folder when it is left empty, its channel records, its plan artifacts, its search row and its folder. A deletion cut short is finished at the next start. Source files and project files are never touched.
+Each attachment belongs to one chat: it is in that chat's `attachments/` folder, or in `<folder>/<chat id>/` when a Default attachment folder is configured. Deleting a chat first renames its folder into `chats/.deleting/` (so it disappears from every list at once), then removes its attachments in a configured folder (a file the user changed is kept and named), that folder when it is left empty, its channel records, its search row and its folder (plan artifacts included). A deletion cut short is finished at the next start. Source files and project files are never touched.
 
 Each turn groups intermediate commentary and tool work in one collapsed stopwatch section with elapsed time and a scrollable timeline. Expanding it retains nested calls, approvals, failures, commands, stdout/stderr, exit status, file diffs, and paged redacted output. Final replies have one copy action and optional timestamps on hover or keyboard focus. Large arguments and results are stored separately from the shortened model context.
 
