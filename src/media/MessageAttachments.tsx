@@ -3,7 +3,8 @@ import type { AiMessage } from '../types'
 import { React, api } from '../runtime'
 import { uiText } from '../localization'
 import { fileOpenHandlers } from '../tabs'
-import { Folder } from '../icons'
+import { FileText, Folder } from '../icons'
+import { attachmentTypeLabel, isDocument } from '../documentTypes'
 import css from './media.css'
 
 type AttachmentFile = NonNullable<AiMessage['attachmentFiles']>[number]
@@ -91,12 +92,12 @@ function AttachmentCard({ file }: { file: AttachmentFile }) {
   const animated = file.metadata?.animated || file.metadata?.video || /\.(gif|tgs)$/i.test(file.fileName)
   const sticker = file.metadata?.media === 'sticker'
   const showPreview = safe && !failed && (!reducedMotion || !animated || reveal)
-  const details = [file.metadata?.media ? label(file.metadata.media) : file.mime, file.metadata?.duration === undefined ? null : `${Math.round(file.metadata.duration)} s`, file.metadata?.bytes === undefined ? null : `${Math.max(1, Math.round(file.metadata.bytes / 1024))} KB`].filter(Boolean).join(' · ')
+  const details = [file.metadata?.media ? label(file.metadata.media) : attachmentTypeLabel(file.fileName, file.mime), file.metadata?.duration === undefined ? null : `${Math.round(file.metadata.duration)} s`, file.metadata?.bytes === undefined ? null : `${Math.max(1, Math.round(file.metadata.bytes / 1024))} KB`].filter(Boolean).join(' · ')
   const status = file.warning || file.metadata?.interpretation === 'partial' || file.metadata?.interpretation === 'unavailable'
   return <figure ref={root} className={`assistant-media-card${sticker ? ' assistant-media-sticker' : ''}`}>
     {showPreview && preview === 'image' && <img src={source} alt={file.fileName} loading="lazy" decoding="async" onError={() => setFailed(true)} />}
     {showPreview && (preview === 'audio' || preview === 'video') && <AttachmentMedia file={file} kind={preview} onError={() => setFailed(true)} />}
-    {(!showPreview || preview === 'file') && <div className="assistant-media-placeholder"><Folder />{sticker && file.metadata?.emoji && <span aria-label={label('stickerEmoji')}>{file.metadata.emoji}</span>}</div>}
+    {(!showPreview || preview === 'file') && <div className="assistant-media-placeholder">{isDocument(file.fileName, file.mime) ? <FileText /> : <Folder />}{sticker && file.metadata?.emoji && <span aria-label={label('stickerEmoji')}>{file.metadata.emoji}</span>}</div>}
     <figcaption><span className="assistant-media-name" title={file.fileName}>{file.fileName}</span>{details && <span className="assistant-media-detail">{details}</span>}
       {(failed || preview === 'file' && sticker) && <span className="assistant-media-detail">{label('previewUnavailable')}</span>}
       {status && <span className="assistant-media-warning">{label(file.metadata?.interpretation === 'partial' ? 'partial' : 'unreadable')}</span>}

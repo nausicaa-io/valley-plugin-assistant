@@ -26,4 +26,17 @@ describe('durable attachment extraction', () => {
     expect(detectType(bytes, 'video/webm')).toEqual({ mime: 'video/webm', kind: 'file' })
     expect(detectType(bytes, 'audio/webm')).toEqual({ mime: 'audio/webm', kind: 'audio' })
   })
+  it('names Office and OpenDocument containers by their extension, and keeps a plain zip a zip', () => {
+    const zip = new Uint8Array([0x50, 0x4b, 3, 4, 20, 0]), ole = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+    expect(detectType(zip, 'application/zip', 'sample.docx')).toEqual({ mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', kind: 'file' })
+    expect(detectType(zip, '', 'Budget.XLSX').mime).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    expect(detectType(zip, '', 'deck.pptx').mime).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation')
+    expect(detectType(zip, '', 'brief.odt').mime).toBe('application/vnd.oasis.opendocument.text')
+    expect(detectType(zip, '', 'table.ods').mime).toBe('application/vnd.oasis.opendocument.spreadsheet')
+    expect(detectType(zip, '', 'slides.odp').mime).toBe('application/vnd.oasis.opendocument.presentation')
+    expect(detectType(ole, '', 'old.doc').mime).toBe('application/msword')
+    expect(detectType(zip, '', 'archive.zip').mime).toBe('application/zip')
+    // A zip renamed to .doc is not a legacy Word file: the extension only names the container it belongs to.
+    expect(detectType(zip, '', 'renamed.doc').mime).toBe('application/zip')
+  })
 })

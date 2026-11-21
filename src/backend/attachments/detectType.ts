@@ -1,6 +1,12 @@
 import type { InboundAttachment } from '../../types'
+import { CONTAINER_DOCUMENT_TYPES } from '../../documentTypes'
 
-export function detectType(bytes: Uint8Array, declared = ''): { mime: string; kind: InboundAttachment['kind'] } {
+/**
+ * The type of an imported file from its first bytes. Office Open XML and OpenDocument files are zip containers and the
+ * legacy Office formats OLE containers: for those the file name's extension names the type (21 Nov: a dropped .docx showed
+ * as application/zip).
+ */
+export function detectType(bytes: Uint8Array, declared = '', fileName = ''): { mime: string; kind: InboundAttachment['kind'] } {
   const header = new TextDecoder('latin1').decode(bytes.subarray(0, 1024))
   let mime = 'application/octet-stream', kind: InboundAttachment['kind'] = 'file'
   if (header.startsWith('%PDF-')) { mime = 'application/pdf'; kind = 'pdf' }
@@ -15,9 +21,16 @@ export function detectType(bytes: Uint8Array, declared = ''): { mime: string; ki
   else if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3 && header.includes('webm')) { mime = declared.startsWith('audio/') ? 'audio/webm' : 'video/webm'; kind = mime.startsWith('audio/') ? 'audio' : 'file' }
   else if (bytes[0] === 0x1f && bytes[1] === 0x8b && declared === 'application/x-tgsticker') mime = 'application/x-tgsticker'
   else if (header.slice(4, 8) === 'ftyp') { mime = declared.startsWith('audio/') ? 'audio/mp4' : 'video/mp4'; kind = mime.startsWith('audio/') ? 'audio' : 'file' }
-  else if (header.startsWith('PK\x03\x04')) mime = 'application/zip'
+  else if (header.startsWith('PK\x03\x04')) mime = containerType(fileName, 'zip') ?? 'application/zip'
+  else if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) mime = containerType(fileName, 'ole') ?? 'application/x-ole-storage'
   else if (!bytes.includes(0) && declared.startsWith('text/')) mime = declared
   const normalized = declared.split(';')[0].trim().toLowerCase().replace('image/jpg', 'image/jpeg')
   if (normalized && /^(image\/|audio\/|application\/pdf$)/.test(normalized) && normalized !== mime) throw new Error(`Attachment signature does not match declared type ${normalized}`)
   return { mime, kind }
+}
+
+/** The document type a container's extension names, when the container is the one that format uses. */
+function containerType(fileName: string, container: 'zip' | 'ole'): string | undefined {
+  const type = CONTAINER_DOCUMENT_TYPES[fileName.split('.').pop()?.toLowerCase() ?? '']
+  return type?.container === container ? type.mime : undefined
 }

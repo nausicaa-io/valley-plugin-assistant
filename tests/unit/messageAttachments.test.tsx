@@ -71,3 +71,16 @@ it('never previews executable documents or arbitrary remote paths', () => {
   for (const path of ['https://example.org/image.png', 'file:///tmp/image.png', '../image.png', '.valley/plugins/data/other/image.png']) expect(safeAttachmentPath(path)).toBe(false)
   expect(safeAttachmentPath('Attachments/forest.webp')).toBe(true)
 })
+
+it('shows an Office file\'s type from its extension with a document glyph, also for cards stored as application/zip', async () => {
+  mockPreviews()
+  const { container } = render(<MessageAttachments files={[
+    { fileName: 'sample.docx', path: '.valley/plugins/data/assistant/chats/c/attachments/sample.docx', kind: 'file', mime: 'application/zip' },
+    { fileName: 'plan.ods', path: '.valley/plugins/data/assistant/chats/c/attachments/plan.ods', kind: 'file', mime: 'application/vnd.oasis.opendocument.spreadsheet' },
+    { fileName: 'bundle.zip', path: '.valley/plugins/data/assistant/chats/c/attachments/bundle.zip', kind: 'file', mime: 'application/zip' }
+  ]} />)
+  const details = [...container.querySelectorAll('.assistant-media-card')].map(card => card.querySelector('.assistant-media-detail')?.textContent)
+  expect(details).toEqual(['DOCX', 'ODS', 'application/zip'])
+  const glyphs = [...container.querySelectorAll('.assistant-media-placeholder svg path')].map(path => path.getAttribute('d'))
+  expect(glyphs.filter(d => d?.startsWith('M14 3H7')).length).toBe(2)
+})

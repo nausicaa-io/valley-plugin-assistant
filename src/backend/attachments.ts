@@ -90,7 +90,7 @@ const inbound = (record: Attachment): InboundAttachment => ({ id: record.id, pat
 
 export async function importAttachment(input: { fileName: string; kind: InboundAttachment['kind']; mime?: string; bytes: Uint8Array; folder?: string; chatId?: string }, api: OwnerApi = backendApi()): Promise<InboundAttachment> {
   if (input.bytes.length > Math.min(32 * 1024 * 1024, (await effectiveSettings(REALM_ROOT, api)).importMaxBytes)) throw new Error('Attachment exceeds the in-memory import limit. Use bounded file streaming for larger imports.')
-  const id = crypto.randomUUID(), detected = detectType(input.bytes, input.mime)
+  const id = crypto.randomUUID(), detected = detectType(input.bytes, input.mime, input.fileName)
   const folder = input.folder ?? String(api.settings.get().attachmentFolder ?? '')
   const file = await destination(id, input.fileName, input.chatId, folder, api)
   await fs.atomicWriteFile(file, input.bytes, api)
@@ -112,7 +112,7 @@ export async function importAttachmentFile(input: { fileHandle: string; fileName
       const part = await api.files.read(input.fileHandle, { offset, maxBytes: 1024 * 1024 })
       const bytes = Uint8Array.from(atob(part.base64), character => character.charCodeAt(0))
       if (offset + bytes.length > settings.importMaxBytes) throw new Error('Attachment exceeds the configured import limit')
-      detected ??= detectType(bytes, input.mime)
+      detected ??= detectType(bytes, input.mime, input.fileName)
       hasher.update(bytes)
       await api.storage.writeBytes(target, part.base64, offset > 0)
       if (!part.done && !bytes.length) throw new Error('Attachment stream stopped before completion')
