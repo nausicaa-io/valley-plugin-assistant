@@ -25,7 +25,7 @@ type EventBody = ChatEvent extends infer E ? E extends ChatEvent ? Omit<E, 'at'>
 /** Record events committed together with a change of the conversation. */
 export type CommitEvents = EventBody[]
 const turnEvent = (turn: QueuedTurn | TurnSubmission, state: 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'REMOVED'): EventBody => { const { thread: _thread, ...value } = turn as TurnSubmission; return { type: 'turn', record: { turn: structuredClone(value), state } } }
-const runOf = (session: SessionSnapshot): ChatRun => ({ revision: session.revision, state: session.state, runId: session.runId, queue: session.queue, currentTurn: session.currentTurn, paused: session.paused, error: session.error })
+const runOf = (session: SessionSnapshot): ChatRun => ({ revision: session.revision, state: session.state, runId: session.runId, queue: session.queue, currentTurn: session.currentTurn, paused: session.paused, error: session.error, ...(session.thread?.question ? { question: session.thread.question } : {}) })
 
 export interface CoordinatorPorts {
   run(session: SessionSnapshot, turn: QueuedTurn | undefined, controls: RunControls): Promise<void>
@@ -134,7 +134,7 @@ export class SessionCoordinator {
     const id = session.conversationId
     this.retain(id)
     if (!this.unloaded.has(id)) return
-    const read = async (store: ChatStore) => { const meta = await store.meta(id); return meta ? threadOf(meta, (await store.log(id)).messages.slice()) : null }
+    const read = async (store: ChatStore) => { const meta = await store.meta(id); return meta ? threadOf(meta, (await store.log(id)).messages.slice(), await store.run(id)) : null }
     const thread = await read(this.scoped(api)).catch(() => read(this.store))
     if (!this.unloaded.has(id)) { session.thread ??= structuredClone(this.sessions.get(id)?.thread); return }
     if (!thread) throw new Error('Conversation is unavailable')
@@ -239,7 +239,7 @@ export class SessionCoordinator {
   private async reread(id: string, api?: OwnerApi): Promise<SessionSnapshot> {
     const store = this.scoped(api), meta = await store.meta(id), run = await store.run(id), log = await store.log(id)
     if (!meta) throw new Error('Conversation is unavailable')
-    return { conversationId: id, revision: run?.revision ?? 0, state: run?.state ?? 'IDLE', runId: run?.runId ?? null, streamingText: '', queue: run?.queue ?? [], ...(run?.currentTurn ? { currentTurn: run.currentTurn } : {}), paused: run?.paused ?? false, error: run?.error ?? null, context: log.context, thread: threadOf(meta, log.messages.slice()) }
+    return { conversationId: id, revision: run?.revision ?? 0, state: run?.state ?? 'IDLE', runId: run?.runId ?? null, streamingText: '', queue: run?.queue ?? [], ...(run?.currentTurn ? { currentTurn: run.currentTurn } : {}), paused: run?.paused ?? false, error: run?.error ?? null, context: log.context, thread: threadOf(meta, log.messages.slice(), run) }
   }
 
   async enqueue(input: TurnSubmission, effects: CommitEvents = [], api?: OwnerApi): Promise<SessionSnapshot> {
@@ -259,7 +259,7 @@ export class SessionCoordinator {
         this.sessions.set(input.conversationId, session)
       }
       if (session) await this.hydrate(session, api)
-      const turn: QueuedTurn = { ...(input.compact ? { compact: true, ...(input.compactFocus ? { compactFocus: input.compactFocus } : {}) } : {}), admissionPending: input.admissionPending, targetReference: input.targetReference, targetFallback: input.targetFallback, inputFingerprint: input.inputFingerprint, questionId: input.questionId, callbackData: input.callbackData, channelActor: input.channelActor, id: input.id, conversationId: input.conversationId, text: input.text, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
+      const turn: QueuedTurn = { ...(input.compact ? { compact: true, ...(input.compactFocus ? { compactFocus: input.compactFocus } : {}) } : {}), admissionPending: input.admissionPending, targetReference: input.targetReference, targetFallback: input.targetFallback, inputFingerprint: input.inputFingerprint, questionId: input.questionId, ...(input.answerOption !== undefined ? { answerOption: input.answerOption } : {}), callbackData: input.callbackData, channelActor: input.channelActor, id: input.id, conversationId: input.conversationId, text: input.text, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
       session.queue.push(turn)
       if (session.state === 'IDLE') session.state = 'QUEUED'
       await this.commit(session, 'enqueued', turn, [turnEvent(turn, 'PENDING'), ...effects], api)

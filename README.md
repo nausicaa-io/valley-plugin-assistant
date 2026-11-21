@@ -33,9 +33,10 @@ assistant/
 │   │                              revision), pinned, guard overrides, ratings: the only copy of each value
 │   ├── instructions.md            only once the user writes instructions for this chat (Conversation tab); removed when emptied
 │   ├── events.jsonl               append-only history: messages by position, context usage and its metering anchor, turns,
-│   │                              tool executions, questions, plans and approvals, compaction steps, errors, extractions,
+│   │                              tool executions, questions (`question/asked`, `/answered`, `/closed`), plans and approvals, compaction steps, errors, extractions,
 │   │                              attachments, activity
-│   ├── run.json                   the live run: queue, state, current turn (written on state changes, never per token)
+│   ├── run.json                   the live run: queue, state, current turn, the open question (written on state
+│   │                              changes, never per token)
 │   ├── trajectory.jsonl           trajectory records (latest line of a record wins) and tool-schemas.json
 │   ├── outputs/<call id>.txt      tool results above 16 KiB, stored whole (the history keeps the model's preview)
 │   ├── outputs/<ref>.txt          long activity arguments, results and command output
@@ -84,10 +85,41 @@ space or the end.
 | `/start` | the welcome without a reset | — | ✓ |
 
 The app refuses `/plan`, `/model` and `/effort` while the chat's turn runs, with the reason under the composer; the draft
-stays. In a channel, a command that changes state is accepted only from the authenticated sender (named in the
-connection's allow-list, or the private chat's own sender); `/help`, `/start`, `/skills` and `/usage` answer anyone the
-connection accepts. Custom commands are the notes in `commands/`; a chat's and a connection's own command lists still
-narrow them.
+stays. Custom commands are the notes in `commands/`; a chat's and a connection's own command lists still narrow them.
+
+## Who can reach the assistant through a channel
+
+A connection's allow-list names chats and people (Telegram chat and user ids, WhatsApp phone numbers). A message, a
+command or a button press is accepted only when its chat is listed and its sender is that private chat's own person or
+is listed by id; in a listed group, members who are not listed reach nothing, and a message without a sender is never
+accepted (`src/backend/channels/senders.ts`, 21 Nov). Both adapters drop everything else before it is stored, without a
+reply, and the backend checks again against the current allow-list before a message reaches a conversation. An empty
+allow-list accepts nobody. A WhatsApp webhook is accepted only with Meta's signature over the app secret.
+
+## Answer buttons
+
+When the model asks something with `ask_user` (a question, an optional short header, 2 to 6 options of a label and an
+optional one-line description, an optional `recommended` option and `allowOther`), the options appear as buttons on
+every surface; the limits are the named constants in `src/questions.ts`, and input outside them is refused with the
+reason so the model asks again, never cut. The recommended option is shown first and marked.
+
+- **App:** a card under the asking message (main page and right sidebar): one tab stop, arrow keys, Home, End, Enter or
+  Space. Typing in the composer answers too (a typed option label counts as that option). Answered, the card shows the
+  choice and no active buttons; once a newer turn started, an unanswered card is disabled. Telegram and WhatsApp
+  mirrors show the same cards, read-only.
+- **Telegram:** one message with an inline keyboard, one option per row (`callback_data` `q:<question id>:<option>`);
+  every press is acknowledged; an accepted one turns the keyboard into "✓ <choice>", a repeated or stale one is told
+  "Already answered", a press by anyone but the question's recipient is refused. The recommended option carries
+  "(recommended)".
+- **WhatsApp:** up to three options as reply buttons, up to ten as a list message, else numbered text ("Reply 1-n"); a
+  label, description, header or body over a form's limit (`WHATSAPP_LIMITS` in `capabilities.ts`, from the Cloud API
+  documentation) moves the question to the next form. A typed number or the exact label answers too.
+
+A press answers only its question: it is never a plan approval (Refine plan / Yes, implement it keep their own buttons)
+and never the approval of a guarded action. Questions are `question/asked`, `question/answered` (option or the user's own
+text, actor, surface) and `question/closed` events in the chat's `events.jsonl`; the open question is in `run.json` and
+survives reopening the chat and a restart. A newer turn that does not answer it (a command, a plan approval, text where
+only the options count, an answer after 24 hours) closes it.
 
 ## Skills
 

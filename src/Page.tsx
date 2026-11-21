@@ -43,6 +43,7 @@ import { uiText } from './localization'
 import { LuSettings } from './settingsIcons'
 import { fileOpenHandlers } from './tabs'
 import { TrajectoryView } from './trajectory/TrajectoryView'
+import { QuestionCard, questionCardStates } from './QuestionCard'
 import { STEP_SEGMENT_ID } from './trajectory/StepInspector'
 import { ConversationChip, conversationChipShown, TurnUsageChip } from './trajectory/ConversationStats'
 import { useConversationStats } from './trajectory/client'
@@ -142,9 +143,11 @@ export function buildRenderItems(messages: AiMessage[], steps: ActivityStep[] = 
       }
 
       const callIds = new Set(message.toolCalls.map((call) => call.id))
-      const results: AiMessage[] = []
+      const results: AiMessage[] = [], asked: AiMessage[] = []
       let j = i + 1
-      while (j < messages.length && messages[j].role === 'tool') {
+      // A question `ask_user` shows is saved while the call runs, before its result: it follows the call's work row.
+      while (j < messages.length && (messages[j].role === 'tool' || (messages[j].role === 'assistant' && messages[j].question && !messages[j].toolCalls?.length))) {
+        if (messages[j].role !== 'tool') { asked.push(messages[j]); j += 1; continue }
         const toolCallId = messages[j].toolCallId
         if (toolCallId && !callIds.has(toolCallId)) break
         results.push(messages[j])
@@ -161,6 +164,7 @@ export function buildRenderItems(messages: AiMessage[], steps: ActivityStep[] = 
       })
       results.filter((result) => !usedResults.has(result)).forEach((result) => entries.push({ result }))
       items.push({ kind: 'activity', entries })
+      for (const message of asked) items.push({ kind: 'message', message })
       i = j
       continue
     }
@@ -346,7 +350,8 @@ const MessageMeta: FC<{ content: string; ts?: number; showTime: boolean; turn?: 
 }
 
 /** One message row: user / assistant text. */
-const MessageRow: FC<{ message: AiMessage; showMeta?: boolean; copyText?: string; showTime: boolean; turn?: TrajectoryTurnUsage; rating?: MessageRatingControl; navTurn?: number; renderIndex?: number; searchCurrent?: boolean }> = ({
+const MessageRow: FC<{ message: AiMessage; showMeta?: boolean; copyText?: string; showTime: boolean; turn?: TrajectoryTurnUsage; rating?: MessageRatingControl; navTurn?: number; renderIndex?: number; searchCurrent?: boolean; questionCard?: React.ReactNode }> = ({
+  questionCard,
   renderIndex,
   searchCurrent,
   message,
@@ -365,6 +370,7 @@ const MessageRow: FC<{ message: AiMessage; showMeta?: boolean; copyText?: string
     <div className={`assistant-msg ${mine ? 'mine' : 'theirs'}${searchCurrent ? ' is-search-current' : ''}`} data-nav-turn={navTurn} data-render-index={renderIndex}>
       <MessageAttachments files={message.attachmentFiles} />
       {content && (message.error ? <ErrorNotice error={content} /> : <div className={`assistant-bubble${mine && plainLines(content) ? ' is-fit' : ''}`}>{mine && plainLines(content) && <span className="assistant-bubble-sizer" aria-hidden="true">{content}</span>}<BubbleContent content={content} className="assistant-message-markdown" /></div>)}
+      {questionCard}
       {showMeta && <MessageMeta content={copyText ?? content} ts={message.ts} showTime={showTime} turn={mine ? undefined : turn} rating={mine ? undefined : rating} />}
     </div>
   )
@@ -689,6 +695,8 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const messages = React.useMemo(() => snap.active?.messages ?? [], [snap.active?.messages])
   const renderItems = React.useMemo(() => buildRenderItems(messages, activity.steps), [messages, activity.steps])
   const turnCopy = React.useMemo(() => turnEndCopyText(renderItems), [renderItems])
+  const openQuestionId = snap.active?.question?.id
+  const questionStates = React.useMemo(() => questionCardStates(messages, openQuestionId), [messages, openQuestionId])
   const conversationId = snap.active?.id
   const hasTurns = messages.length > 0
   const stats = useConversationStats(conversationId && hasTurns ? conversationId : undefined)
@@ -1002,6 +1010,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
               navTurn={navTurns.get(i)}
               renderIndex={i}
               searchCurrent={searchItem === i}
+              questionCard={item.message.question && questionStates.get(item.message.question.id) ? <QuestionCard question={item.message.question} state={questionStates.get(item.message.question.id)!} readOnly={readOnly || snap.activeBusy} onAnswer={option => { void store.answerQuestion(item.message.question!.id, option) }} /> : undefined}
             />
           ) : (
             <WorkDisclosure key={i} summary={<><WorkDuration startedAt={item.startedAt} endedAt={item.endedAt} running={snap.activeBusy && !renderItems.slice(i + 1).some(next => next.kind === 'message' && next.message.role === 'user')} /><ChevronRight className="assistant-activity-caret" />{stoppedWork === i && <span className="assistant-work-stopped" role="status">{uiText('assistant.run.stopped')}</span>}</>}>
@@ -1029,20 +1038,6 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           <ApprovalCard request={snap.pending} onRespond={(a) => store.respond(snap.pending!.requestId, a)} />
         )}
 
-        {!readOnly && snap.active?.question && (
-          <div className="assistant-question-choices">
-            {snap.active.question.choices.map((c) => (
-              <button
-                key={c.value}
-                className="assistant-btn assistant-btn-ghost"
-                disabled={snap.activeBusy}
-                onClick={() => void store.answerQuestion(c.value)}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
       </api.ui.ScrollPanel>
       {navigatorShown && <MessageNavigator items={navItems} active={readingIndex} area={messagesArea} content={messageContent} onJump={index => { jumpToMessage(messageContent, index) }} />}

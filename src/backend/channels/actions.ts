@@ -5,7 +5,6 @@ import type { MessageDestination, MessageContent } from '../../contracts/channel
 import type { ChannelBus } from './bus'
 import type { OutboundDelivery } from './deliveryQueue'
 import { parseModelPickerCallback } from '../../channelCallbacks'
-import type { Question } from './questionManager'
 
 export interface PlanChannelAction {
   kind: 'plan.approve' | 'plan.refine'
@@ -17,8 +16,6 @@ export interface PlanChannelAction {
 }
 export interface ChannelActor { channelId: string; chatRef: string; senderId: string; messageId?: string }
 interface ActionHandle { id: string; conversationId: string; action: PlanChannelAction; actor: ChannelActor; expiresAt: number; state: 'WAITING' | 'OPEN' | 'CONSUMED' }
-/** Questions live in their conversation's history. */
-const questionOf = async (chats: ChatStore, conversationId: string, id: string): Promise<Question | null> => (await chats.exists(conversationId)) ? (await chats.log(conversationId)).questions.get(id) ?? null : null
 
 export class ChannelActions {
   constructor(private channels: ChannelStore, private chats: () => ChatStore = () => chatStore()) {}
@@ -54,18 +51,16 @@ export class ChannelActions {
   }
 }
 
-interface ChoiceHandle { id: string; conversationId: string; value: string; questionId?: string; reply?: string; actor: ChannelActor; expiresAt: number; state: 'WAITING' | 'OPEN' | 'CONSUMED' }
+interface ChoiceHandle { id: string; conversationId: string; value: string; reply?: string; actor: ChannelActor; expiresAt: number; state: 'WAITING' | 'OPEN' | 'CONSUMED' }
 interface ChoiceBundle { id: string; conversationId: string; kind: 'choices'; destination: MessageDestination; content: Extract<MessageContent, { type: 'buttons' | 'list' }>; state: 'WAITING' | 'BOUND' }
 
 export class ChannelChoices {
   constructor(private channels: ChannelStore, private chats: () => ChatStore = () => chatStore()) {}
   private persist(handle: ChoiceHandle) { return this.channels.put(handle.actor.channelId, 'action', handle) }
-  async issue(conversationId: string, value: string, actor: ChannelActor, questionId?: string): Promise<string> {
-    if (questionId) {
-      const question = await questionOf(this.chats(), conversationId, questionId)
-      if (!question || question.state !== 'OPEN' || question.expiresAt <= Date.now() || question.conversationId !== conversationId || question.connectionId !== actor.channelId || question.recipientId !== actor.senderId || !question.choices.some(choice => choice.value === value)) throw new Error('Question choice is unavailable')
-    } else if (!parseModelPickerCallback(value)) throw new Error('Unsupported configuration choice')
-    const handle: ChoiceHandle = { id: `choice:${crypto.randomUUID()}`, conversationId, value, questionId, actor, state: 'WAITING', expiresAt: Date.now() + 60 * 60 * 1000 }
+  /** A `/model` picker button. Answer buttons of a question are not handles: they carry `q:<id>:<option>` (see src/questions.ts). */
+  async issue(conversationId: string, value: string, actor: ChannelActor): Promise<string> {
+    if (!parseModelPickerCallback(value)) throw new Error('Unsupported configuration choice')
+    const handle: ChoiceHandle = { id: `choice:${crypto.randomUUID()}`, conversationId, value, actor, state: 'WAITING', expiresAt: Date.now() + 60 * 60 * 1000 }
     await this.persist(handle)
     return handle.id
   }
@@ -84,17 +79,13 @@ export class ChannelChoices {
       handle.actor.messageId = messageId; handle.state = 'OPEN'; await this.persist(handle)
     })
   }
-  async consume(id: string, actor: ChannelActor, run: (value: string, questionId?: string, reply?: boolean) => Promise<void>): Promise<boolean> {
+  async consume(id: string, actor: ChannelActor, run: (value: string, reply?: boolean) => Promise<void>): Promise<boolean> {
     if (!id.startsWith('choice:')) return false
     return runExclusive(`action:${id}`, async () => {
       const handle = await this.channels.get<ChoiceHandle>(actor.channelId, 'action', id)
       if (!handle || handle.state !== 'OPEN' || handle.expiresAt <= Date.now() || handle.actor.channelId !== actor.channelId || handle.actor.chatRef !== actor.chatRef || handle.actor.senderId !== actor.senderId || !handle.actor.messageId || handle.actor.messageId !== actor.messageId) return false
       if (!await this.chats().exists(handle.conversationId)) return false
-      if (handle.questionId) {
-        const question = await questionOf(this.chats(), handle.conversationId, handle.questionId)
-        if (!question || question.state !== 'OPEN' || question.expiresAt <= Date.now() || question.conversationId !== handle.conversationId || question.connectionId !== actor.channelId || question.recipientId !== actor.senderId || !question.choices.some(choice => choice.value === handle.value)) return false
-        await run(handle.value, handle.questionId)
-      } else if (handle.reply !== undefined) await run(handle.reply, undefined, true)
+      if (handle.reply !== undefined) await run(handle.reply, true)
       else await run(handle.value)
       handle.state = 'CONSUMED'; await this.persist(handle)
       return true
@@ -118,7 +109,7 @@ export class ChannelChoices {
   }
 }
 
-export async function sendChannelChoices(channels: ChannelStore, bus: Pick<ChannelBus, 'send'>, input: { id: string; destination: MessageDestination; senderId: string; text: string; choices: Array<{ label: string; value: string }>; questionId?: string }, chats: () => ChatStore = () => chatStore()) {
+export async function sendChannelChoices(channels: ChannelStore, bus: Pick<ChannelBus, 'send'>, input: { id: string; destination: MessageDestination; senderId: string; text: string; choices: Array<{ label: string; value: string }> }, chats: () => ChatStore = () => chatStore()) {
   if (!input.destination.channelId || !input.destination.chatRef || !input.senderId) throw new Error('An authenticated channel recipient is required')
   const id = `choice-bundle:${input.id}`, handles = new ChannelChoices(channels, chats), channelId = input.destination.channelId
   return runExclusive(`reply:${id}`, async () => {
@@ -127,7 +118,7 @@ export async function sendChannelChoices(channels: ChannelStore, bus: Pick<Chann
       const actor = { channelId: input.destination.channelId!, chatRef: input.destination.chatRef!, senderId: input.senderId }
       const choices: Array<{ label: string; value: string }> = []
       if (!input.choices.length || input.choices.length > (input.destination.kind === 'whatsapp' ? 10 : 20)) throw new Error('Too many choices for this channel')
-      for (const choice of input.choices) choices.push({ label: choice.label, value: await handles.issue(input.destination.conversationId, choice.value, actor, input.questionId) })
+      for (const choice of input.choices) choices.push({ label: choice.label, value: await handles.issue(input.destination.conversationId, choice.value, actor) })
       const content: ChoiceBundle['content'] = input.destination.kind === 'whatsapp' && choices.length > 3 ? { type: 'list', text: input.text, button: 'Choose answer', sections: [{ title: 'Answers', rows: choices.map(choice => ({ id: choice.value, title: [...choice.label].slice(0, 24).join('') })) }] } : { type: 'buttons', text: input.text, choices: choices.map(choice => ({ ...choice, label: input.destination.kind === 'whatsapp' ? [...choice.label].slice(0, 20).join('') : choice.label })) }
       bundle = { id, conversationId: input.destination.conversationId, destination: input.destination, content, kind: 'choices', state: 'WAITING' }
       await channels.put(channelId, 'reply', bundle)

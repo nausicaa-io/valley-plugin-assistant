@@ -25,7 +25,9 @@ function fixture() {
     reply: vi.fn(async (_text: string) => {}), buttons: vi.fn(async (_text: string, _choices: Array<{ label: string; value: string }>) => {})
   }
   const owner = { senderId: '123', chatType: 'private' }
-  const dispatch = (text: string, callbackData?: string, channel?: ChannelInfo, actor: ConversationCommandInput['actor'] = owner) => dispatchConversationCommand({ text, callbackData, thread, channel, actor }, ports)
+  // The connection lists this private chat, as every accepted channel message's connection does.
+  const listed = { type: 'telegram', allowFrom: ['123'] } as ChannelInfo
+  const dispatch = (text: string, callbackData?: string, channel: ChannelInfo = listed, actor: ConversationCommandInput['actor'] = owner) => dispatchConversationCommand({ text, callbackData, thread, channel, actor }, ports)
   return { thread, config, overall, skills, ports, dispatch, setLevels: (value: ReasoningEffort[]) => { levels = value } }
 }
 const lastReply = (f: ReturnType<typeof fixture>) => f.ports.reply.mock.calls.at(-1)?.[0]
@@ -181,11 +183,13 @@ describe('backend conversation commands', () => {
     expect(f.ports.update).not.toHaveBeenCalled(); expect(f.ports.clear).not.toHaveBeenCalled()
     await f.dispatch('/help', undefined, undefined, stranger)
     expect(lastReply(f)).toContain('Commands:')
-    // A group member named in the connection's allow-list is authenticated.
-    expect(authenticatedSender(f.thread, { allowFrom: ['999'] }, stranger)).toBe(true)
-    expect(authenticatedSender(f.thread, { allowFrom: [] }, { senderId: '123', chatType: 'private' })).toBe(true)
+    // A group member named in the connection's allow-list is authenticated; the chat itself must be listed too (the same gate as every message).
+    expect(authenticatedSender(f.thread, { allowFrom: ['123', '999'] }, stranger)).toBe(true)
+    expect(authenticatedSender(f.thread, { allowFrom: ['999'] }, stranger)).toBe(false)
+    expect(authenticatedSender(f.thread, { allowFrom: ['123'] }, { senderId: '123', chatType: 'private' })).toBe(true)
+    expect(authenticatedSender(f.thread, { allowFrom: [] }, { senderId: '123', chatType: 'private' })).toBe(false)
     expect(authenticatedSender(f.thread, { allowFrom: ['123'] }, { senderId: '456', chatType: 'supergroup' })).toBe(false)
-    expect(authenticatedSender(f.thread, { allowFrom: [] }, { senderId: '', chatType: 'private' })).toBe(false)
+    expect(authenticatedSender(f.thread, { allowFrom: ['123'] }, { senderId: '', chatType: 'private' })).toBe(false)
     expect(authenticatedSender(f.thread, undefined, undefined)).toBe(false)
   })
 

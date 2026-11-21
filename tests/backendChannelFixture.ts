@@ -44,9 +44,10 @@ beforeEach(() => {
   fixtureHooks.files = memoryFiles()
   fixtureHooks.threads.clear(); fixtureHooks.deleted.clear(); fixtureHooks.commands = []; fixtureHooks.profiles = []
   fixtureHooks.settings = {}
+  // The fixtures' messages come from the sender `sender` in chat `123`: the connection lists both (a listed sender).
   fixtureHooks.channels = [
-    { id: 'telegram', type: 'telegram', name: 'Field bot', displayName: 'Field bot', configured: true, running: true, allowFrom: ['123'] },
-    { id: 'whatsapp-1', type: 'whatsapp', name: 'Fungi channel', displayName: 'Fungi channel', configured: true, running: true, allowFrom: ['15550100001'] }
+    { id: 'telegram', type: 'telegram', name: 'Field bot', displayName: 'Field bot', configured: true, running: true, allowFrom: ['123', 'sender'] },
+    { id: 'whatsapp-1', type: 'whatsapp', name: 'Fungi channel', displayName: 'Fungi channel', configured: true, running: true, allowFrom: ['15550100001', 'sender'] }
   ]
   fixtureHooks.infer.mockReset().mockImplementation(async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { hooks.event({ type: 'message', message: { role: 'assistant', content: 'Reply from agent.' } }) })
   fixtureHooks.dispatch.mockReset().mockResolvedValue(['provider-reply'])

@@ -28,12 +28,16 @@ import { readCommands } from '../store'
 import { telegramMenu } from '../../commands/registry'
 import { channelCapabilities } from './capabilities'
 import { DeliveryRejected } from './deliveryQueue'
+import { acceptsSender } from './senders'
+import { parseQuestionCallback } from '../../questions'
 import type { ChannelDispatchAttachment } from './mediaProbe'
 
 export interface ChannelRuntimeBinding {
   onInbound(channelId: string, message: ChannelInboundMessage): Promise<void>
   onLifecycle(channelId: string, event: ChannelLifecycleEvent): Promise<void>
   onAction?(channelId: string, action: PlanChannelAction, actor: ChannelActor): Promise<void>
+  /** A press on an answer button (`q:<id>:<option>`): it answers only its question, never a plan or a guarded action. */
+  onQuestionPress?(channelId: string, message: ChannelInboundMessage): Promise<void>
 }
 
 /**
@@ -155,10 +159,16 @@ class ChannelManager {
       },
       receive: async (id, message) => {
         const config = (await this.readConfig('/realm'))[id]
-        if (!config?.enabled || !config.allowFrom.some(entry => entry.trim() === message.chatRef.trim())) throw new Error('Sender is no longer allowed')
+        // The allow-list may have changed since the adapter accepted the message: the same gate decides again.
+        if (!config?.enabled || !acceptsSender(message, config.allowFrom)) throw new Error('Sender is no longer allowed')
+        if (parseQuestionCallback(message.data)) {
+          if (!runtime.onQuestionPress) throw new Error('Answer buttons are unavailable')
+          await runtime.onQuestionPress(id, message)
+          return
+        }
         if (message.data?.startsWith('choice:')) {
           if (!message.senderId) throw new Error('Configuration choice has no authenticated sender')
-          const accepted = await new ChannelChoices(channelStore()).consume(message.data, { channelId: id, chatRef: message.chatRef, senderId: message.senderId, messageId: message.callbackMessageId }, (value, questionId, reply) => runtime.onInbound(id, questionId ? { ...message, data: undefined, text: value, questionId } : reply ? { ...message, data: undefined, text: value } : { ...message, data: value }))
+          const accepted = await new ChannelChoices(channelStore()).consume(message.data, { channelId: id, chatRef: message.chatRef, senderId: message.senderId, messageId: message.callbackMessageId }, (value, reply) => runtime.onInbound(id, reply ? { ...message, data: undefined, text: value } : { ...message, data: value }))
           if (!accepted) throw new Error('This choice expired or belongs to another sender or message')
           return
         }

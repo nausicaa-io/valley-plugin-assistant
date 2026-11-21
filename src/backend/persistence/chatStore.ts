@@ -5,7 +5,8 @@ import type { AiChatSource, AiChatThread, AiMessage, InboundAttachment } from '.
 import type { ContextAnchor, ContextUsage } from '../../contracts/context'
 import type { QueuedTurn, SessionState, TurnSubmission } from '../../contracts/execution'
 import type { ToolResult } from '../../contracts/tools'
-import type { Question } from '../channels/questionManager'
+import type { Question } from '../questions'
+import type { OpenQuestion, QuestionAnswer } from '../../questions'
 import type { SavedPlan } from '../plans'
 import { backendApi, REALM_ROOT } from '../runtime'
 import { hostFiles, KeyedQueue, type StoreFiles } from './files'
@@ -34,7 +35,6 @@ export interface ChatFile {
   configurationRevision?: number
   mode?: AiChatThread['mode']
   plan?: AiChatThread['plan']
-  question?: AiChatThread['question']
   preview?: string
   messageCount?: number
   pendingMessages?: AiChatThread['pendingMessages']
@@ -67,6 +67,8 @@ export interface ChatRun {
   currentTurn?: QueuedTurn
   paused: boolean
   error: string | null
+  /** The question the conversation waits on (`ask_user`); its record is in `events.jsonl`. */
+  question?: OpenQuestion | null
 }
 
 export type TurnState = 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'REMOVED'
@@ -105,7 +107,9 @@ export type ChatEvent =
   | { type: 'error'; at: number; error: ChatError }
   | { type: 'turn'; at: number; record: TurnRecord }
   | { type: 'tool'; at: number; execution: ToolExecution }
-  | { type: 'question'; at: number; question: Question }
+  | { type: 'question/asked'; at: number; question: Question }
+  | { type: 'question/answered'; at: number; id: string; answer: QuestionAnswer }
+  | { type: 'question/closed'; at: number; id: string; reason: NonNullable<Question['closed']> }
   | { type: 'plan'; at: number; plan: PlanRecord }
   | { type: 'approval'; at: number; approval: PlanApproval }
   | { type: 'extraction'; at: number; extraction: Extraction }
@@ -140,14 +144,18 @@ export const chatInstructionsNote = (id: string): string => `${ASSISTANT_DATA}/c
 
 /** The `chat.json` of a thread (without the fields only the chat file holds). */
 export function chatFileOf(thread: AiChatThread): ChatFile {
-  const { messages, instructionsPath: _path, ...meta } = thread
-  return JSON.parse(JSON.stringify({ ...meta, question: meta.question ?? undefined, model: meta.model ?? null, commands: meta.commands?.length ? meta.commands : undefined, pinned: meta.pinned || undefined, preview: messagePreview(messages), messageCount: messages.length })) as ChatFile
+  const { messages, instructionsPath: _path, question: _question, ...meta } = thread
+  return JSON.parse(JSON.stringify({ ...meta, model: meta.model ?? null, commands: meta.commands?.length ? meta.commands : undefined, pinned: meta.pinned || undefined, preview: messagePreview(messages), messageCount: messages.length })) as ChatFile
 }
 
-/** The thread of a chat file and its messages; `instructionsPath` names where the chat's own instructions live. */
-export function threadOf(meta: ChatFile, messages: AiMessage[]): AiChatThread {
-  const { preview: _preview, messageCount: _count, guardOverrides: _overrides, ratings: _ratings, ...thread } = meta
-  return { ...structuredClone(thread), commands: meta.commands?.length ? structuredClone(meta.commands) : undefined, instructionsPath: chatInstructionsNote(meta.id), messages } as AiChatThread
+/**
+ * The thread of a chat file, its messages and its run; `instructionsPath` names where the chat's own instructions live
+ * and the open question comes from `run.json`.
+ */
+export function threadOf(meta: ChatFile, messages: AiMessage[], run?: Pick<ChatRun, 'question'> | null): AiChatThread {
+  const { preview: _preview, messageCount: _count, guardOverrides: _overrides, ratings: _ratings, ...thread } = meta as ChatFile & { question?: unknown }
+  delete (thread as { question?: unknown }).question
+  return { ...structuredClone(thread), commands: meta.commands?.length ? structuredClone(meta.commands) : undefined, instructionsPath: chatInstructionsNote(meta.id), ...(run?.question ? { question: structuredClone(run.question) } : {}), messages } as AiChatThread
 }
 
 /**
@@ -202,7 +210,9 @@ export class ChatLog {
       case 'error': this.errors.push({ ...event.error, at: event.at }); if (this.errors.length > 50) this.errors.shift(); return
       case 'turn': this.turns.set(event.record.turn.id, event.record); return
       case 'tool': this.tools.set(event.execution.id, event.execution); return
-      case 'question': this.questions.set(event.question.id, event.question); return
+      case 'question/asked': this.questions.set(event.question.id, event.question); return
+      case 'question/answered': { const question = this.questions.get(event.id); if (question) this.questions.set(event.id, { ...question, state: 'ANSWERED', answer: event.answer }); return }
+      case 'question/closed': { const question = this.questions.get(event.id); if (question?.state === 'OPEN') this.questions.set(event.id, { ...question, state: 'CLOSED', closed: event.reason }); return }
       case 'plan': this.plans.set(`${event.plan.id}:${event.plan.revision}`, event.plan); return
       case 'approval': this.approvals.set(`${event.approval.planId}:${event.approval.revision}`, event.approval); return
       case 'extraction': this.extractions.set(event.extraction.id, event.extraction); return
@@ -399,7 +409,7 @@ export class ChatStore {
 
   /** The run file is written whole; a run that needs recovery also leaves a marker in `state/running/`, so starting reads only those. */
   private async saveRun(id: string, run: ChatRun): Promise<void> {
-    run = { revision: run.revision, state: run.state, runId: run.runId, queue: run.queue, ...(run.currentTurn ? { currentTurn: run.currentTurn } : {}), paused: run.paused, error: run.error }
+    run = { revision: run.revision, state: run.state, runId: run.runId, queue: run.queue, ...(run.currentTurn ? { currentTurn: run.currentTurn } : {}), paused: run.paused, error: run.error, ...(run.question ? { question: run.question } : {}) }
     const text = JSON.stringify(run), previous = this.cache.runs.get(id)
     if (previous?.text === text) return
     const live = runNeedsRecovery(run)

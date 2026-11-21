@@ -5,11 +5,13 @@ import { valleyCancellationOf, withValleyCancellation } from '@valley/plugin-sdk
 import type { ChannelInboundMessage, ChannelLifecycleEvent, InboundAttachmentRef, MessagingChannel, MessagingChannelContext } from './types'
 import type { ChannelMediaMetadata } from '../../contracts/channel'
 import { formatTextParts } from './formatting'
+import { acceptsSender } from './senders'
+import { parseQuestionCallback } from '../../questions'
 
 /**
  * Telegram Bot API adapter — long-polls `getUpdates` (offset loop) and replies
  * via `sendMessage`. The bot token is created by the user with @BotFather and
- * stored encrypted; only chat ids in the allow-list are accepted. Inline-keyboard
+ * stored encrypted; only messages `acceptsSender` lets through are accepted (a listed chat, and in a group a listed sender). Inline-keyboard
  * buttons (`sendButtons`) come back as `callback_query` updates, parsed into
  * `data`-carrying messages and acked so Telegram clears the button spinner. Pure
  * helpers (`parseUpdates`, `isAllowed`) are exported for unit testing.
@@ -266,10 +268,12 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
         const { messages, nextOffset, callbackIds, lifecycle } = parseUpdates(await res.json())
         if (!active()) break
         for (const event of lifecycle) if (active() && isAllowed(event.chatRef, current.allowFrom)) await current.onLifecycle?.(event)
+        // An answer button's press is acknowledged by the conversation once it knows whether it answered ("Already answered").
+        const answeredLater = new Set<string>()
         for (const m of messages) {
           if (!active()) break
-          if (!isAllowed(m.chatId, current.allowFrom)) continue
-          if (current.ingest) { await current.ingest(m); continue }
+          if (!acceptsSender(m, current.allowFrom)) continue
+          if (current.ingest) { if (m.callbackQueryId && parseQuestionCallback(m.data)) answeredLater.add(m.callbackQueryId); await current.ingest(m); continue }
           // Download any attachment(s) and persist into the realm before dispatch,
           // so the agent turn carries realm paths, not raw bytes.
           const attachments: InboundAttachmentRef[] = []
@@ -286,7 +290,7 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
           if (!active()) break
           await current.onMessage({ providerEventId: m.providerEventId, providerMessageId: m.providerMessageId, senderId: m.senderId, topicId: m.topicId, chatType: m.chatType, chatRef: m.chatRef, from: m.from, text: m.text, data: m.data, ...(attachments.length ? { attachments } : {}) })
         }
-        for (const id of callbackIds) { if (!active()) break; await answerCallbackQuery(current.token, id) }
+        for (const id of callbackIds) { if (!active()) break; if (!answeredLater.has(id)) await answerCallbackQuery(current.token, id) }
         if (nextOffset != null) offset = nextOffset
         // Recovered: clear the error and reset backoff so the next failure logs.
         if (!active()) break

@@ -1,4 +1,5 @@
 import projectsCss from './ProjectMode.css'
+import questionCss from './QuestionCard.css'
 import trajectoryCss from './trajectory/trajectory.css'
 import inspectorCss from './trajectory/inspector.css'
 import mathCss from 'katex/dist/katex.min.css'
@@ -149,8 +150,6 @@ const CSS = `
 .assistant-btn-ghost { background:transparent; color:var(--text-secondary); border:1px solid transparent; }
 .assistant-btn-ghost:hover:not(:disabled) { background:var(--hover-bg); color:var(--text-color); }
 .assistant-stop { background:var(--container-color-alt); color:var(--text-color); border:1px solid var(--border-medium); }
-.assistant-question-choices { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 4px; }
-.assistant-question-choices .assistant-btn { min-width:44px; justify-content:center; }
 
 .assistant-page { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; box-sizing:border-box; background:var(--surface-color-alt); color:var(--content-text);
   container-type:inline-size; container-name:assistant-page;
@@ -692,7 +691,7 @@ export function injectStyles(): () => void {
     el.id = STYLE_ID
     document.head.appendChild(el)
   }
-  el.textContent = mathCss + CSS + projectsCss + trajectoryCss + inspectorCss
+  el.textContent = mathCss + CSS + projectsCss + questionCss + trajectoryCss + inspectorCss
   return () => {
     if (document.getElementById(STYLE_ID) === el) el.remove()
   }

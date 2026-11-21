@@ -13,6 +13,7 @@ import type {
   MessagingChannel,
   MessagingChannelContext
 } from './types'
+import { acceptsSender } from './senders'
 
 const GRAPH = 'https://graph.facebook.com'
 export const DEFAULT_WHATSAPP_GRAPH_VERSION = 'v25.0'
@@ -332,7 +333,7 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
     for (const event of parseWhatsAppLifecycle(parsed)) if (isAllowed(event.chatRef, context.allowFrom)) await context.onLifecycle?.(event)
     for (const msg of parseWhatsAppWebhook(parsed)) {
       if (!current()) return reply(503, 'not running')
-      if (!isAllowed(msg.chatRef, context.allowFrom)) continue
+      if (!acceptsSender(msg, context.allowFrom)) continue
       if (context.ingest) { await context.ingest(msg); continue }
       const attachments: InboundAttachmentRef[] = []
       for (const spec of msg.mediaSpecs ?? []) {

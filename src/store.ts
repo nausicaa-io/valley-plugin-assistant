@@ -763,7 +763,7 @@ class AssistantStore {
   }
 
   /** Send a message from the in-app chat UI. A read-only remote thread starts a fresh chat. */
-  send(text: string, attachments?: InboundAttachment[], submissionId: string = crypto.randomUUID()): Promise<void> {
+  send(text: string, attachments?: InboundAttachment[], submissionId: string = crypto.randomUUID(), answer?: { questionId: string; answerOption: number }): Promise<void> {
     if (this.preparing || this.disposed || (!text.trim() && !attachments?.length)) return Promise.resolve()
     if (!this.state.active || this.state.active.source) this.newChat()
     const thread = this.state.active!
@@ -773,7 +773,7 @@ class AssistantStore {
     return this.trackWork(admitTurn(async admission => {
       await admission.step('loading conversation settings', () => this.whenReady)
       if (!thread.messages.length && thread.titleOrigin !== 'manual') { thread.title = titleFrom(text.trim() || attachments?.map(item => item.fileName).join(', ') || 'New chat'); thread.titleOrigin = 'fallback' }
-      const session = await admission.step('submitting the instruction', () => this.api.backend.callOperation<SessionSnapshot>('session.submit', transportValue({ id: submissionId, conversationId: thread.id, text: text.trim(), attachments, thread }), { cancellation: valleyCancellationOf(controller) }))
+      const session = await admission.step('submitting the instruction', () => this.api.backend.callOperation<SessionSnapshot>('session.submit', transportValue({ id: submissionId, conversationId: thread.id, text: text.trim(), ...(answer ?? {}), attachments, thread }), { cancellation: valleyCancellationOf(controller) }))
       this.unsavedThreads.delete(thread.id)
       this.acceptSession(session)
     }, controller.signal).catch(error => { controller.abort(); throw error }).finally(() => { admissions.delete(controller); if (!admissions.size) this.admissions.delete(thread.id) }), thread.id)
@@ -832,10 +832,11 @@ class AssistantStore {
     this.notify()
   }
 
-  /** A tapped answer button: the choice value is the user's reply to the open question. */
-  answerQuestion(value: string): Promise<void> {
-    if (this.preparing || this.disposed) return Promise.resolve()
-    return this.send(value)
+  /** A pressed answer button: its option's label is the user's reply to the open question, bound to that question and option. */
+  answerQuestion(questionId: string, option: number): Promise<void> {
+    const question = this.state.active?.question
+    if (this.preparing || this.disposed || !question || question.id !== questionId || !question.options[option]) return Promise.resolve()
+    return this.send(question.options[option].label, undefined, undefined, { questionId, answerOption: option })
   }
 
   dispose(): Promise<void> {

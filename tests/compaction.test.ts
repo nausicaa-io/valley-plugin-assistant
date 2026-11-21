@@ -143,7 +143,7 @@ describe('compaction through the turn service', () => {
     expect(protectedMessage(base)).toBeUndefined()
     expect(protectedMessage({ ...base, plan: { id: 'plan', revision: 1, status: 'review' } as never })).toBe('a1')
     expect(protectedMessage({ ...base, plan: { id: 'plan', revision: 1, status: 'approved' } as never })).toBeUndefined()
-    expect(protectedMessage({ ...base, question: { id: 'q', choices: [] } })).toBe('a2')
+    expect(protectedMessage({ ...base, question: { id: 'q', short: '0f8fad5bd9cb', messageId: 'question:q', askedAt: 1, question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], allowOther: true } })).toBe('a2')
     expect(protectedMessage(base, { questionId: 'q' })).toBe('a2')
   })
 })

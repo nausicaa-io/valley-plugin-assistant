@@ -1069,5 +1069,18 @@
   "assistant.preferences.customCommands": "Commandes personnalisées",
   "assistant.preferences.customCommandsHelp": "Une note par commande dans ce dossier : le nom du fichier est la commande, le corps son prompt, la description et arguments dans le frontmatter.",
   "assistant.preferences.summarySkills": "{{count}} compétences actives",
-  "assistant.settings.skillsDescription": "Des instructions enregistrées pour des tâches, et tes commandes personnalisées."
+  "assistant.settings.skillsDescription": "Des instructions enregistrées pour des tâches, et tes commandes personnalisées.",
+  "assistant.question.label": "Question",
+  "assistant.question.recommended": "Recommandé",
+  "assistant.question.recommendedSuffix": "recommandé",
+  "assistant.question.typeHint": "Ou écrivez votre propre réponse ci-dessous.",
+  "assistant.question.closed": "Plus ouverte : la conversation a continué.",
+  "assistant.question.typed": "Votre réponse : {{answer}}",
+  "assistant.question.alreadyAnswered": "Déjà répondu",
+  "assistant.question.notYours": "Cette question est destinée à quelqu’un d’autre.",
+  "assistant.question.orType": "Ou écrivez votre propre réponse.",
+  "assistant.question.listButton": "Choisir",
+  "assistant.question.listSection": "Options",
+  "assistant.question.replyNumber": "Répondez 1-{{count}}.",
+  "assistant.question.replyNumberOrType": "Répondez 1-{{count}} ou écrivez votre propre réponse."
 }

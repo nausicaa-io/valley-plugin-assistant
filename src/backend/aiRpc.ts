@@ -18,6 +18,9 @@ import { defineDriver, defineDriverMethod } from './contract'
  */
 const provider = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
 
+const questionOption = z.object({ label: z.string(), description: z.string().optional() })
+const messageQuestion = z.object({ id: z.string(), header: z.string().optional(), options: z.array(questionOption), recommended: z.number().int().nonnegative().optional(), allowOther: z.boolean() })
+const openQuestion = messageQuestion.extend({ short: z.string(), messageId: z.string(), askedAt: z.number(), question: z.string() })
 const aiMessage = z.object({
   ingestionState: z.enum(['pending', 'complete']).optional(),
   stopped: z.boolean().optional(),
@@ -38,13 +41,11 @@ const aiMessage = z.object({
   name: z.string().optional(),
   ts: z.number().optional(),
   spill: z.object({ file: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.txt$/), bytes: z.number().int().nonnegative(), chars: z.number().int().nonnegative() }).strict().optional(),
-  attachments: z.array(z.object({ mime: z.string(), dataBase64: z.string() })).optional()
+  attachments: z.array(z.object({ mime: z.string(), dataBase64: z.string() })).optional(),
+  question: messageQuestion.optional(),
+  answer: z.object({ questionId: z.string(), option: z.number().int().nonnegative().optional() }).optional()
 })
 
-const openQuestion = z.object({
-  id: z.string(),
-  choices: z.array(z.object({ value: z.string(), label: z.string() }))
-})
 
 /** A connection id is a file-safe slug — it keys a secret and a cache entry. */
 const connectionId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)

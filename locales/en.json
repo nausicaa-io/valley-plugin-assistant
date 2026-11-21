@@ -1069,5 +1069,18 @@
   "assistant.preferences.customCommands": "Custom commands",
   "assistant.preferences.customCommandsHelp": "One note per command in this folder: the file name is the command, the body its prompt, with description and arguments in the frontmatter.",
   "assistant.preferences.summarySkills": "{{count}} skills on",
-  "assistant.settings.skillsDescription": "Saved instructions for tasks, and your custom commands."
+  "assistant.settings.skillsDescription": "Saved instructions for tasks, and your custom commands.",
+  "assistant.question.label": "Question",
+  "assistant.question.recommended": "Recommended",
+  "assistant.question.recommendedSuffix": "recommended",
+  "assistant.question.typeHint": "Or type your own answer below.",
+  "assistant.question.closed": "No longer open: the conversation moved on.",
+  "assistant.question.typed": "You answered: {{answer}}",
+  "assistant.question.alreadyAnswered": "Already answered",
+  "assistant.question.notYours": "This question is for someone else.",
+  "assistant.question.orType": "Or write your own answer.",
+  "assistant.question.listButton": "Choose",
+  "assistant.question.listSection": "Options",
+  "assistant.question.replyNumber": "Reply 1-{{count}}.",
+  "assistant.question.replyNumberOrType": "Reply 1-{{count}}, or write your own answer."
 }

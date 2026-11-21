@@ -9,11 +9,11 @@ const meta = (id: string, index = 0) => ({ id, title: `Moss survey ${index}`, cr
 describe('per-chat folder store', () => {
   it('keeps one conversation in one folder: chat.json, run.json and an append-only events.jsonl', async () => {
     const store = memoryStore()
-    await store.commit('moss', { meta: meta('moss'), messages: [{ role: 'user', content: 'Inspect moss' }], events: [{ type: 'question', question: { id: 'q1', conversationId: 'moss', connectionId: 'local', recipientId: 'local-user', text: 'Which plot?', choices: [], expiresAt: 1, state: 'OPEN' } }], run: idle() })
+    await store.commit('moss', { meta: meta('moss'), messages: [{ role: 'user', content: 'Inspect moss' }], events: [{ type: 'question/asked', question: { id: 'q1', short: 'q1', messageId: 'question:q1', askedAt: 1, conversationId: 'moss', connectionId: 'local', recipientId: 'local-user', question: 'Which plot?', options: [{ label: 'North' }, { label: 'South' }], allowOther: true, expiresAt: 1, state: 'OPEN' } }], run: idle() })
     await store.commit('moss', { messages: [{ role: 'user', content: 'Inspect moss' }, { role: 'assistant', content: 'Moss holds water.' }] })
     expect(store.memory.tree(store.dir('moss'))).toEqual(['chat.json', 'events.jsonl', 'run.json'])
     const lines = store.memory.text(store.file('moss', 'events.jsonl'))!.trim().split('\n').map(line => JSON.parse(line))
-    expect(lines.map(line => [line.type, line.index])).toEqual([['message', 0], ['question', undefined], ['message', 1]])
+    expect(lines.map(line => [line.type, line.index])).toEqual([['message', 0], ['question/asked', undefined], ['message', 1]])
     const reread = await memoryStore(store.memory).log('moss')
     expect(reread.messages.map(message => message.content)).toEqual(['Inspect moss', 'Moss holds water.'])
     expect(reread.questions.get('q1')).toMatchObject({ state: 'OPEN' })

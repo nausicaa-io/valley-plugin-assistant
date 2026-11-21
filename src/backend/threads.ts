@@ -70,7 +70,8 @@ export async function readChat(realmRoot: string, id: string, api: OwnerApi = ba
   const store = chatStore(api, realmRoot)
   const meta = await store.meta(id)
   if (!meta) return null
-  return transportValue(threadOf(meta, (await store.log(id)).messages.slice()))
+  const [log, run] = await Promise.all([store.log(id), store.run(id)])
+  return transportValue(threadOf(meta, log.messages.slice(), run))
 }
 
 // ── Content Search ────────────────────────────────────────────────────────────

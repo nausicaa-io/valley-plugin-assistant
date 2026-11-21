@@ -1,11 +1,25 @@
 import type { ChannelCapabilities, ChannelKind, ChannelMediaKind, MessageContent, MessageDestination } from '../../contracts/channel'
 import { DeliveryRejected } from './deliveryQueue'
 const MB = 1024 * 1024
+/**
+ * WhatsApp Cloud API limits for interactive messages, read on 21 Nov 2026 from the Cloud API documentation pages
+ * "Interactive reply buttons messages" (at most 3 buttons, title 20 characters, button id 256, body 1024, footer 60; no
+ * header text limit is named there, so the list page's 60 applies), "Interactive list messages" (10 rows in all, 10
+ * sections, section title 24, row title 24, row description 72, row id 200, button text 20, body 4096, header 60,
+ * footer 60) and "Text messages" (body 4096).
+ */
+export const WHATSAPP_LIMITS = {
+  buttons: { max: 3, title: 20, id: 256, body: 1024, header: 60 },
+  list: { rows: 10, sections: 10, sectionTitle: 24, rowTitle: 24, rowDescription: 72, rowId: 200, button: 20, body: 4096, header: 60 },
+  text: 4096
+} as const
+/** Telegram Bot API (read 21 Nov 2026, Bot API 10.4): callback_data 1-64 bytes, answerCallbackQuery text 0-200 characters. */
+export const TELEGRAM_LIMITS = { callbackData: 64, callbackText: 200, text: 4096 } as const
 export const MAX_INGEST_BYTES = 32 * MB
 export const channelCapabilities: Record<ChannelKind, ChannelCapabilities> = {
   chat: { kinds: ['text', 'attachment', 'contact', 'location', 'buttons', 'list'], maxAttachmentBytes: 32 * 1024 * 1024, maxButtons: 20, streamedText: true },
   telegram: {
-    kinds: ['text', 'attachment', 'contact', 'location', 'buttons', 'keyboard', 'cta', 'poll', 'reaction', 'edit', 'delete', 'pin', 'activity'], maxAttachmentBytes: MAX_INGEST_BYTES, maxButtons: 100, maxTextLength: 4096, streamedText: false,
+    kinds: ['text', 'attachment', 'contact', 'location', 'buttons', 'keyboard', 'cta', 'poll', 'reaction', 'edit', 'delete', 'pin', 'activity', 'callback', 'markup'], maxAttachmentBytes: MAX_INGEST_BYTES, maxButtons: 100, maxTextLength: TELEGRAM_LIMITS.text, streamedText: false,
     media: {
       file: { maxBytes: 50 * MB, caption: true }, image: { maxBytes: 10 * MB, caption: true },
       audio: { maxBytes: 50 * MB, mimeTypes: ['audio/mpeg', 'audio/mp4'], caption: true },
@@ -17,7 +31,7 @@ export const channelCapabilities: Record<ChannelKind, ChannelCapabilities> = {
     }, unavailable: { read: 'Telegram bots cannot issue general read receipts', list: 'Use an inline keyboard' }
   },
   whatsapp: {
-    kinds: ['text', 'attachment', 'contact', 'location', 'buttons', 'list', 'cta', 'reaction', 'template', 'read', 'activity'], maxAttachmentBytes: MAX_INGEST_BYTES, maxButtons: 3, maxTextLength: 4096, streamedText: false,
+    kinds: ['text', 'attachment', 'contact', 'location', 'buttons', 'list', 'cta', 'reaction', 'template', 'read', 'activity'], maxAttachmentBytes: MAX_INGEST_BYTES, maxButtons: WHATSAPP_LIMITS.buttons.max, maxTextLength: WHATSAPP_LIMITS.text, streamedText: false,
     media: {
       file: { maxBytes: 100 * MB, caption: true }, image: { maxBytes: 5 * MB, mimeTypes: ['image/jpeg', 'image/png'], caption: true },
       audio: { maxBytes: 16 * MB, mimeTypes: ['audio/aac', 'audio/amr', 'audio/mpeg', 'audio/mp4', 'audio/ogg'], caption: false },
@@ -44,12 +58,18 @@ export function validateContent(destination: MessageDestination, content: Messag
     if (!content.choices.length || content.choices.length > capabilities.maxButtons) reject(`This channel supports 1–${capabilities.maxButtons} buttons`)
     const ids = new Set<string>()
     for (const choice of content.choices) {
-      length(choice.label, destination.kind === 'whatsapp' ? 20 : 256, 'Button label')
-      length(choice.value, destination.kind === 'whatsapp' ? 256 : 64, 'Button value')
-      if (destination.kind === 'telegram' && new TextEncoder().encode(choice.value).length > 64) reject('Telegram callback values are limited to 64 UTF-8 bytes')
+      length(choice.label, destination.kind === 'whatsapp' ? WHATSAPP_LIMITS.buttons.title : 256, 'Button label')
+      length(choice.value, destination.kind === 'whatsapp' ? WHATSAPP_LIMITS.buttons.id : TELEGRAM_LIMITS.callbackData, 'Button value')
+      if (destination.kind === 'telegram' && new TextEncoder().encode(choice.value).length > TELEGRAM_LIMITS.callbackData) reject('Telegram callback values are limited to 64 UTF-8 bytes')
       if (ids.has(choice.value)) reject('Button values must be unique'); ids.add(choice.value)
     }
-    length(content.text, destination.kind === 'whatsapp' ? 1024 : 4096, 'Button message')
+    length(content.text, destination.kind === 'whatsapp' ? WHATSAPP_LIMITS.buttons.body : TELEGRAM_LIMITS.text, 'Button message')
+    if (content.header !== undefined) length(content.header, WHATSAPP_LIMITS.buttons.header, 'Button header')
+  }
+  if (content.type === 'callback') { if (!content.callbackId) reject('A callback acknowledgement needs its callback id'); if (content.text !== undefined && [...content.text].length > TELEGRAM_LIMITS.callbackText) reject(`Callback notices are limited to ${TELEGRAM_LIMITS.callbackText} characters`) }
+  if (content.type === 'markup') {
+    if (!content.messageId || content.choices.length > capabilities.maxButtons) reject('A keyboard edit needs its message and at most the channel\'s buttons')
+    for (const choice of content.choices) { length(choice.label, 256, 'Button label'); if (!choice.value || new TextEncoder().encode(choice.value).length > TELEGRAM_LIMITS.callbackData) reject('Telegram callback values are limited to 1–64 UTF-8 bytes') }
   }
   if (content.type === 'keyboard') {
     if (content.mode === 'reply' && (!destination.chatType || destination.chatType === 'channel')) reject('Reply keyboards require a verified private or group chat')
@@ -64,10 +84,12 @@ export function validateContent(destination: MessageDestination, content: Messag
   }
   if (content.type === 'list') {
     const rows = content.sections.flatMap(section => section.rows)
-    if (!rows.length || rows.length > 10 || content.sections.length > 10) reject('WhatsApp lists support 1–10 rows in total')
+    const L = WHATSAPP_LIMITS.list
+    if (!rows.length || rows.length > L.rows || content.sections.length > L.sections) reject(`WhatsApp lists support 1–${L.rows} rows in total`)
     if (new Set(rows.map(row => row.id)).size !== rows.length) reject('List row IDs must be unique')
-    length(content.text, 1024, 'List message'); length(content.button, 20, 'List button')
-    for (const section of content.sections) { length(section.title, 24, 'Section title'); for (const row of section.rows) { length(row.id, 200, 'Row ID'); length(row.title, 24, 'Row title'); if (row.description) length(row.description, 72, 'Row description') } }
+    length(content.text, L.body, 'List message'); length(content.button, L.button, 'List button')
+    if (content.header !== undefined) length(content.header, L.header, 'List header')
+    for (const section of content.sections) { length(section.title, L.sectionTitle, 'Section title'); for (const row of section.rows) { length(row.id, L.rowId, 'Row ID'); length(row.title, L.rowTitle, 'Row title'); if (row.description) length(row.description, L.rowDescription, 'Row description') } }
   }
   if (content.type === 'cta') { url(content.url); length(content.label, 20, 'CTA label'); length(content.text, 1024, 'CTA message') }
   if (content.type === 'location') {

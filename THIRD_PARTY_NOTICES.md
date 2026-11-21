@@ -20,6 +20,7 @@ used.
 | `src/backend/attachments/images.ts` | `packages/attachment/attachment-local/src/{normalization,encoding}.ts` |
 | `src/commands/registry.ts` | `packages/interaction/commands/src/index.ts` |
 | `src/backend/skills.ts` | `packages/skill/{skill-filesystem,skill,tool-skill}/src/index.ts` |
+| `src/questions.ts` | `packages/interaction/user-questions/src/types.ts` |
 
 ## PDF.js
 

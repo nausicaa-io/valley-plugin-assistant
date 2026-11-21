@@ -9,6 +9,7 @@ import type { ChannelMediaMetadata, ContactCard } from '../../contracts/channel'
 
 export interface ChannelInboundMessage {
   questionId?: string
+  answerOption?: number
   chatType?: import('../../contracts/channel').MessageDestination['chatType']
   providerEventId?: string
   providerMessageId?: string

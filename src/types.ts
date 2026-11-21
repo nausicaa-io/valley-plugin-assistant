@@ -121,6 +121,10 @@ export interface AiMessage {
     runtimeContext?: boolean
     /** Images this message shows the model (attached pictures, scanned PDF pages); each request sends only the newest few as image blocks. */
     images?: AiImageRef[]
+    /** The question this assistant message asks (`ask_user`); the app draws its answer card from it. */
+    question?: import('./questions').MessageQuestion
+    /** The question this user message answers, with the chosen option when it is one. */
+    answer?: import('./questions').MessageAnswer
 }
 
 /** An image a message shows the model: its model-sized copy is `cache/images/<key>.<ext>`, rebuilt from `path` when the cache is cleared. */
@@ -137,16 +141,7 @@ export interface AiImageRef {
   page?: number
 }
 
-export interface QuestionChoice {
-  value: string
-  label: string
-}
-
-/** The question an `ask_user` call left open in a conversation; its answer arrives as the next user turn. */
-export interface OpenQuestion {
-  id: string
-  choices: QuestionChoice[]
-}
+export type { OpenQuestion, MessageQuestion, MessageAnswer, QuestionOption } from './questions'
 
 export interface AiToolDef {
   name: string
@@ -321,7 +316,7 @@ export interface AiChatThread {
     channelName?: string
   channelIdentity?: string
     commands?: CustomCommand[]
-    question?: OpenQuestion | null
+    question?: import('./questions').OpenQuestion | null
     pinned?: boolean
 }
 
@@ -387,6 +382,10 @@ export interface ChannelsInfo {
 
 export interface ChannelMessage {
   questionId?: string
+  /** The option a button press chose (index into the question's options). */
+  answerOption?: number
+  callbackQueryId?: string
+  callbackMessageId?: string
   chatType?: import('./contracts/channel').MessageDestination['chatType']
   contacts?: import('./contracts/channel').ContactCard[]
   location?: { latitude: number; longitude: number; name?: string; address?: string; livePeriod?: number }

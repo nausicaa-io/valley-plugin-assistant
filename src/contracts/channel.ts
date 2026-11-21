@@ -38,8 +38,12 @@ export type MessageContent =
   | { type: 'attachment'; attachmentId?: string; path?: string; media?: ChannelMediaKind; caption?: string; metadata?: ChannelMediaMetadata; title?: string; performer?: string; uncompressed?: boolean }
   | { type: 'contact'; contact: ContactCard }
   | { type: 'location'; latitude: number; longitude: number; name?: string; address?: string; livePeriod?: number }
-  | { type: 'buttons'; text: string; choices: Array<{ label: string; value: string }> }
-  | { type: 'list'; text: string; button: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }> }
+  | { type: 'buttons'; text: string; choices: Array<{ label: string; value: string }>; header?: string }
+  | { type: 'list'; text: string; button: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }>; header?: string }
+  /** Telegram: acknowledges a button press (`answerCallbackQuery`), with an optional notice of at most 200 characters. */
+  | { type: 'callback'; callbackId: string; text?: string }
+  /** Telegram: replaces the inline keyboard of a sent message (`editMessageReplyMarkup`). */
+  | { type: 'markup'; messageId: string; choices: Array<{ label: string; value: string }> }
   | { type: 'poll'; question: string; options: string[]; multiple?: boolean }
   | { type: 'keyboard'; text: string; rows: ChannelKeyboardButton[][]; mode?: 'inline' | 'reply'; persistent?: boolean; remove?: boolean }
   | { type: 'cta'; text: string; label: string; url: string }

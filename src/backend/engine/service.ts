@@ -44,7 +44,8 @@ import { runTurn, steerRuntime } from '../runtimes'
 import { providerRequest } from '../runtimes/model'
 import { scheduleChatNaming } from '../chatNaming'
 import { referenceAttachments } from '../attachments'
-import { QuestionManager, type Question } from '../channels/questionManager'
+import { answerContext, messageQuestionOf, newQuestion, openOf, surfaceOfThread, type Question } from '../questions'
+import { matchAnswer, parseQuestionCallback, questionCallback, validateQuestion, QUESTION_LIMITS, type QuestionSurface } from '../../questions'
 import { REALM_ROOT, t } from '../runtime'
 import { supportedEfforts } from '../../models'
 import { listSkills, modelSkills, userSkills, skillCatalog, skillContent, readSkillFile, type Skill } from '../skills'
@@ -148,7 +149,12 @@ export class AssistantRuntime {
       missing: async name => { const value = await this.conversationSkills(thread, config, api); const skill = value.all.find(entry => entry.name === name && entry.enabled && entry.userInvocable); return skill && !value.user.includes(skill) ? skill.requires.find(requirement => !value.context[requirement]) : undefined },
       efforts: model => supportedEfforts(model ?? routedModel(thread, config), config.connections),
       update: async patch => { await update(value => { Object.assign(value, patch) }); Object.assign(thread, patch) },
-      clear: async () => { await update(value => { value.messages = []; value.plan = undefined; value.question = null; value.mode = 'execute' }); await clearTrajectory(thread.id, api) },
+      clear: async () => {
+        const open = thread.question
+        await update(value => { value.messages = []; value.plan = undefined; value.question = null; value.mode = 'execute' })
+        if (open) await this.store.as(api).append(thread.id, [{ type: 'question/closed', id: open.id, reason: 'cleared' }])
+        await clearTrajectory(thread.id, api)
+      },
       usage: () => this.usageText(thread, config, api),
       buttons: channel && thread.channelId && thread.chatRef && thread.channelSenderId ? async (text, choices) => { await sendChannelChoices(channelStore(api), new ChannelBus(channelStore(api), async () => { throw new Error('Local delivery uses the conversation transcript') }, api), { id: `picker:${id}:${part++}`, destination: { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId!, chatRef: thread.chatRef!, topicId: thread.channelTopicId, chatType: thread.channelChatType }, senderId: thread.channelSenderId!, text, choices }) } : undefined,
       reply: async reply => {
@@ -196,7 +202,7 @@ export class AssistantRuntime {
     const store = this.store.as(api)
     // A turn identity stays recorded in the chat's history, also when the turn was removed before its chat was saved.
     const submitted = async (id: string): Promise<TurnSubmission | undefined> => (await store.log(input.conversationId)).turns.get(id)?.turn
-    const inputFingerprint = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([input.conversationId, connectionId, senderId, input.text, input.questionId ?? null, input.callbackData ?? null, input.channelActor?.topicId ?? null, input.channelActor?.chatType ?? null, (input.attachments ?? []).map(value => [value.id ?? null, value.path, value.fileName, value.kind, value.mime ?? null])]))))
+    const inputFingerprint = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([input.conversationId, connectionId, senderId, input.text, input.questionId ?? null, input.answerOption ?? null, input.callbackData ?? null, input.channelActor?.topicId ?? null, input.channelActor?.chatType ?? null, (input.attachments ?? []).map(value => [value.id ?? null, value.path, value.fileName, value.kind, value.mime ?? null])]))))
     const known = await submitted(input.id)
     if (known) {
       if (known.inputFingerprint !== inputFingerprint) throw new Error('Turn identity was already used with a different submission')
@@ -206,35 +212,64 @@ export class AssistantRuntime {
     }
     input = { ...input, inputFingerprint }
     const current = await this.coordinator.load(input.conversationId, api)
-    const open = current?.thread?.question
+    const open = current?.thread?.question ?? null
     if (input.questionId && open?.id !== input.questionId) throw new Error('This answer belongs to an earlier question')
-    if (!open && current && ['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state) && current.thread?.mode === 'plan' && current.thread.plan && ['review', 'changes'].includes(current.thread.plan.status)) {
+    if (open) {
+      const answer = await this.questionAnswer(input, open.id, connectionId, senderId, current!.thread!, api)
+      if (answer) {
+        await this.coordinator.change(input.conversationId, async thread => {
+          const duplicate = await submitted(input.id)
+          if (duplicate) {
+            if (duplicate.inputFingerprint !== inputFingerprint) throw new Error('Turn identity was already used with a different submission')
+            return {}
+          }
+          thread.question = null
+          return { turn: { ...input, questionId: open.id, ...(answer.option !== undefined ? { answerOption: answer.option } : {}) }, effects: [...effects, { type: 'question/answered', id: open.id, answer }] }
+        }, api)
+        return this.coordinator.snapshot(input.conversationId)!
+      }
+      // Anything that does not answer it (a command, a turn after the question expired, other text where only the options
+      // count) is a newer turn: the question closes and the turn runs as an ordinary one.
+      const expired = ((await store.log(input.conversationId)).questions.get(open.id)?.expiresAt ?? 0) <= Date.now()
+      await this.coordinator.change(input.conversationId, async thread => {
+        if (thread.question?.id === open.id) thread.question = null
+        if (thread.mode === 'plan' && thread.plan && thread.plan.status === 'review') thread.plan.status = 'changes'
+        return { turn: input, effects: [...effects, { type: 'question/closed', id: open.id, reason: expired ? 'expired' : 'superseded' }] }
+      }, api)
+      return this.coordinator.snapshot(input.conversationId)!
+    }
+    if (current && ['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state) && current.thread?.mode === 'plan' && current.thread.plan && ['review', 'changes'].includes(current.thread.plan.status)) {
       await this.coordinator.change(input.conversationId, async thread => { thread.plan!.status = 'changes'; return { turn: input, effects } }, api)
       return this.coordinator.snapshot(input.conversationId)!
     }
-    if (!open) {
-      const session = await this.coordinator.enqueue(input, effects, api)
-      if (session.paused && ['INTERRUPTED', 'FAILED'].includes(session.state)) {
-        if (/^\/clear(?:\s|$)/i.test(input.text)) for (const queued of session.queue) if (queued.id !== input.id) await this.coordinator.edit(input.conversationId, queued.id, { remove: true }, api)
-        await this.coordinator.steer(input.conversationId, input.id, api)
-      }
-      return this.coordinator.snapshot(input.conversationId)!
+    const session = await this.coordinator.enqueue(input, effects, api)
+    if (session.paused && ['INTERRUPTED', 'FAILED'].includes(session.state)) {
+      if (/^\/clear(?:\s|$)/i.test(input.text)) for (const queued of session.queue) if (queued.id !== input.id) await this.coordinator.edit(input.conversationId, queued.id, { remove: true }, api)
+      await this.coordinator.steer(input.conversationId, input.id, api)
     }
-    await this.coordinator.change(input.conversationId, async thread => {
-      const duplicate = await submitted(input.id)
-      if (duplicate) {
-        if (duplicate.inputFingerprint !== inputFingerprint) throw new Error('Turn identity was already used with a different submission')
-        return {}
-      }
-      const id = open.id
-      const question: Question | undefined = (await store.log(input.conversationId)).questions.get(id)
-      if (!question || question.state !== 'OPEN' || question.expiresAt <= Date.now()) throw new Error('This question expired. Continue the conversation to ask again.')
-      if (question.connectionId !== connectionId || question.recipientId !== senderId) throw new Error('This question belongs to another sender')
-      // A clarifying question takes one of its choices or the user's own typed answer.
-      thread.question = null
-      return { turn: { ...input, questionId: id }, effects: [...effects, { type: 'question', question: { ...question, state: 'ANSWERED', answer: input.text } }] }
-    }, api)
     return this.coordinator.snapshot(input.conversationId)!
+  }
+  /**
+   * Whether a submission answers the open question, and how: the option a button press names (checked against its label),
+   * the option a typed text names (its label, or its number on WhatsApp), or the user's own words where the question
+   * allows them. Only the question's recipient answers it; anyone else is refused. Null when the submission is a newer
+   * turn instead: a command, a callback of another protocol, a question past its time, or other text where only an
+   * option counts.
+   */
+  private async questionAnswer(input: TurnSubmission, id: string, connectionId: string, senderId: string, thread: AiChatThread, api: PluginBackendOperationContext['api']) {
+    const question: Question | undefined = (await this.store.as(api).log(input.conversationId)).questions.get(id)
+    if (!question || question.state !== 'OPEN') return null
+    if (question.connectionId !== connectionId || question.recipientId !== senderId) throw new Error('This question belongs to another sender')
+    if (question.expiresAt <= Date.now() || input.callbackData) return null
+    const surface: QuestionSurface = connectionId === 'local' ? 'app' : surfaceOfThread(thread)
+    if (input.answerOption !== undefined) {
+      if (!question.options[input.answerOption] || question.options[input.answerOption].label !== input.text) throw new Error('This answer does not match the question\'s options')
+      return { option: input.answerOption, text: input.text, actor: senderId, surface, at: Date.now() }
+    }
+    if (input.text.trim().startsWith('/') && resolveCommand(input.text, { surface })) return null
+    const option = matchAnswer(question, input.text, surface)
+    if (option === undefined && (!question.allowOther || !input.text.trim())) return null
+    return { ...(option !== undefined ? { option } : {}), text: input.text, actor: senderId, surface, at: Date.now() }
   }
   async inbound(channelId: string, message: ChannelMessage) {
     if (!message.providerEventId) throw new Error('Incoming message lacks durable provider identity')
@@ -267,11 +302,52 @@ export class AssistantRuntime {
       await channelStore().put(channelId, 'receipt', { id, conversationId, channelId, chatRef: message.chatRef, senderId: message.senderId, providerMessageId: message.providerMessageId, receivedAt: message.ts || now } satisfies InboundReceipt)
       return this.coordinator.snapshot(conversationId)!
     }
-    const session = await this.enqueue({ id, conversationId, text, questionId: message.questionId, callbackData: message.data, attachments: message.attachments, channelActor: { senderId: message.senderId ?? message.chatRef, topicId: message.topicId, chatType: message.chatType }, thread }, channelId, message.senderId ?? message.chatRef)
+    const session = await this.enqueue({ id, conversationId, text, questionId: message.questionId, ...(message.answerOption !== undefined ? { answerOption: message.answerOption } : {}), callbackData: message.data, attachments: message.attachments, channelActor: { senderId: message.senderId ?? message.chatRef, topicId: message.topicId, chatType: message.chatType }, thread }, channelId, message.senderId ?? message.chatRef)
     // The receipt follows the turn: a repeated provider event is then refused by the turn's own identity.
     const receipt: InboundReceipt = { id, conversationId, channelId, chatRef: message.chatRef, senderId: message.senderId, providerMessageId: message.providerMessageId, receivedAt: message.ts || now }
     await channelStore().put(channelId, 'receipt', receipt)
     return session
+  }
+  /**
+   * A press on an answer button (`q:<short id>:<option>`) in Telegram or WhatsApp. It answers only the open question it
+   * belongs to, from that question's recipient and from the message that carried it; a press on an older, answered or
+   * closed question changes nothing and is told "Already answered". It never reaches a plan approval or a guarded action.
+   * Telegram's press is always acknowledged, and an accepted one turns its keyboard into "✓ <choice>".
+   */
+  async questionPress(channelId: string, message: ChannelMessage): Promise<'answered' | 'stale' | 'refused'> {
+    const press = parseQuestionCallback(message.data)
+    if (!press) throw new Error('Not an answer button')
+    const conversationId = channelConversationId(channelId, message.chatRef, message.topicId)
+    const channel = (await channelManager.list(REALM_ROOT)).find(value => value.id === channelId)
+    if (!channel || (channel.type !== 'telegram' && channel.type !== 'whatsapp')) throw new Error('Channel is unavailable')
+    const destination = { kind: channel.type as 'telegram' | 'whatsapp', conversationId, channelId, chatRef: message.chatRef, topicId: message.topicId, chatType: message.chatType }
+    const id = `inbound:${channelId}:${message.providerEventId}`
+    const known = await this.store.exists(conversationId) ? (await this.store.log(conversationId)).turns.get(id) : undefined
+    let outcome: 'answered' | 'stale' | 'refused' = known ? 'answered' : 'stale'
+    let label = ''
+    if (!known) {
+      const session = await this.store.exists(conversationId) ? await this.coordinator.load(conversationId) : null
+      const open = session?.thread?.question
+      const question = open ? (await this.store.log(conversationId)).questions.get(open.id) : undefined
+      const delivery = open ? await this.channels.deliveries.get(channelId, `reply:${conversationId}:${open.messageId}`) : undefined
+      const fromItsMessage = !message.callbackMessageId || !delivery?.providerMessageIds.length || delivery.providerMessageIds.includes(message.callbackMessageId)
+      if (open && question?.state === 'OPEN' && question.expiresAt > Date.now() && open.short === press.short && press.option !== 'done' && question.options[press.option] && fromItsMessage) {
+        if (question.connectionId !== channelId || question.recipientId !== (message.senderId ?? '')) outcome = 'refused'
+        else {
+          label = question.options[press.option].label
+          await this.enqueue({ id, conversationId, text: label, questionId: open.id, answerOption: press.option, channelActor: { senderId: message.senderId!, topicId: message.topicId, chatType: message.chatType }, thread: session!.thread }, channelId, message.senderId!)
+          outcome = 'answered'
+        }
+      }
+      await channelStore().put(channelId, 'receipt', { id, conversationId, channelId, chatRef: message.chatRef, senderId: message.senderId, providerMessageId: message.providerMessageId, receivedAt: message.ts || Date.now() } satisfies InboundReceipt)
+    }
+    const notice = outcome === 'stale' ? t('assistant.question.alreadyAnswered') : outcome === 'refused' ? t('assistant.question.notYours') : undefined
+    if (destination.kind === 'telegram') {
+      // Every press is acknowledged so the button stops spinning; a failed acknowledgement or edit changes nothing else.
+      if (message.callbackQueryId) await channelManager.dispatch(destination, { type: 'callback', callbackId: message.callbackQueryId, ...(notice ? { text: notice } : {}) }).catch(() => undefined)
+      if (outcome === 'answered' && label && message.callbackMessageId) await channelManager.dispatch(destination, { type: 'markup', messageId: message.callbackMessageId, choices: [{ label: `✓ ${label}`, value: questionCallback(press.short, 'done') }] }).catch(() => undefined)
+    } else if (notice) await this.channels.send({ id: `question-notice:${id}`, conversationId, destination, content: { type: 'text', text: notice } }).catch(() => undefined)
+    return outcome
   }
   async approve(conversationId: string, expected: { planId: string; revision: number; artifactHash: string; instructionSnapshotId: string }, actor: string, api: PluginBackendOperationContext['api'] = this.api) {
     const store = this.store.as(api), plans = new PlanService(store, api)
@@ -282,7 +358,11 @@ export class AssistantRuntime {
       const plan = await plans.validate(thread, expected)
       const files = await plans.files(plan)
       thread.mode = 'execute'; thread.plan!.status = 'approved'
+      // The approval turn is a newer turn: a question still open closes.
+      const open = thread.question
+      thread.question = null
       return { turn: { id: `approval:${key}`, conversationId, text: `Implement the approved plan revision ${plan.revision}:\n\n${Object.entries(files).map(([name, content]) => `## ${name}\n\n${content}`).join('\n\n')}` }, effects: [
+        ...(open ? [{ type: 'question/closed' as const, id: open.id, reason: 'superseded' as const }] : []),
         { type: 'approval', approval: { ...expected, actor, approvedAt: Date.now() } },
         { type: 'plan', plan: { ...plan, status: 'approved' } }
       ] }
@@ -314,7 +394,8 @@ export class AssistantRuntime {
       else { display = command.display; invokedSkill = command.skill; turn = { ...turn, text: command.text } }
     } else if (!compacting && (session.currentTurn?.text.trim().startsWith('/') || session.currentTurn?.callbackData)) throw new Error('A command was interrupted. Review its saved effects and send a new command explicitly.')
     const trajectory = new TrajectoryRecorder(thread.id, runId, trajectorySink(api))
-    if (turn) await controls.message({ id: turn.id, role: 'user', content: turn.text || '[Attachment processing pending]', displayContent: display ?? turn.text, ingestionState: 'pending', attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata })), ts: Date.now() })
+    const answer = turn?.questionId ? { answer: { questionId: turn.questionId, ...(turn.answerOption !== undefined ? { option: turn.answerOption } : {}) } } : {}
+    if (turn) await controls.message({ id: turn.id, role: 'user', content: turn.text || '[Attachment processing pending]', displayContent: display ?? turn.text, ...answer, ingestionState: 'pending', attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata })), ts: Date.now() })
     if (turn) trajectory.user({ messageId: turn.id, text: turn.text, attachments: turn.attachments?.length ?? 0 })
     const approvalTurn = session.currentTurn?.id.startsWith('approval:') ? session.currentTurn.id : undefined
     if (approvalTurn) await plans.verifyApproved(thread, approvalTurn)
@@ -338,12 +419,9 @@ export class AssistantRuntime {
       const blocks: string[] = [], images: AiImageRef[] = []
       if (turn.questionId) {
         const question: Question | undefined = (await store.log(thread.id)).questions.get(turn.questionId)
-        if (!question || question.conversationId !== thread.id || question.state !== 'ANSWERED' || question.answer !== turn.text) throw new Error('Question answer binding is invalid')
-        if (question.choices.length) {
-          const chosen = question.choices.find(choice => choice.value === turn.text) ?? question.choices.find(choice => choice.label.trim().toLocaleLowerCase() === turn.text.trim().toLocaleLowerCase())
-          blocks.push(`[Answer to your question "${question.text.slice(0, 500)}": ${chosen ? `the user chose "${chosen.label}"` : 'the user typed their own answer instead of a choice'}]`)
-        }
-        if (blocks.length) trajectory.context({ source: 'answer', text: blocks.join('\n\n'), startedAt: Date.now() })
+        if (!question || question.conversationId !== thread.id || question.state !== 'ANSWERED' || question.answer?.text !== turn.text || question.answer.option !== turn.answerOption) throw new Error('Question answer binding is invalid')
+        blocks.push(answerContext(question, question.answer.option))
+        trajectory.context({ source: 'answer', text: blocks.join('\n\n'), startedAt: Date.now() })
       }
       const unreadable = new Set<string>()
       for (const attachment of turn.attachments ?? []) {
@@ -360,7 +438,7 @@ export class AssistantRuntime {
         } catch (error) { unreadable.add(attachment.path); blocks.push(`[Attachment ${attachment.fileName} preserved; extraction unavailable: ${String(error)}]`) }
         trajectory.context({ source: 'attachment', text: blocks.slice(before).join('\n\n'), startedAt: extractionStarted, failed: unreadable.has(attachment.path) })
       }
-      const userMessage = { id: turn.id, role: 'user' as const, ingestionState: 'complete' as const, content: [...blocks, turn.text].filter(Boolean).join('\n\n'), displayContent: display ?? (turn.text || undefined), attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata, warning: unreadable.has(item.path) })), ...(images.length ? { images } : {}), ts: Date.now() }
+      const userMessage = { id: turn.id, role: 'user' as const, ...answer, ingestionState: 'complete' as const, content: [...blocks, turn.text].filter(Boolean).join('\n\n'), displayContent: display ?? (turn.text || undefined), attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata, warning: unreadable.has(item.path) })), ...(images.length ? { images } : {}), ts: Date.now() }
       await controls.update(value => { const index = value.messages.findIndex(message => message.id === userMessage.id); if (index < 0) throw new Error('User message disappeared during attachment extraction'); value.messages[index] = userMessage })
     }
     const chosen = route({ text: thread.messages.at(-1)?.content ?? '', override: thread.model, connections: config.connections, configured: config.providers.filter(value => value.configured).map(value => value.provider), modelFor: provider => config.providers.find(value => value.provider === provider)?.models[0]?.id }, routing)
@@ -436,12 +514,22 @@ export class AssistantRuntime {
     // Images the model asked to see again this turn (`attachment_view`); sent as the newest images of each request.
     const viewed: AiImageRef[] = [], loadImage = imageLoader(api)
     registerAttachmentImport(registry, { conversationId: thread.id, scopeId, planning: thread.mode === 'plan', access })
-    registry.register({ name: 'ask_user', description: 'Ask one concise question and save it durably. Use it when you are unsure what the user means: give 2 to 5 choices with short labels (at most 20 characters reads best on every surface), each value the same text as its label, and they appear as buttons in the app, Telegram and WhatsApp; the user may also type another answer. Releases execution capacity until the authenticated user answers. This never approves a plan.', group: 'chat', parameters: z.object({ question: z.string().min(1).max(10000), choices: z.array(z.object({ label: z.string().min(1).max(256), value: z.string().min(1).max(64) }).strict()).max(10).default([]) }).strict(), output: z.string(), effect: 'read', timeoutMs: 30000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
-      const question = await new QuestionManager(store).create({ conversationId: thread.id, connectionId: thread.channelId ?? 'local', recipientId: thread.channelSenderId ?? 'local-user', text: args.question, choices: args.choices ?? [] })
-      await controls.update(thread => { thread.question = { id: question.id, choices: args.choices ?? [] } })
-      await controls.message({ role: 'assistant', content: args.question + ((args.choices ?? []).length ? '\n\n' + (args.choices ?? []).map(choice => `${choice.value}: ${choice.label}`).join('\n') : ''), ts: Date.now() })
+    registry.register({ name: 'ask_user', description: `Ask the user one concise question with ${QUESTION_LIMITS.options.min} to ${QUESTION_LIMITS.options.max} options when you are unsure what they mean or need them to choose. The options appear as buttons in the app, Telegram and WhatsApp; the user may also type an answer unless allowOther is false. Labels: unique, at most ${QUESTION_LIMITS.label} characters (20 or fewer reads best on every surface); description: one optional sentence of at most ${QUESTION_LIMITS.description} characters; question at most ${QUESTION_LIMITS.question} characters; header: an optional heading of at most ${QUESTION_LIMITS.header} characters. When you recommend one option, give its index as recommended: it is shown first and marked Recommended; do not write "(recommended)" into the label. Input outside these limits is refused with the reason; fix it and call again. End your turn after calling it: the answer arrives as the next user message. An answer never approves a plan or a guarded action.`, group: 'chat', parameters: z.object({
+      question: z.string().describe(`The question, at most ${QUESTION_LIMITS.question} characters.`),
+      header: z.string().optional().describe(`Optional short heading, at most ${QUESTION_LIMITS.header} characters, such as "Confirm" or "Choose a format".`),
+      options: z.array(z.object({ label: z.string().describe(`Unique, at most ${QUESTION_LIMITS.label} characters.`), description: z.string().optional().describe(`One sentence, at most ${QUESTION_LIMITS.description} characters.`) }).strict()).describe(`${QUESTION_LIMITS.options.min} to ${QUESTION_LIMITS.options.max} options.`),
+      recommended: z.number().int().optional().describe('Index of the option you recommend.'),
+      allowOther: z.boolean().optional().describe('Whether a typed answer other than an option counts (default true).')
+    }).strict(), output: z.string(), effect: 'read', timeoutMs: 30000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
+      const checked = validateQuestion(args)
+      if (!checked.ok) throw Object.assign(new Error(checked.error), { code: 'INVALID_INPUT', outcome: 'not-applied' })
+      const question = newQuestion(checked.spec, thread)
+      const open = openOf(question)
+      await store.append(thread.id, [{ type: 'question/asked', question }])
+      await controls.update(value => { value.question = open })
+      await controls.message({ id: question.messageId, role: 'assistant', content: question.question, question: messageQuestionOf(open), ts: Date.now() })
       steerRuntime({ runId })
-      return 'Question saved. Wait for the user answer.'
+      return 'Question shown to the user. End this turn now; their answer arrives as the next user message.'
     } })
     if (skillSet.model.length) registry.register({ name: 'skill', description: 'Load the instructions of one skill listed under Skills, by its exact name, before doing the task it covers. With file, read a file from that skill\'s own folder instead (a path relative to it, as the skill names it).', group: 'general', parameters: z.object({ name: z.string().min(1).max(64), file: z.string().min(1).max(512).optional() }).strict(), output: z.unknown(), effect: 'read', timeoutMs: 30000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
       const skill = skillSet.model.find(value => value.name === args.name.trim().toLowerCase())

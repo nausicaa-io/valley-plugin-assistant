@@ -3,15 +3,17 @@ import type { DeliveryReceipt, MessageContent, MessageDestination } from '../../
 import type { ChannelStore } from '../persistence/channelStore'
 import { chatStore, type ChatStore } from '../persistence/chatStore'
 import { runExclusive } from '../fileQueue'
-import { ChannelActions, ChannelChoices, sendChannelChoices } from './actions'
-import type { Question } from './questionManager'
+import { ChannelActions, ChannelChoices } from './actions'
+import { questionContent } from './questionForms'
+import { t } from '../runtime'
 import type { ChannelBus } from './bus'
 
 interface ReplyProjection {
   id: string
   conversationId: string
   destination: MessageDestination
-  text: string
+  /** The reply's text, or the question it asks with its buttons (Telegram) or its WhatsApp form. */
+  content: MessageContent
   state: 'READY'
 }
 interface ReviewProjection {
@@ -50,22 +52,15 @@ export class ChannelReplyService {
     await runExclusive(`reply:${id}`, async () => {
       let reply = await this.channels.get<ReplyProjection>(thread.channelId!, 'reply', id)
       if (!reply) {
-        reply = { id, conversationId: thread.id, destination, text: message.content, state: 'READY' }
+        // The message that asks the open question goes out with its answer buttons; once answered or closed it is plain text.
+        const asking = message.question && thread.question?.id === message.question.id ? thread.question : undefined
+        reply = { id, conversationId: thread.id, destination, content: asking ? questionContent(asking, destination.kind as 'telegram' | 'whatsapp', t) : { type: 'text', text: message.content }, state: 'READY' }
         await this.persist(reply)
       }
-      const text = await this.bus.send({ id, conversationId: thread.id, destination: reply.destination, content: { type: 'text', text: reply.text } })
-      result.receipts.push(text)
-      if (text.error) result.errors.push(text.error)
-      if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(text.state)) return
+      const sent = await this.bus.send({ id, conversationId: thread.id, destination: reply.destination, content: reply.content })
+      result.receipts.push(sent)
+      if (sent.error) result.errors.push(sent.error)
     })
-    if (thread.question && thread.channelSenderId && result.receipts.some(receipt => receipt.id === id && ['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state))) {
-      const question: Question | undefined = (await this.chats().log(thread.id)).questions.get(thread.question.id)
-      if (question?.state === 'OPEN' && question.choices.length && question.choices.length <= (destination.kind === 'whatsapp' ? 10 : 20)) {
-        const receipt = await sendChannelChoices(this.channels, this.bus, { id: `question:${question.id}`, destination, senderId: question.recipientId, text: 'Choose your answer:', choices: question.choices, questionId: question.id }, this.chats)
-        result.receipts.push(receipt)
-        if (receipt.error) result.errors.push(receipt.error)
-      }
-    }
     const plan = thread.plan
     if (result.receipts.some(receipt => receipt.id === id && ['ACCEPTED', 'DELIVERED', 'READ'].includes(receipt.state)) && plan?.status === 'review' && plan.revision && plan.artifactHash && plan.instructionSnapshotId && thread.channelSenderId) {
       const reviewId = `plan-review:${thread.id}:${plan.id}:${plan.revision}`

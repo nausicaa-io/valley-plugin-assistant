@@ -2,6 +2,7 @@ import type { AiChatThread, AssistantConfig, ChannelInfo, CustomCommand, Reasoni
 import { parseModelPickerCallback } from '../../channelCallbacks'
 import { BUILTIN_COMMANDS, effortChoice, expandCommand, helpText, matchModel, resolveCommand, skillsText, type BuiltinCommand, type CommandSurface, type ModelOption, type SurfaceCommandName, type Translate } from '../../commands/registry'
 import { invokedSkillText, skillEntry, type Skill } from '../skills'
+import { acceptsSender } from '../channels/senders'
 
 /** What a command may change or read; the backend wires each to the conversation's persisted state. */
 export interface ConversationCommandPorts {
@@ -41,15 +42,13 @@ export type ConversationCommandResult =
 const READ_ONLY = new Set<BuiltinCommand['name']>(['help', 'start', 'skills', 'usage'])
 
 /**
- * The sender of a channel message is authenticated for a state-changing command when the chat is a private chat (the
- * connection only lets chats of its allow-list through, and a private chat has that one person in it), or, in a group,
- * when the connection's allow-list names that sender. A message without a sender never is.
+ * The sender of a channel message is authenticated for a state-changing command by the same gate every channel message
+ * passes (`acceptsSender`): the chat's own person in a listed private chat, or a listed sender. A message without a sender
+ * never is. The gate already keeps everyone else out; this is the command's own check of the same rule.
  */
-export function authenticatedSender(_thread: Pick<AiChatThread, 'chatRef'>, channel: Pick<ChannelInfo, 'allowFrom'> | undefined, actor: ConversationCommandInput['actor']): boolean {
-  const sender = actor?.senderId?.trim()
-  if (!sender) return false
-  if (!actor?.chatType || actor.chatType === 'private') return true
-  return Boolean(channel?.allowFrom?.some(entry => entry.trim() === sender))
+export function authenticatedSender(thread: Pick<AiChatThread, 'chatRef'>, channel: Pick<ChannelInfo, 'allowFrom'> | undefined, actor: ConversationCommandInput['actor']): boolean {
+  if (!thread.chatRef || !actor?.senderId) return false
+  return acceptsSender({ chatRef: thread.chatRef, senderId: actor.senderId, chatType: actor.chatType }, channel?.allowFrom ?? [])
 }
 
 export const surfaceOf = (thread: AiChatThread): CommandSurface => thread.source === 'telegram' || thread.source === 'whatsapp' ? thread.source : 'app'

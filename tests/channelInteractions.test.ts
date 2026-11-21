@@ -40,8 +40,8 @@ describe('backend channel interactions', () => {
     expect(sent.choices!.map(choice => choice.label)).toEqual(['Yes, play it', 'No'])
     for (const choice of sent.choices!) expect(choice.value).toMatch(/^choice:[0-9a-f]{32}$/)
     const choices = new ChannelChoices(runtime.channels.store)
-    const tap = (senderId: string) => choices.consume(sent.choices![0].value, { channelId: 'telegram', chatRef: '123', senderId, messageId: 'provider-reply' }, async (value, questionId, reply) => {
-      expect({ value, questionId, reply }).toEqual({ value: 'Yes, play it', questionId: undefined, reply: true })
+    const tap = (senderId: string) => choices.consume(sent.choices![0].value, { channelId: 'telegram', chatRef: '123', senderId, messageId: 'provider-reply' }, async (value, reply) => {
+      expect({ value, reply }).toEqual({ value: 'Yes, play it', reply: true })
       await runtime.inbound('telegram', inbound(value, 'tap'))
     })
     expect(await tap('someone-else')).toBe(false)
@@ -131,28 +131,30 @@ describe('backend channel interactions', () => {
 
   it('persists a question, rejects another sender, and resumes after an authenticated answer', async () => {
     const { runtime } = createBackendChannelFixture()
-    channelFixture.infer.mockImplementationOnce(async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { await hooks.tool({ id: 'question-call', name: 'ask_user', arguments: { question: 'Choose a habitat', choices: [{ label: 'Forest', value: 'A' }, { label: 'Meadow', value: 'B' }] } }) })
+    channelFixture.infer.mockImplementationOnce(async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { await hooks.tool({ id: 'question-call', name: 'ask_user', arguments: { question: 'Choose a habitat', options: [{ label: 'Forest' }, { label: 'Meadow' }] } }) })
     const first = await runtime.inbound('telegram', inbound('Ask a question', 'question'))
     await vi.waitFor(() => expect(runtime.coordinator.snapshot(first.conversationId)).toMatchObject({ state: 'AWAITING_QUESTION', error: null }))
     const questionId = runtime.coordinator.snapshot(first.conversationId)?.thread?.question?.id
     expect(questionId).toMatch(/^[0-9a-f-]{36}$/)
-    await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledTimes(2))
-    await expect(runtime.inbound('telegram', inbound('A', 'wrong', { senderId: 'other' }))).rejects.toThrow('another sender')
+    // The question goes out once, as one message with its buttons.
+    await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledOnce())
+    expect(channelFixture.dispatch.mock.calls[0][1]).toMatchObject({ type: 'buttons', text: 'Choose a habitat\n\nOr write your own answer.' })
+    await expect(runtime.inbound('telegram', inbound('Forest', 'wrong', { senderId: 'other' }))).rejects.toThrow('another sender')
     expect(channelFixture.infer).toHaveBeenCalledOnce()
-    await runtime.inbound('telegram', inbound('A', 'answer'))
+    await runtime.inbound('telegram', inbound('Forest', 'answer'))
     await idle(runtime, first.conversationId)
     expect(channelFixture.infer).toHaveBeenCalledTimes(2)
-    expect(runtime.coordinator.snapshot(first.conversationId)?.thread?.question).toBeNull()
-    expect((await runtime.store.log(first.conversationId)).questions.get(questionId!)).toMatchObject({ state: 'ANSWERED', answer: 'A' })
+    expect(runtime.coordinator.snapshot(first.conversationId)?.thread?.question).toBeFalsy()
+    expect((await runtime.store.log(first.conversationId)).questions.get(questionId!)).toMatchObject({ state: 'ANSWERED', answer: { option: 0, text: 'Forest', actor: 'sender', surface: 'telegram' } })
   })
 
   it('asks with buttons when unsure and continues the turn on a tap or on a typed answer', async () => {
     const { runtime } = createBackendChannelFixture()
-    const ask = async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { await hooks.tool({ id: crypto.randomUUID(), name: 'ask_user', arguments: { question: 'Which fern note?', choices: [{ label: 'Fern care', value: 'Fern care' }, { label: 'Fern species', value: 'Fern species' }] } }) }
+    const ask = async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { await hooks.tool({ id: crypto.randomUUID(), name: 'ask_user', arguments: { question: 'Which fern note?', options: [{ label: 'Fern care' }, { label: 'Fern species' }] } }) }
     channelFixture.infer.mockImplementationOnce(ask)
     const first = await runtime.inbound('telegram', inbound('Open the fern note', 'unclear'))
     await vi.waitFor(() => expect(runtime.coordinator.snapshot(first.conversationId)).toMatchObject({ state: 'AWAITING_QUESTION', error: null }))
-    await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledOnce())
     await runtime.inbound('telegram', inbound('fern species', 'tap'))
     await idle(runtime, first.conversationId)
     expect(JSON.stringify(channelFixture.infer.mock.calls[1][0])).toContain('the user chose \\"Fern species\\"')

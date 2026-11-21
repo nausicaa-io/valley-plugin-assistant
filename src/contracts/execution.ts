@@ -13,6 +13,8 @@ export interface QueuedTurn {
   targetFallback?: 'sole-window'
   inputFingerprint?: string
   questionId?: string
+  /** The option of the open question this turn answers by a button press. */
+  answerOption?: number
   channelActor?: { senderId: string; topicId?: string; chatType?: import('./channel').MessageDestination['chatType'] }
   callbackData?: string
   id: string
@@ -53,6 +55,8 @@ export interface TurnSubmission {
   targetFallback?: 'sole-window'
   inputFingerprint?: string
   questionId?: string
+  /** The option of the open question this turn answers by a button press. */
+  answerOption?: number
   channelActor?: { senderId: string; topicId?: string; chatType?: import('./channel').MessageDestination['chatType'] }
   callbackData?: string
   id: string
