@@ -1,9 +1,9 @@
 import * as React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { initRuntime } from '../src/runtime'
 import { initLocalization } from '../src/localization'
-import { QuestionCard, questionCardStates } from '../src/QuestionCard'
+import { QuestionCard, questionCardStates, type QuestionFocus } from '../src/QuestionCard'
 import { buildRenderItems } from '../src/Page'
 import type { AiMessage, MessageQuestion } from '../src/types'
 import { createMockValleyApi } from './mock'
@@ -35,6 +35,30 @@ describe('question card', () => {
     fireEvent.click(buttons()[1])
     expect(onAnswer).toHaveBeenCalledWith(0)
     expect(screen.getByText('Or type your own answer below.')).toBeTruthy()
+  })
+
+  it('takes focus from the composer and gives it back: the card lives in the scroll panel\'s own document (21 Nov)', () => {
+    const composer = document.createElement('textarea'); document.body.append(composer)
+    const focus: QuestionFocus = { returnToComposer: vi.fn(() => composer.focus()) }
+    const { rerender } = render(<QuestionCard question={question} state={{ kind: 'open' }} onAnswer={vi.fn()} focus={focus} />)
+    let focused: boolean | undefined
+    act(() => { focused = focus.focusCard?.() })
+    expect(focused).toBe(true)
+    expect(document.activeElement).toBe(buttons()[0])
+    fireEvent.keyDown(buttons()[0], { key: 'ArrowDown' })
+    act(() => { focused = focus.focusCard?.() })
+    expect(focused).toBe(true)
+    expect(document.activeElement).toBe(buttons()[1])
+    fireEvent.keyDown(buttons()[1], { key: 'Tab' })
+    expect(focus.returnToComposer).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(composer)
+    act(() => { focus.focusCard!() })
+    fireEvent.keyDown(buttons()[1], { key: 'Escape' })
+    expect(focus.returnToComposer).toHaveBeenCalledTimes(2)
+    // An answered or closed card is no focus target.
+    rerender(<QuestionCard question={question} state={{ kind: 'closed' }} onAnswer={vi.fn()} focus={focus} />)
+    expect(focus.focusCard).toBeUndefined()
+    composer.remove()
   })
 
   it('after an answer shows only the chosen option, pressed and inactive; a typed answer shows the text', () => {

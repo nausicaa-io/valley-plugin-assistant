@@ -29,7 +29,15 @@ export function questionCardStates(messages: readonly AiMessage[], openId: strin
  * with its options disabled. Read-only mirrors never get active buttons. It is drawn in the message flow, below the
  * host-drawn reply, so it neither covers nor is covered by host Markdown widgets.
  */
-export function QuestionCard({ question, state, readOnly, onAnswer }: { question: MessageQuestion; state: QuestionCardState; readOnly?: boolean; onAnswer: (option: number) => void }): ReactElement {
+/**
+ * The message list is the content of the host ScrollPanel, a surface document of its own laid over the plugin frame, so the
+ * browser's Tab order never leads from the composer into it (live test of 21 Nov). The composer and the card hand focus to
+ * each other: Shift+Tab in the composer focuses the open card's current option (the card sits above the composer), and Tab,
+ * Shift+Tab or Escape on the card return to the composer. `focusTarget` receives the card's focus function while it is open.
+ */
+export interface QuestionFocus { focusCard?: () => boolean; returnToComposer?: () => void }
+
+export function QuestionCard({ question, state, readOnly, onAnswer, focus }: { question: MessageQuestion; state: QuestionCardState; readOnly?: boolean; onAnswer: (option: number) => void; focus?: QuestionFocus }): ReactElement {
   const active = state.kind === 'open' && !readOnly
   const chosenOption = state.kind === 'answered' ? state.answer.option : undefined
   // Answered, the card keeps only the chosen option.
@@ -38,7 +46,14 @@ export function QuestionCard({ question, state, readOnly, onAnswer }: { question
   const buttons = React.useRef<Array<HTMLButtonElement | null>>([])
   const chosen = chosenOption
   const labelId = `assistant-question-${question.id}`
+  React.useEffect(() => {
+    if (!focus || !active) return
+    const focusCard = () => { const button = buttons.current[focused] ?? buttons.current[0]; if (!button) return false; button.focus(); return button.ownerDocument.activeElement === button }
+    focus.focusCard = focusCard
+    return () => { if (focus.focusCard === focusCard) focus.focusCard = undefined }
+  }, [focus, active, focused])
   const move = (event: KeyboardEvent, position: number) => {
+    if ((event.key === 'Tab' || event.key === 'Escape') && focus?.returnToComposer) { event.preventDefault(); focus.returnToComposer(); return }
     const last = order.length - 1
     const next = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? (position === last ? 0 : position + 1)
       : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? (position === 0 ? last : position - 1)

@@ -131,7 +131,8 @@ every surface; the limits are the named constants in `src/questions.ts`, and inp
 reason so the model asks again, never cut. The recommended option is shown first and marked.
 
 - **App:** a card under the asking message (main page and right sidebar): one tab stop, arrow keys, Home, End, Enter or
-  Space. Typing in the composer answers too (a typed option label counts as that option). Answered, the card shows the
+  Space. The message list is the host scroll panel's own document, so the composer hands focus over: Shift+Tab in the
+  composer focuses the open card, Tab or Escape on the card returns to the composer. Typing in the composer answers too (a typed option label counts as that option). Answered, the card shows the
   choice and no active buttons; once a newer turn started, an unanswered card is disabled. Telegram and WhatsApp
   mirrors show the same cards, read-only.
 - **Telegram:** one message with an inline keyboard, one option per row (`callback_data` `q:<question id>:<option>`);

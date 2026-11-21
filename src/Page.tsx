@@ -43,7 +43,7 @@ import { uiText } from './localization'
 import { LuSettings } from './settingsIcons'
 import { fileOpenHandlers } from './tabs'
 import { TrajectoryView } from './trajectory/TrajectoryView'
-import { QuestionCard, questionCardStates } from './QuestionCard'
+import { QuestionCard, questionCardStates, type QuestionFocus } from './QuestionCard'
 import { STEP_SEGMENT_ID } from './trajectory/StepInspector'
 import { ConversationChip, conversationChipShown, TurnUsageChip } from './trajectory/ConversationStats'
 import { useConversationStats } from './trajectory/client'
@@ -769,6 +769,8 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
 
   const [attachmentError, setAttachmentError] = React.useState('')
   const [commandNotice, setCommandNotice] = React.useState('')
+  const questionFocus = React.useRef<QuestionFocus>({})
+  questionFocus.current.returnToComposer = () => inputRef.current?.focus()
   // A command's harmless outcome is a quiet notice; a refusal or failure stays an error.
   React.useEffect(() => { if (draft) setCommandNotice('') }, [draft])
   const commandFailed = (error: unknown) => { if (error instanceof CommandNotice) setCommandNotice(error.message); else setAttachmentError(error instanceof CommandRefused ? error.message : String(error)) }
@@ -878,6 +880,8 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   }
   const composerKeyDown = (e: React.KeyboardEvent, send: () => void): void => {
     if (e.nativeEvent.isComposing) return
+    // The open question card lives in the host scroll panel's own document: Shift+Tab reaches it from here (QuestionCard.tsx).
+    if (!slashOpen && e.key === 'Tab' && e.shiftKey && !e.altKey && !api.ui.hasModKey(e) && questionFocus.current.focusCard?.()) { e.preventDefault(); return }
     if (slashOpen) {
       if (e.key === 'Escape') { e.preventDefault(); setSlashDismissed(true); setSlashGroup(undefined); return }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setSlashMoved(true); setSlashIndex((slashSelected + (e.key === 'ArrowDown' ? 1 : -1) + slashMatches.length) % slashMatches.length); return }
@@ -1014,7 +1018,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
               navTurn={navTurns.get(i)}
               renderIndex={i}
               searchCurrent={searchItem === i}
-              questionCard={item.message.question && questionStates.get(item.message.question.id) ? <QuestionCard question={item.message.question} state={questionStates.get(item.message.question.id)!} readOnly={readOnly || snap.activeBusy} onAnswer={option => { void store.answerQuestion(item.message.question!.id, option) }} /> : undefined}
+              questionCard={item.message.question && questionStates.get(item.message.question.id) ? <QuestionCard question={item.message.question} state={questionStates.get(item.message.question.id)!} readOnly={readOnly || snap.activeBusy} focus={questionFocus.current} onAnswer={option => { void store.answerQuestion(item.message.question!.id, option) }} /> : undefined}
             />
           ) : (
             <WorkDisclosure key={i} summary={<><WorkDuration startedAt={item.startedAt} endedAt={item.endedAt} running={snap.activeBusy && !renderItems.slice(i + 1).some(next => next.kind === 'message' && next.message.role === 'user')} /><ChevronRight className="assistant-activity-caret" />{stoppedWork === i && <span className="assistant-work-stopped" role="status">{uiText('assistant.run.stopped')}</span>}</>}>
