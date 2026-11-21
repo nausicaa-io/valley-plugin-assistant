@@ -251,7 +251,8 @@ describe('renderer and backend unload ownership', () => {
     finish.resolve(); await until(() => backend.project.mock.calls.length === 1)
     expect(closed).toBe(false)
     projection.resolve(); await closing
-    expect(backend.chatThreads.get(id)?.messages.at(-1)).toMatchObject({ content: 'Partial moss answer', error: true })
+    expect(backend.chatThreads.get(id)?.messages.at(-1)).toMatchObject({ content: 'Partial moss answer', stopped: true })
+    expect(backend.chatThreads.get(id)?.messages.at(-1)?.error).toBeUndefined()
     const durable = await backend.durable(id)
     expect(durable.run).toMatchObject({ state: 'INTERRUPTED', paused: true })
     expect(durable.messages).toEqual(backend.chatThreads.get(id)?.messages)

@@ -353,6 +353,27 @@ it.each([false, true])('keeps stopped feedback with its current turn (has work: 
 })
 
 
+it('shows a stopped turn\'s partial text as an ordinary reply with Stopped beside its work, never as an error', async () => {
+  const mock = createMockValleyApi()
+  const chat = thread('stopped-partial', 'Story')
+  chat.messages = [
+    { role: 'user', content: 'Write a long story', ts: 1, stopped: true },
+    { role: 'assistant', content: 'Drafting', toolCalls: [{ id: 'draft', name: 'inspect', arguments: {} }], ts: 2 },
+    { role: 'assistant', content: 'The Unfurling began at dawn', ts: 3, stopped: true }
+  ]
+  mock.chatThreads.set(chat.id, chat)
+  initRuntime(mock.api)
+  const store = getStore(mock.api)
+  await store.openChat(chat.id)
+  vi.spyOn(store, 'getSnapshot').mockReturnValue({ ...store.getSnapshot(), stopped: true, activeBusy: false })
+  const { container } = render(<Page navigation={{ setController: vi.fn() }} />)
+  await act(async () => { await Promise.resolve() })
+  expect(screen.getByText('Stopped').closest('.assistant-work-stopped')).toBeTruthy()
+  // The partial text is a reply bubble; no error notice holds it (the mock's own missing-handler notice is unrelated).
+  expect([...container.querySelectorAll('.assistant-error-notice')].some(notice => notice.textContent?.includes('Unfurling'))).toBe(false)
+  expect([...container.querySelectorAll('.assistant-msg.theirs .assistant-bubble')].some(bubble => !bubble.classList.contains('assistant-stopped'))).toBe(true)
+})
+
 it.each(['Telegram', 'WhatsApp'])('keeps %s compact without Recents and preserves date grouping and last-chat time', async name => {
   const mock = await mountPanel({})
   const updatedAt = new Date(2025, 0, 2, 15, 4).getTime()

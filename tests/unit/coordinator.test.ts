@@ -88,6 +88,31 @@ describe('durable session coordinator', () => {
     await coordinator.close()
   })
 
+  it('keeps a stopped turn\'s partial text as an ordinary reply marked stopped, and a failed turn\'s as part of the error', async () => {
+    const store = memoryStore()
+    const coordinator = new SessionCoordinator(store, { publish: vi.fn(), project: async () => {}, run: async (session, _turn, controls) => {
+      await controls.state('INFERRING')
+      await controls.stream(`# The Unfurling of ${session.conversationId}`)
+      if (session.conversationId === 'failing') throw new Error('Provider closed the stream')
+      await new Promise<void>(resolve => controls.signal.addEventListener('abort', () => resolve(), { once: true }))
+    } })
+    await coordinator.enqueue(submission('story'))
+    await until(() => coordinator.snapshot('story')?.streamingText === '# The Unfurling of story')
+    await coordinator.stop('story')
+    await until(() => coordinator.snapshot('story')?.state === 'INTERRUPTED')
+    const stopped = coordinator.snapshot('story')!.thread!.messages
+    expect(stopped.at(-1)).toMatchObject({ role: 'assistant', content: '# The Unfurling of story', stopped: true })
+    expect(stopped.at(-1)!.error).toBeUndefined()
+    expect(stopped.some(message => message.error || message.failure)).toBe(false)
+    expect((await reopened(store).log('story')).messages.at(-1)).toMatchObject({ content: '# The Unfurling of story', stopped: true })
+    await coordinator.enqueue(submission('failing'))
+    await until(() => coordinator.snapshot('failing')?.state === 'FAILED')
+    const failed = coordinator.snapshot('failing')!.thread!.messages
+    expect(failed.find(message => message.content === '# The Unfurling of failing')).toMatchObject({ error: true })
+    expect(failed.at(-1)).toMatchObject({ error: true, failure: expect.stringContaining('Provider closed the stream') })
+    await coordinator.close()
+  })
+
   it('accepts fresh steering while a failed run is still saving its final projection', async () => {
     let release!: () => void
     const saved = new Promise<void>(resolve => { release = resolve })
@@ -448,7 +473,7 @@ describe('durable session coordinator', () => {
         await coordinator.enqueue(next); await coordinator.steer(input.conversationId, next.id)
         await coordinator.waitForTurn(input.conversationId, next.id)
         expect(calls).toEqual(['Inspect moss', 'Count the spores'])
-        expect(coordinator.snapshot(input.conversationId)?.thread?.messages.map(message => [message.content, message.error ?? false])).toEqual([['Looking at the moss', true], ['Reply to Count the spores', false]])
+        expect(coordinator.snapshot(input.conversationId)?.thread?.messages.map(message => [message.content, message.error ?? false, message.stopped ?? false])).toEqual([['Looking at the moss', false, true], ['Reply to Count the spores', false, false]])
       } finally { await coordinator.close() }
     })
     it('Stop before admission dispatches nothing, and the next message after a provider failure runs exactly once', async () => {

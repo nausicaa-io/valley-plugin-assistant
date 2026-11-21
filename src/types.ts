@@ -97,7 +97,7 @@ export interface AiAttachment {
 export interface AiMessage {
   channelDeliveryId?: string
   ingestionState?: 'pending' | 'complete'
-  /** Set on a user message whose turn the user stopped; the model is told not to carry it out unasked. */
+  /** Set on a user message whose turn the user stopped (the model is told not to carry it out unasked), and on the partial reply that turn had written, which stays an ordinary reply. */
   stopped?: boolean
   id?: string
   continuation?: AiContinuation

@@ -478,7 +478,10 @@ export class SessionCoordinator {
     } catch (error) {
       failure = error
       const settle = async () => {
-        if (session.streamingText) session.thread?.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: session.streamingText, ts: Date.now(), error: true })
+        // A stopped turn keeps what it had written as an ordinary reply marked stopped (the chat shows "Stopped" beside it);
+        // only a failure's partial text is part of an error.
+        const stoppedByUser = !active.steer && active.controller.signal.aborted
+        if (session.streamingText) session.thread?.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: session.streamingText, ts: Date.now(), ...(stoppedByUser ? { stopped: true } : { error: true }) })
         if (!active.steer && !active.controller.signal.aborted) session.thread?.messages.push(failureReply(session.runId, error))
         if (!active.steer && active.controller.signal.aborted) { const stopped = session.thread?.messages.find(message => message.role === 'user' && message.id === session.currentTurn?.id); if (stopped) stopped.stopped = true }
         session.streamingText = ''
