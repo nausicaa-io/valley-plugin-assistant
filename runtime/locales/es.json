@@ -1069,5 +1069,18 @@
   "assistant.preferences.customCommands": "Comandos propios",
   "assistant.preferences.customCommandsHelp": "Una nota por comando en esta carpeta: el nombre del archivo es el comando, el cuerpo su prompt, y la descripción y arguments van en el frontmatter.",
   "assistant.preferences.summarySkills": "{{count}} habilidades activas",
-  "assistant.settings.skillsDescription": "Instrucciones guardadas para tareas y tus comandos propios."
+  "assistant.settings.skillsDescription": "Instrucciones guardadas para tareas y tus comandos propios.",
+  "assistant.question.label": "Pregunta",
+  "assistant.question.recommended": "Recomendada",
+  "assistant.question.recommendedSuffix": "recomendada",
+  "assistant.question.typeHint": "O escribe tu propia respuesta abajo.",
+  "assistant.question.closed": "Ya no está abierta: la conversación siguió.",
+  "assistant.question.typed": "Tu respuesta: {{answer}}",
+  "assistant.question.alreadyAnswered": "Ya respondida",
+  "assistant.question.notYours": "Esta pregunta es para otra persona.",
+  "assistant.question.orType": "O escribe tu propia respuesta.",
+  "assistant.question.listButton": "Elegir",
+  "assistant.question.listSection": "Opciones",
+  "assistant.question.replyNumber": "Responde 1-{{count}}.",
+  "assistant.question.replyNumberOrType": "Responde 1-{{count}} o escribe tu propia respuesta."
 }

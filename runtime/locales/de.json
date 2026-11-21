@@ -1069,5 +1069,18 @@
   "assistant.preferences.customCommands": "Eigene Befehle",
   "assistant.preferences.customCommandsHelp": "Eine Notiz pro Befehl in diesem Ordner: Der Dateiname ist der Befehl, der Inhalt sein Prompt, Beschreibung und arguments stehen im Frontmatter.",
   "assistant.preferences.summarySkills": "{{count}} Skills an",
-  "assistant.settings.skillsDescription": "Gespeicherte Anleitungen für Aufgaben und deine eigenen Befehle."
+  "assistant.settings.skillsDescription": "Gespeicherte Anleitungen für Aufgaben und deine eigenen Befehle.",
+  "assistant.question.label": "Frage",
+  "assistant.question.recommended": "Empfohlen",
+  "assistant.question.recommendedSuffix": "empfohlen",
+  "assistant.question.typeHint": "Oder schreib unten deine eigene Antwort.",
+  "assistant.question.closed": "Nicht mehr offen: Das Gespräch ging weiter.",
+  "assistant.question.typed": "Deine Antwort: {{answer}}",
+  "assistant.question.alreadyAnswered": "Bereits beantwortet",
+  "assistant.question.notYours": "Diese Frage gilt jemand anderem.",
+  "assistant.question.orType": "Oder schreib deine eigene Antwort.",
+  "assistant.question.listButton": "Auswählen",
+  "assistant.question.listSection": "Möglichkeiten",
+  "assistant.question.replyNumber": "Antworte mit 1-{{count}}.",
+  "assistant.question.replyNumberOrType": "Antworte mit 1-{{count}} oder schreib deine eigene Antwort."
 }

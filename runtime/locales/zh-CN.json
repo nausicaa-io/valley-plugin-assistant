@@ -1069,5 +1069,18 @@
   "assistant.preferences.customCommands": "自定义命令",
   "assistant.preferences.customCommandsHelp": "此文件夹中每个命令一篇笔记：文件名即命令，正文为其提示词，描述和 arguments 写在 frontmatter 中。",
   "assistant.preferences.summarySkills": "已开启 {{count}} 个技能",
-  "assistant.settings.skillsDescription": "为任务保存的说明，以及你的自定义命令。"
+  "assistant.settings.skillsDescription": "为任务保存的说明，以及你的自定义命令。",
+  "assistant.question.label": "问题",
+  "assistant.question.recommended": "推荐",
+  "assistant.question.recommendedSuffix": "推荐",
+  "assistant.question.typeHint": "也可以在下方输入你自己的回答。",
+  "assistant.question.closed": "已关闭：对话已继续。",
+  "assistant.question.typed": "你的回答：{{answer}}",
+  "assistant.question.alreadyAnswered": "已回答",
+  "assistant.question.notYours": "这个问题是给其他人的。",
+  "assistant.question.orType": "也可以写下你自己的回答。",
+  "assistant.question.listButton": "选择",
+  "assistant.question.listSection": "选项",
+  "assistant.question.replyNumber": "请回复 1-{{count}}。",
+  "assistant.question.replyNumberOrType": "请回复 1-{{count}}，或写下你自己的回答。"
 }
