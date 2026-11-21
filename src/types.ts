@@ -260,6 +260,8 @@ export interface RoutingConfig {
 export interface CustomCommand {
     name: string
     description?: string
+    /** The hint shown after the name in the slash menu and in `/help`, from the note's `arguments` frontmatter. */
+    argument?: string
     prompt: string
 }
 

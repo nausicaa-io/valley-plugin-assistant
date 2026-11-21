@@ -8,7 +8,7 @@ import { uiText } from './localization'
 import { fileOpenHandlers } from './tabs'
 import { ChatPreferences, ChannelVisibility, AttachmentFolder, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions, coalesced, useSettingsResource, useMarkdownSettings } from './Preferences'
 import { modelValue, parseModelValue } from './models'
-import { LuPlus, LuSparkles, LuGlobe, LuScrollText, LuExternalLink, LuSettings, LuPlay } from './settingsIcons'
+import { LuPlus, LuSparkles, LuGlobe, LuScrollText, LuExternalLink, LuSettings, LuPlay, LuSquareSlash } from './settingsIcons'
 import { readConversation, updateConversation } from './commands'
 import type { ConfigurationStatus, ConfigurationDraft, ConfigurationNote } from './backend/configuration'
 import { InsightSection } from './trajectory/ConversationInsights'
@@ -358,17 +358,50 @@ const PersonalitiesPane: FC = () => {
   </>
 }
 
+interface SkillRow { name: string; description: string; argument?: string; source: 'bundled' | 'user'; enabled: boolean; requires: Array<'web' | 'project'>; folder?: string; shadows?: boolean }
+interface SkillListing { folder: string; commandsFolder: string; skills: SkillRow[]; issues: Array<{ path: string; message: string }> }
+
+/** Opens one of the user's folders in the file manager, creating it first so the button works before anything is in it. */
+const FolderRow: FC<{ title: string; description: string; kind: 'skills' | 'commands'; path: string }> = ({ title, description, kind, path }) => <SettingsRow title={title} description={`${description} ${path}`}>
+  <Button variant="ghost" onClick={() => { void api.backend.call('skills.folder', { kind }).then(() => api.files.revealInFinder(path)).catch(() => api.files.revealInFinder(path)) }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{words('openFolder')}</span></Button>
+</SettingsRow>
+
+/** Settings → Assistant → Skills: the included and the user's own skills, each with its switch, and the two folders. */
+const SkillsPane: FC = () => {
+  const read = React.useCallback(() => api.backend.call<SkillListing>('skills.list', {}), [])
+  const state = useSettingsResource(read)
+  // Settings and every Markdown note change (SKILL.md, command notes) refresh the listing through the resource itself.
+  const toggle = (skill: SkillRow, enabled: boolean) => state.save(() => api.backend.call('skills.setEnabled', { name: skill.name, enabled }))
+  const row = (skill: SkillRow) => <SettingsRow key={`${skill.source}:${skill.name}`} title={`/${skill.name}${skill.argument ? ` ${skill.argument}` : ''}`} description={[skill.description, ...(skill.shadows ? [words('skillReplaces')] : []), ...(skill.requires.includes('web') ? [words('skillNeedsWeb')] : []), ...(skill.requires.includes('project') ? [words('skillNeedsProject')] : [])].join(' · ')}>
+    <Toggle label={uiText('assistant.preferences.skillOn', { name: skill.name })} checked={skill.enabled} disabled={state.pending} onChange={on => { void toggle(skill, on) }} />
+  </SettingsRow>
+  const listing = state.value, bundled = listing?.skills.filter(skill => skill.source === 'bundled') ?? [], own = listing?.skills.filter(skill => skill.source === 'user') ?? []
+  return <>
+    <Status loading={!listing && !state.error} error={state.error} />
+    {listing?.issues.map(issue => <ErrorNotice key={issue.path} error={`${issue.path}: ${issue.message}`} />)}
+    {listing && <>
+      <Section title={words('bundledSkills')} description={words('skillsHelp')}>{bundled.map(row)}</Section>
+      <Section title={words('ownSkills')} description={words('ownSkillsHelp')}>
+        {own.length ? own.map(row) : <p className="assistant-empty">{words('noOwnSkills')}</p>}
+        <FolderRow title={words('skillsFolder')} description="" kind="skills" path={listing.folder} />
+      </Section>
+      <Section title={words('customCommands')}><FolderRow title={words('customCommands')} description={words('customCommandsHelp')} kind="commands" path={listing.commandsFolder} /></Section>
+    </>}
+  </>
+}
+
 /** Settings → Assistant: every area as one row with its current state, so the whole setup reads at a glance. */
 const Overview: FC = () => {
   const prefs = useMarkdownSettings(), choices = useChoices()
-  const [notes, setNotes] = React.useState<ConfigurationNote[]>(), [projects, setProjects] = React.useState<AssistantProject[]>(), [channels, setChannels] = React.useState<ChannelInfo[]>()
+  const [notes, setNotes] = React.useState<ConfigurationNote[]>(), [projects, setProjects] = React.useState<AssistantProject[]>(), [channels, setChannels] = React.useState<ChannelInfo[]>(), [skills, setSkills] = React.useState<SkillRow[]>()
   React.useEffect(() => {
     let live = true
     const readNotes = coalesced(async () => { const status = await api.backend.call<ConfigurationStatus>('configuration.status', { scope: 'instructions' }); if (live) setNotes(status.notes) })
     const readProjects = coalesced(async () => { const list = await api.backend.call<AssistantProject[]>('projects.request', { method: 'list' }); if (live) setProjects(list) })
     const readChannels = coalesced(async () => { const result = await api.channels.list(); if (live && result.ok) setChannels(result.data?.channels ?? []) })
-    void readNotes(); void readProjects(); void readChannels()
-    const offs = [api.backend.on('configuration.changed', () => { void readNotes() }), api.backend.on('projects.changed', () => { void readProjects() }), api.backend.on('channels.changed', () => { void readChannels() }), api.data.files.onChanged(path => { if (path.endsWith('.md')) { void readNotes(); void readProjects(); void readChannels() } })]
+    const readSkills = coalesced(async () => { const listing = await api.backend.call<SkillListing>('skills.list', {}); if (live) setSkills(listing.skills) })
+    void readNotes(); void readProjects(); void readChannels(); void readSkills()
+    const offs = [api.backend.on('configuration.changed', () => { void readNotes() }), api.backend.on('projects.changed', () => { void readProjects() }), api.backend.on('channels.changed', () => { void readChannels() }), api.backend.on('configuration.changed', () => { void readSkills() }), api.data.files.onChanged(path => { if (path.endsWith('.md')) { void readNotes(); void readProjects(); void readChannels() } })]
     return () => { live = false; for (const off of offs) off() }
   }, [])
   const settings = prefs.settings, profiles = choices.value?.profiles, open = (section: string) => () => api.workspace.openSettings(`plugin:assistant#${section}`)
@@ -386,6 +419,7 @@ const Overview: FC = () => {
       <ListRow glyph={<Chat />} name={uiText('plugin.assistant.section.chat')} sub={settings ? uiText('assistant.preferences.summaryChat', { model: model ?? '', personality: personality ?? '' }) : words('chatSummaryFallback')} onOpen={open('chat')} />
       <ListRow glyph={<LuSparkles />} name={words('personalities')} sub={profiles?.length ? profiles.map(profile => profile.name).join(', ') : uiText('assistant.settings.personalitiesDescription')} onOpen={open('personalities')} />
       <ListRow glyph={<FolderOpen />} name={words('instructions')} sub={notes ? uiText('assistant.preferences.summaryInstructions', { builtIn: builtIn ?? 0, extra: extra ?? 0 }) : uiText('assistant.instructions.description')} onOpen={open('instructions')} />
+      <ListRow glyph={<LuSquareSlash />} name={words('skills')} sub={skills ? uiText('assistant.preferences.summarySkills', { count: skills.filter(skill => skill.enabled).length }) : uiText('assistant.settings.skillsDescription')} onOpen={open('skills')} />
       <ListRow glyph={<Folder />} name={uiText('assistant.project.projects')} sub={projects?.length ? projects.map(project => project.name).join(', ') : projects ? uiText('assistant.settings.noProjects') : uiText('assistant.settings.projectsDescription')} onOpen={open('projects')} />
     </ListPage>
     <ListPage title={words('channels')}>
@@ -397,5 +431,5 @@ const Overview: FC = () => {
 }
 
 export const Settings: FC<{ section?: string }> = ({ section }) => {
-  return <div className="assistant-settings">{section === 'projects' ? <ProjectsPane /> : section === 'telegram' || section === 'whatsapp' ? <ChannelPane type={section} /> : section === 'instructions' ? <InstructionsPane /> : section === 'chat' ? <ChatPreferences /> : section === 'personalities' ? <PersonalitiesPane /> : <Overview />}</div>
+  return <div className="assistant-settings">{section === 'projects' ? <ProjectsPane /> : section === 'telegram' || section === 'whatsapp' ? <ChannelPane type={section} /> : section === 'instructions' ? <InstructionsPane /> : section === 'chat' ? <ChatPreferences /> : section === 'personalities' ? <PersonalitiesPane /> : section === 'skills' ? <SkillsPane /> : <Overview />}</div>
 }

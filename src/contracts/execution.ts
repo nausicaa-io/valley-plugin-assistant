@@ -6,6 +6,8 @@ export type SessionState = typeof sessionStates[number]
 export interface QueuedTurn {
   /** A compaction of the conversation (the `compact now` operation): no user message, no model reply. */
   compact?: boolean
+  /** What a compaction run's summary should keep in full (`/compact <focus>`). */
+  compactFocus?: string
   admissionPending?: boolean
   targetReference?: string
   targetFallback?: 'sole-window'
@@ -44,6 +46,8 @@ export interface SessionEvent {
 }
 export interface TurnSubmission {
   compact?: boolean
+  /** What a compaction run's summary should keep in full (`/compact <focus>`). */
+  compactFocus?: string
   admissionPending?: boolean
   targetReference?: string
   targetFallback?: 'sole-window'

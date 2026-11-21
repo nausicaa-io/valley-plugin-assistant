@@ -105,6 +105,7 @@ const routingConfig = z.object({
 const customCommand = z.object({
   name: z.string(),
   description: z.string().optional(),
+  argument: z.string().optional(),
   prompt: z.string()
 })
 
@@ -243,7 +244,7 @@ export const aiDriver = defineDriver({
   readPersonality: defineDriverMethod(z.object({ id: z.string() }), async (root, payload) => ({ personality: await readPersonality(root, payload.id) })),
   savePersonality: defineDriverMethod(z.object({ personality }), (root, payload) => savePersonality(root, payload.personality)),
   deletePersonality: defineDriverMethod(z.object({ id: z.string(), expectedRevision: z.number().int().nonnegative() }), (root, payload) => deletePersonality(root, payload.id, payload.expectedRevision)),
-  // ── Overall custom commands (commands.md and commands/<name>.md) ────────────────────
+  // ── Custom slash commands (commands/<name>.md) ────────────────────
   listCommands: defineDriverMethod(z.object({}).optional(), async (root) => readCommandsSnapshot(root)),
   saveCommands: defineDriverMethod(z.object({ commands: z.array(customCommand), expectedRevisions: z.record(z.number().int().nonnegative()) }), async (root, payload) => {
       await saveCommands(root, payload.commands, payload.expectedRevisions)

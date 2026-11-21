@@ -184,67 +184,74 @@ export async function deletePersonality(realmRoot: string, id: string, expectedR
   await writeDocument(profileInstructionsPath(realmRoot, id), null, expectedRevision, api)
 }
 
-// ── Overall custom commands (plugins/data/assistant/commands.md and commands/<name>.md) ───
-// User-defined slash-commands shared by every chat (narrowed by per-connection
-// and per-chat command lists at dispatch time). Legible, hand-editable JSON.
+// ── Custom slash commands (plugins/data/assistant/commands/<name>.md) ───────
+// One note per command, named by its file: frontmatter `description` and `arguments` (the menu's hint), optional
+// `includes`; the body is the prompt. `commands.md` is no longer read (20 Nov). Narrowed by per-connection and per-chat
+// command lists at dispatch time.
 
-export const commandsIndexSchema = z.object({ commands: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]*$/)).max(100) }).strict()
-export const commandNoteSchema = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), description: z.string().optional(), includes: includesSchema }).strict()
+const COMMAND_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
+export const commandNoteSchema = z.object({ name: z.string().optional(), description: z.string().max(280).optional(), arguments: z.string().max(80).optional(), includes: includesSchema }).strict()
 
+async function commandNames(realmRoot: string, api?: ConfigurationApi): Promise<string[]> {
+  try {
+    return (await fs.readdir(configurationPath(realmRoot, 'commands'), { withFileTypes: true }, api ?? backendApi()))
+      .filter(entry => entry.isFile() && entry.name.endsWith('.md') && COMMAND_NAME.test(entry.name.slice(0, -3)))
+      .map(entry => entry.name.slice(0, -3)).sort((a, b) => a.localeCompare(b)).slice(0, 100)
+  } catch (error) { if ((error as { code?: string }).code === 'ENOENT') return []; throw error }
+}
+
+/** Every valid command note with its compiled prompt (includes resolved); an invalid note is reported and left out. */
 export async function readCommands(realmRoot: string, api?: ConfigurationApi): Promise<CustomCommand[]> {
-  const { commands } = await readCommandsSnapshot(realmRoot, api)
-  if (!api) return commands
-  const { compileInstructionRoots } = await import('./configuration/instructions')
-  return Promise.all(commands.map(async command => {
-    const relative = `commands/${command.name}.md`, reference = relativeAssistantNote(relative)
-    return { ...command, prompt: (await compileInstructionRoots([reference], target => readInstructionNote(realmRoot, target, api))).text }
-  }))
+  return (await readCommandsSnapshot(realmRoot, api)).commands
 }
 
 export async function readCommandsSnapshot(realmRoot: string, api?: ConfigurationApi): Promise<{ commands: CustomCommand[]; configurationRevisions: Record<string, number> }> {
-  const index = configurationPath(realmRoot, 'commands.md')
-  let document = await readDocument(index, api)
-  if (api && !document.content) return { commands: [], configurationRevisions: { 'commands.md': document.revision } }
-  if (!document.content) return { commands: [], configurationRevisions: { 'commands.md': document.revision } }
-  const names = (api ? parseMarkdown(document.content, commandsIndexSchema, index) : await validatedNote(realmRoot, index, document.content, commandsIndexSchema)).metadata.commands
-  const configurationRevisions: Record<string, number> = { 'commands.md': document.revision }
-  const commands: CustomCommand[] = []
-  for (const name of names) {
+  const { compileInstructionRoots } = await import('./configuration/instructions')
+  const { reportConfigurationError, clearConfigurationError } = await import('./configuration/settings')
+  const configurationRevisions: Record<string, number> = {}, commands: CustomCommand[] = []
+  for (const name of await commandNames(realmRoot, api)) {
     const relative = `commands/${name}.md`, file = configurationPath(realmRoot, relative), document = await readDocument(file, api)
-    if (!document.content) throw new Error(`${file}: command note is missing`)
     configurationRevisions[relative] = document.revision
-    const note = api ? { ...parseMarkdown(document.content, commandNoteSchema, file), source: document.content } : await validatedNote(realmRoot, file, document.content, commandNoteSchema, (metadata, body) => { if (metadata.name !== name || !body.trim()) throw new Error(`${file}: command name or prompt is invalid`) })
-    if (note.metadata.name !== name || !note.body.trim()) throw new Error(`${file}: command name or prompt is invalid`)
-    let prompt = note.body
-    if (!api && note.metadata.includes.length) {
-      const { compileInstructionRoots } = await import('./configuration/instructions')
-      const reference = relativeAssistantNote(relative)
-      prompt = (await compileInstructionRoots([reference], target => target === reference ? Promise.resolve(note.source) : readInstructionNote(realmRoot, target))).text
-    }
-    commands.push({ name, ...(note.metadata.description ? { description: note.metadata.description } : {}), prompt })
+    if (!document.content) continue
+    try {
+      const note = parseMarkdown(document.content, commandNoteSchema, file)
+      if (note.metadata.name !== undefined && note.metadata.name !== name) throw new Error(`${file}: the name in the frontmatter must match the file name`)
+      if (!note.body.trim()) throw new Error(`${file}: the command has no prompt`)
+      const reference = relativeAssistantNote(relative), source = document.content
+      const prompt = note.metadata.includes.length ? (await compileInstructionRoots([reference], target => target === reference ? Promise.resolve(source) : readInstructionNote(realmRoot, target, api))).text : note.body.trim()
+      commands.push({ name, ...(note.metadata.description ? { description: note.metadata.description.trim() } : {}), ...(note.metadata.arguments?.trim() ? { argument: note.metadata.arguments.trim() } : {}), prompt })
+      clearConfigurationError(file)
+    } catch (error) { reportConfigurationError(file, error, false, api ?? backendApi()) }
   }
   return { commands: normalizeCommands(commands), configurationRevisions }
 }
 
+/**
+ * Replaces the command list: one note per command, and the notes of commands no longer listed are removed. The list is
+ * read before (`readCommandsSnapshot`): a note created or removed since then makes the save a revision conflict, so two
+ * saves from the same reading never both apply; saves run one at a time.
+ */
 export async function saveCommands(realmRoot: string, commands: CustomCommand[], expectedRevisions: Record<string, number>, api?: ConfigurationApi): Promise<void> {
+  const { runExclusive } = await import('./fileQueue')
   const clean = normalizeCommands(commands)
-  const index = configurationPath(realmRoot, 'commands.md'), document = await readDocument(index, api)
-  const expectedRevision = expectedRevisions?.['commands.md']; requireRevision(expectedRevision)
-  const prior = document.content ? parseMarkdown(document.content, commandsIndexSchema, index) : null
-  const notes = await Promise.all(clean.map(async command => {
-    const relative = `commands/${command.name}.md`, file = configurationPath(realmRoot, relative), document = await readDocument(file, api)
-    const expectedRevision = expectedRevisions?.[relative] ?? (!prior?.metadata.commands.includes(command.name) && !document.content ? document.revision : undefined)
-    requireRevision(expectedRevision)
-    const includes = document.content ? parseMarkdown(document.content, commandNoteSchema, file).metadata.includes : []
-    return { file, content: formatMarkdown({ name: command.name, description: command.description, includes }, command.prompt), expectedRevision }
-  }))
-  for (const name of prior?.metadata.commands.filter(name => !clean.some(command => command.name === name)) ?? []) {
-    const relative = `commands/${name}.md`, file = configurationPath(realmRoot, relative)
-    const expectedRevision = expectedRevisions?.[relative]; requireRevision(expectedRevision)
-    notes.push({ file, content: (await readDocument(file, api)).content, expectedRevision })
-  }
-  notes.push({ file: index, content: formatMarkdown({ commands: clean.map(command => command.name) }, prior?.body ?? '# Custom commands\n\nEach command links to commands/<name>.md. Edit its body for the prompt and frontmatter for its name and description. Removed command notes remain recoverable.'), expectedRevision })
-  await writeDocuments(notes, api)
+  await runExclusive(configurationPath(realmRoot, 'commands'), async () => {
+    const present = await commandNames(realmRoot, api)
+    const known = new Set(Object.keys(expectedRevisions ?? {}).filter(key => key.startsWith('commands/')).map(key => key.slice('commands/'.length, -'.md'.length)))
+    if (present.some(name => !known.has(name))) throw Object.assign(new Error('Custom commands changed; reload before saving'), { code: 'REVISION_CONFLICT', outcome: 'not-applied' })
+    const notes: Array<{ file: string; content: string | null; expectedRevision: number }> = []
+    for (const command of clean) {
+      const relative = `commands/${command.name}.md`, file = configurationPath(realmRoot, relative), document = await readDocument(file, api)
+      const expectedRevision = expectedRevisions?.[relative] ?? (!document.content ? document.revision : undefined)
+      requireRevision(expectedRevision)
+      const includes = document.content ? parseMarkdown(document.content, commandNoteSchema, file).metadata.includes : []
+      notes.push({ file, content: formatMarkdown({ description: command.description, arguments: command.argument, includes }, command.prompt), expectedRevision })
+    }
+    for (const name of present.filter(name => !clean.some(command => command.name === name))) {
+      const relative = `commands/${name}.md`, expectedRevision = expectedRevisions?.[relative]; requireRevision(expectedRevision)
+      notes.push({ file: configurationPath(realmRoot, relative), content: null, expectedRevision })
+    }
+    await writeDocuments(notes, api)
+  })
 }
 
 // ── Config (aggregate) ───────────────────────────────────────────────────────

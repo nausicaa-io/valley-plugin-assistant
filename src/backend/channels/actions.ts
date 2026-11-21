@@ -4,7 +4,7 @@ import { runExclusive } from '../fileQueue'
 import type { MessageDestination, MessageContent } from '../../contracts/channel'
 import type { ChannelBus } from './bus'
 import type { OutboundDelivery } from './deliveryQueue'
-import { parseModelPickerCallback } from '../../channelCommands'
+import { parseModelPickerCallback } from '../../channelCallbacks'
 import type { Question } from './questionManager'
 
 export interface PlanChannelAction {

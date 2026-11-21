@@ -19,7 +19,9 @@ assistant/
 ├── settings.md                    all plugin settings (frontmatter) and instruction links
 ├── instructions/                  built-in instruction notes plus drop-in notes (rules) applied to every conversation
 ├── personalities/<id>.md          one note per personality (frontmatter name and routing, body = instructions)
-├── commands.md, commands/<name>.md   custom slash commands
+├── commands/<name>.md             custom slash commands: the file name is the command, frontmatter description and
+│                                  arguments (the menu's hint), the body is the prompt (`{args}` or `$ARGUMENTS`)
+├── skills/<name>/SKILL.md         the user's own skills (and files they reference); a name of a bundled skill replaces it
 ├── projects/<project id>.md       name, source-folder grant ids and times in frontmatter, shared instructions in the body
 ├── channels/index.md, policies.json   the enabled connections and their Guard layers
 ├── channels/<channel id>/
@@ -45,12 +47,74 @@ assistant/
 ├── state/pending-approvals.json   channel approvals still open
 ├── state/unclaimed/<id>/          an import whose chat is not known yet (channel downloads); it moves into the chat
 └── cache/                         may be deleted at any time and is rebuilt; named from the chat, removed with it:
+    ├── fences.json                the code-block fences of the installed plugins, as the Assistant UI last read them
     ├── extract/<sha256>.md        Office readings and the text each turn read from an attachment
     ├── images/<sha256>-<variant>  model-sized images (`-model` for a picture, `-p<n>` for a scanned PDF page) + .json
     └── uploads/                   the composer upload spool
 ```
 
 A conversation is read only when it is used: the chat list comes from the `chat.json` files, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
+
+## Slash commands
+
+Typing `/` at the start of the composer opens the slash menu, exactly as wide as the composer box, in three groups:
+Commands, Skills and Custom. It filters by prefix, by word and by letters in order (and by description from three
+letters on); ↑ ↓ move, Tab puts the name in the composer, Enter runs it (a command that needs its argument, such as
+`/rename <title>`, waits for it), Esc closes the menu. One registry (`src/commands/registry.ts`) serves the composer,
+Telegram (whose native command menu is set from it and sent again whenever skills or custom commands change) and
+WhatsApp (typed). A command changes persisted state and never becomes a model message; only `/plan <goal>`, a skill and
+a custom command send text to the model. Text such as `/etc/hosts …` is an ordinary message: a command name ends at a
+space or the end.
+
+| Command | What it does | App | Telegram, WhatsApp |
+| --- | --- | --- | --- |
+| `/plan [goal]` | planning mode; with a goal, that goal is the first planning message | ✓ | ✓ |
+| `/new` | a new chat, in the current project | ✓ | — |
+| `/clear` | clears the history and context, keeps the chat | ✓ | ✓ |
+| `/compact [focus]` | compacts now (`session.compact`), keeping the focus in full detail | ✓ | ✓ |
+| `/model [name]` | without a name the model menu; with one the best usable match (exact, then fuzzy; ties are listed) | ✓ | ✓ |
+| `/effort <level\|default>` | only a level the chat's model supports | ✓ | ✓ |
+| `/rename <title>` | a manual title | ✓ | ✓ |
+| `/usage` | app: the conversation chip's popover; channels: context and tokens as text | ✓ | ✓ |
+| `/stop` | stops this chat's turn (in a channel at once, never queued behind it) | ✓ | ✓ |
+| `/copy` | copies the conversation as Markdown | ✓ | — |
+| `/export` | saves the conversation as a note among the chat's attachments and opens it | ✓ | — |
+| `/skills`, `/help` | app: the menu (skills only, or everything); channels: the list as text | ✓ | ✓ |
+| `/<skill> [input]` | runs that skill for this turn | ✓ | ✓ |
+| `/start` | the welcome without a reset | — | ✓ |
+
+The app refuses `/plan`, `/model` and `/effort` while the chat's turn runs, with the reason under the composer; the draft
+stays. In a channel, a command that changes state is accepted only from the authenticated sender (named in the
+connection's allow-list, or the private chat's own sender); `/help`, `/start`, `/skills` and `/usage` answer anyone the
+connection accepts. Custom commands are the notes in `commands/`; a chat's and a connection's own command lists still
+narrow them.
+
+## Skills
+
+A skill is a folder with a `SKILL.md` note: frontmatter `name` (lowercase words joined by hyphens, the folder's name),
+`description`, optional `when`, `arguments` (the menu's hint), `requires` (`web`: offered when the chat's model can search
+the web through core; `project`: in project chats) and the DeepSeek switches `disable-model-invocation` and
+`user-invocable`; the body is the instructions. Five skills ship with the package (`src/skills/`, copied read-only to
+`runtime/assets/skills/`): `realm-notes`, `summarize`, `write`, `research` (web) and `review` (project). The user's own live
+in `skills/<name>/` in the data folder; one with a bundled skill's name replaces it. Settings → Assistant → Skills lists
+both with a switch each (`disabledSkills` in `settings.md`) and opens the skills and custom-command folders.
+
+The system prompt carries one catalog of the offered skills (names and descriptions, at most 40 entries and 6,000
+characters, the same text for the same skills so it stays in the cached prefix). The model loads a body with the `skill`
+tool (and a file of a user skill with its `file` parameter); `/<name> input` puts the body into that turn as a
+`<skill_content>` block, while the transcript shows what was typed. A turn that runs a `web` skill asks core for web
+access for its remaining requests.
+
+## What the model can write
+
+Replies are Markdown like a note in reading view. One section of the system prompt tells the model what it can use: the
+code-block fences of the installed plugins (each with up to two of the plugin's own examples), the embed forms
+(`![[note]]`, images, `![[file.pdf#page=N]]`, audio, video) and the realm's link conventions (the file name when it is
+unique, the full realm-relative path when names collide). The fences come from `api.markdown.listCodeBlocks()`: the chat
+page reports them when it mounts and whenever they change (`fences.update`), the backend names their plugins from
+`api.plugins.list()` and keeps them in `cache/fences.json`, so Telegram and WhatsApp turns have them too. Only fences
+that are switched on, available and of an installed, enabled plugin are offered; without a cache the section lists only
+Valley's own forms. At most 24 fences and 9,000 characters; the text changes only when the fences or plugins do.
 
 ## Reading attachments
 

@@ -80,13 +80,47 @@ async function mountSection(
   return { container, mock }
 }
 
+describe('assistant settings — skills', () => {
+  it('lists the included and the own skills with a switch each, switches one off through the backend and opens both folders', async () => {
+    const mock = createMockValleyApi({})
+    let enabled = true
+    const listing = () => ({ folder: '.valley/plugins/data/assistant/skills', commandsFolder: '.valley/plugins/data/assistant/commands', issues: [{ path: '.valley/plugins/data/assistant/skills/broken/SKILL.md', message: 'description: Required' }], skills: [
+      { name: 'realm-notes', description: 'Find, create and link notes', argument: '[what]', source: 'bundled', enabled, requires: [] },
+      { name: 'research', description: 'Research with sources', source: 'bundled', enabled: true, requires: ['web'] },
+      { name: 'lichen', description: 'Count lichen on the plots', source: 'user', enabled: true, requires: [], folder: '.valley/plugins/data/assistant/skills/lichen' }
+    ] })
+    const original = mock.api.backend.call
+    const call = vi.fn(async (method: string, payload: unknown) => method === 'skills.list' ? listing() : method === 'skills.setEnabled' ? (enabled = (payload as { enabled: boolean }).enabled, { enabled }) : method === 'skills.folder' ? { path: '' } : original(method, payload))
+    mock.api.backend.call = call as typeof mock.api.backend.call
+    const reveal = vi.fn()
+    mock.api.files.revealInFinder = reveal as typeof mock.api.files.revealInFinder
+    initRuntime(mock.api)
+    getStore(mock.api)
+    const { container } = render(<Settings section="skills" />)
+    expect(await screen.findByText('/realm-notes [what]')).toBeTruthy()
+    expect(screen.getByText('/research')).toBeTruthy()
+    expect(screen.getByText(/Research with sources · Offered when the chat's model can search the web/)).toBeTruthy()
+    expect(screen.getByText('/lichen')).toBeTruthy()
+    expect(screen.getByText(/broken\/SKILL\.md: description: Required/)).toBeTruthy()
+    expect([...container.querySelectorAll('.settings-label, h3, h4')].map(label => label.textContent)).toEqual(expect.arrayContaining(['Included skills', 'Your skills', 'Custom commands']))
+    const toggle = screen.getByRole('switch', { name: 'Use realm-notes' })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(call).toHaveBeenCalledWith('skills.setEnabled', { name: 'realm-notes', enabled: false }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Use realm-notes' })).not.toBeChecked())
+    fireEvent.click(screen.getAllByRole('button', { name: /Show folder/ })[0])
+    await waitFor(() => expect(reveal).toHaveBeenCalledWith('.valley/plugins/data/assistant/skills'))
+    expect(call).toHaveBeenCalledWith('skills.folder', { kind: 'skills' })
+  })
+})
+
 describe('assistant settings — parent pane', () => {
   it('lists every area once in the overview, each with its current state and no controls of its own', async () => {
     const { container, mock } = await mountSection('settings', { channels: [channel('telegram', 'Field bot'), channel('telegram-2', 'Reading bot', { configured: false })] })
     const rows = [...container.querySelectorAll('.settings-list-row')]
-    expect(rows.map(row => row.querySelector('.settings-list-name')?.textContent)).toEqual(['Chat', 'Personalities', 'Instructions', 'Projects', 'Telegram', 'WhatsApp'])
-    await waitFor(() => expect(rows[4].querySelector('.settings-list-sub')?.textContent).toBe('1 of 2 connected'))
-    expect(rows[5].querySelector('.settings-list-sub')?.textContent).toBe('No connections')
+    expect(rows.map(row => row.querySelector('.settings-list-name')?.textContent)).toEqual(['Chat', 'Personalities', 'Instructions', 'Skills', 'Projects', 'Telegram', 'WhatsApp'])
+    await waitFor(() => expect(rows[5].querySelector('.settings-list-sub')?.textContent).toBe('1 of 2 connected'))
+    expect(rows[6].querySelector('.settings-list-sub')?.textContent).toBe('No connections')
+    expect(rows[3].querySelector('.settings-list-sub')?.textContent).toBeTruthy()
     expect(rows[2].querySelector('.settings-list-sub')?.textContent).toBe('1 built-in · 0 always applied')
     expect([...container.querySelectorAll('.settings-label')].map(label => label.textContent)).toEqual(['Conversations', 'Chat channels', 'Data'])
     expect(screen.queryByRole('switch')).toBeNull()

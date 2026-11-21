@@ -18,6 +18,8 @@ used.
 | `src/backend/context/pruner.ts` | `packages/compaction/compaction-tool-result-pruner/src/{index,config}.ts` |
 | `src/backend/context/compaction.ts` | `packages/compaction/compaction-basic/src/{config,summarizer,region}.ts` |
 | `src/backend/attachments/images.ts` | `packages/attachment/attachment-local/src/{normalization,encoding}.ts` |
+| `src/commands/registry.ts` | `packages/interaction/commands/src/index.ts` |
+| `src/backend/skills.ts` | `packages/skill/{skill-filesystem,skill,tool-skill}/src/index.ts` |
 
 ## PDF.js
 

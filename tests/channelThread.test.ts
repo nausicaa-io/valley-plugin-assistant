@@ -11,6 +11,43 @@ const settled = async (runtime: ReturnType<typeof createBackendChannelFixture>['
 }
 
 describe('backend-owned remote conversations', () => {
+  it('stops a running channel turn when /stop arrives instead of queueing it, and answers a repeated event once', async () => {
+    const { runtime } = createBackendChannelFixture()
+    let started = false
+    channelFixture.infer.mockImplementationOnce(async (_input: unknown, context: { cancellation?: AbortSignal }) => { started = true; await new Promise((_resolve, reject) => context.cancellation?.addEventListener('abort', () => reject(new Error('stopped')), { once: true })) })
+    const turn = await runtime.inbound('telegram', incoming({ text: 'Count all the ferns', chatType: 'private' }))
+    await vi.waitFor(() => expect(started).toBe(true))
+    await runtime.inbound('telegram', incoming({ text: '/stop', providerEventId: 'stop-1', providerMessageId: 'stop-1', chatType: 'private' }))
+    await vi.waitFor(() => expect(['INTERRUPTED', 'IDLE', 'FAILED']).toContain(runtime.coordinator.snapshot(turn.conversationId)?.state))
+    const answers = () => channelFixture.dispatch.mock.calls.filter(call => (call[1] as { text?: string })?.text === 'Stopped.')
+    await vi.waitFor(() => expect(answers()).toHaveLength(1))
+    expect(runtime.coordinator.snapshot(turn.conversationId)!.queue.some(item => item.text === '/stop')).toBe(false)
+    await runtime.inbound('telegram', incoming({ text: '/stop', providerEventId: 'stop-1', providerMessageId: 'stop-1', chatType: 'private' }))
+    expect(answers()).toHaveLength(1)
+    expect(channelFixture.infer).toHaveBeenCalledOnce()
+  })
+
+  it('tells the model what it can write and which skills it has in one system prompt that stays the same between turns', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const prompts: string[] = [], tools: string[][] = []
+    channelFixture.infer.mockImplementation(async (input: { request: { messages: Array<{ role: string; content: string }>; tools?: Array<{ name: string }> } }) => { prompts.push(input.request.messages[0].content); tools.push((input.request.tools ?? []).map(tool => tool.name)) })
+    const first = await runtime.inbound('telegram', incoming())
+    await vi.waitFor(() => expect(prompts).toHaveLength(1))
+    await vi.waitFor(() => expect(runtime.coordinator.snapshot(first.conversationId)?.state).toBe('IDLE'))
+    await runtime.inbound('telegram', incoming({ providerEventId: 'event-2', providerMessageId: 'message-2', text: 'and the ferns?' }))
+    await vi.waitFor(() => expect(prompts).toHaveLength(2))
+    expect(prompts[1]).toBe(prompts[0])
+    expect(prompts[0]).toContain('## What you can write')
+    expect(prompts[0]).toContain('This conversation is a Telegram chat')
+    expect(prompts[0]).toContain('![[report.pdf#page=3]]')
+    expect(prompts[0]).toContain('## Skills')
+    expect(prompts[0]).toContain('- `summarize`: ')
+    // A channel chat has no project and the fixture's model no web access: those skills are not offered.
+    expect(prompts[0]).not.toContain('`review`'); expect(prompts[0]).not.toContain('`research`')
+    expect(tools[0]).toContain('skill')
+  })
+
+
   it('replaces cumulative streaming snapshots instead of repeating text', async () => {
     const { runtime, emit } = createBackendChannelFixture()
     channelFixture.infer.mockImplementationOnce(async (_input, _context, hooks) => {

@@ -173,11 +173,17 @@ describe('assistant store', () => {
 
   it('round-trips overall custom commands through linked Markdown notes', async () => {
     expect(await readCommands(root)).toEqual([])
-    await saveCommands(root, [{ name: 'fieldlog', prompt: 'Summarize the habitat survey.', description: 'daily' }], (await readCommandsSnapshot(root)).configurationRevisions)
-    expect(await readCommands(root)).toEqual([{ name: 'fieldlog', prompt: 'Summarize the habitat survey.', description: 'daily' }])
+    await saveCommands(root, [{ name: 'fieldlog', prompt: 'Summarize the habitat survey.', description: 'daily', argument: '<plot>' }], (await readCommandsSnapshot(root)).configurationRevisions)
+    expect(await readCommands(root)).toEqual([{ name: 'fieldlog', prompt: 'Summarize the habitat survey.', description: 'daily', argument: '<plot>' }])
     const onDisk = await fs.readFile(join(root, '.valley', 'plugins', 'data', 'assistant', 'commands/fieldlog.md'), 'utf8')
-    expect(onDisk).toContain('name: fieldlog')
+    // One note per command named by its file: description and arguments in the frontmatter, the prompt as the body.
+    expect(onDisk).toMatch(/^---\ndescription: daily\narguments: <plot>\nincludes: \[\]\n---\n/)
     expect(onDisk).toContain('Summarize the habitat survey.')
+    // The old index note is not read; a command is its note, and removing it from the list removes the note.
+    await fs.writeFile(join(root, '.valley', 'plugins', 'data', 'assistant', 'commands.md'), '---\ncommands: [ghost]\n---\n')
+    expect((await readCommands(root)).map(command => command.name)).toEqual(['fieldlog'])
+    await saveCommands(root, [], (await readCommandsSnapshot(root)).configurationRevisions)
+    expect(await readCommands(root)).toEqual([])
   })
 
   it('persists per-chat custom commands on the thread (settings.json)', async () => {

@@ -23,6 +23,9 @@ import { channelStore } from '../persistence/channelStore'
 import { replyWindowOpen } from './bus'
 import { channelConfigurationRevisions, readChannelConfigurations, writeChannelConfigurations } from '../configuration/channels'
 import { effectiveSettings } from '../configuration/settings'
+import { listSkills, skillEntry } from '../skills'
+import { readCommands } from '../store'
+import { telegramMenu } from '../../commands/registry'
 import { channelCapabilities } from './capabilities'
 import { DeliveryRejected } from './deliveryQueue'
 import type { ChannelDispatchAttachment } from './mediaProbe'
@@ -86,15 +89,17 @@ function newInstanceId(type: string): string {
   return `${type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 }
 
-/** The native "/" menu's command list — keep in sync with channelCommands.ts's
- *  `BUILTIN_COMMANDS`/`helpText()` (the renderer-side plugin package main can't import). */
-const botCommands = (): { command: string; description: string }[] => [
-  { command: 'help', description: t('assistant.backend.botHelp') },
-  { command: 'clear', description: t('assistant.backend.botClear') },
-  { command: 'model', description: t('assistant.backend.botModel') },
-  { command: 'profile', description: t('assistant.backend.botProfile') },
-  { command: 'guard', description: t('assistant.backend.botGuard') },
-]
+/**
+ * Telegram's native "/" menu: the registry's channel commands, then the skills a channel chat can run and the user's custom
+ * commands (`commands/<name>.md`), in the order of the composer's slash menu. A channel chat has no project, so skills that
+ * need one are left out.
+ */
+export async function channelCommandMenu(realmRoot: string, api?: OwnerApi): Promise<{ command: string; description: string }[]> {
+  const owner = api ?? backendApi()
+  const settings = await effectiveSettings(realmRoot, owner)
+  const [{ skills }, custom] = await Promise.all([listSkills(realmRoot, settings.disabledSkills, owner), readCommands(realmRoot, owner)])
+  return telegramMenu(skills.filter(skill => skill.enabled && skill.userInvocable && !skill.requires.includes('project')).map(skillEntry), custom, t)
+}
 
 class ChannelManager {
   /** Adapter factories keyed by type — one per kind of channel. */
@@ -109,6 +114,20 @@ class ChannelManager {
   private mediaQueue?: InboundMediaQueue
   private actions?: ChannelActions
   private enabledListeners = new Set<(enabled: number) => void>()
+  /** The command menu last registered per channel, so an unchanged menu is never sent again. */
+  private menus = new Map<string, string>()
+
+  /** Registers the command menu again on every running channel whose menu changed (skills or custom commands added, removed, switched). */
+  async syncCommandMenus(realmRoot: string): Promise<void> {
+    const menu = await channelCommandMenu(realmRoot), text = JSON.stringify(menu)
+    for (const [id, channel] of this.instances) {
+      if (!channel.registerCommands || this.menus.get(id) === text) continue
+      const token = await this.credential(realmRoot, id).catch(() => null)
+      if (!token) continue
+      this.menus.set(id, text)
+      await channel.registerCommands(token, menu).catch(error => { this.menus.delete(id); channel.lastError = error instanceof Error ? error.message : String(error) })
+    }
+  }
 
   /**
    * Reports how many channels are enabled after every configuration read: the backend holds its keep-alive while any is
@@ -354,7 +373,7 @@ class ChannelManager {
         return withBackgroundOperation(realmRoot, () => this.saveInbound(realmRoot, channel.id, download))
       }
     })
-    const registration = channel.registerCommands?.(token, botCommands())
+    const registration = channel.registerCommands ? channelCommandMenu(realmRoot).then(menu => { this.menus.set(channel.id, JSON.stringify(menu)); return channel.registerCommands!(token, menu) }) : undefined
     if (registration) {
       this.registrations.add(registration)
       void registration.then(() => this.registrations.delete(registration), error => { this.registrations.delete(registration); if (current()) channel.lastError = error instanceof Error ? error.message : String(error) })

@@ -8,6 +8,14 @@ export function backendBuildOptions(root, outDir) {
     entryPoints: { backend: path.join(root, 'src/backend/entry.ts') },
     splitting: true,
     chunkNames: 'backend-[name]-[hash]',
+    // Bundled skills (`src/skills/<name>/SKILL.md`) are imported as text, the way Vitest reads `?raw` imports.
+    loader: { '.md': 'text' },
+    plugins: [{
+      name: 'raw-markdown',
+      setup(build) {
+        build.onResolve({ filter: /\.md\?raw$/ }, args => ({ path: path.resolve(args.resolveDir, args.path.slice(0, -'?raw'.length)) }))
+      }
+    }],
   }
 }
 
@@ -20,6 +28,12 @@ export default async function ({ root, outDir }) {
   await fs.mkdir(path.join(outDir, 'assets/licenses'), { recursive: true })
   await fs.copyFile(path.join(root, 'licenses/DeepSeek-LICENSE'), path.join(outDir, 'assets/licenses/DeepSeek-LICENSE'))
   await fs.copyFile(path.join(root, 'licenses/reader-crates.txt'), path.join(outDir, 'assets/licenses/reader-crates.txt'))
+  // The bundled skills also ship as read-only files, so they can be read and copied into `skills/` to make an own version.
+  for (const entry of await fs.readdir(path.join(root, 'src/skills'), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    await fs.mkdir(path.join(outDir, 'assets/skills', entry.name), { recursive: true })
+    await fs.copyFile(path.join(root, 'src/skills', entry.name, 'SKILL.md'), path.join(outDir, 'assets/skills', entry.name, 'SKILL.md'))
+  }
   await fs.mkdir(path.join(outDir, 'assets/math'), { recursive: true })
   await fs.copyFile(path.join(root, 'node_modules/katex/LICENSE'), path.join(outDir, 'assets/math/LICENSE'))
   return {

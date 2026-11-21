@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ensureScaffold, readCommands } from '../store'
+import { ensureScaffold } from '../store'
 import { readChat, saveChat } from '../threads'
 import { chatSettingsOf } from '../persistence/chatStore'
 import { CHANNEL_INDEX, channelConfigurationNote } from './channels'
@@ -37,7 +37,6 @@ export async function configurationStatus(root: string, input: unknown = {}, api
     if (!request.id) throw new Error('Connection identity is required')
     notes = [{ id: 'channel', group: 'instructions', path: relativeAssistantNote(channelConfigurationNote(request.id)) }]
   } else {
-    await readCommands(root, api)
     notes = request.scope === 'instructions' ? [
       ...Object.entries(settings.instructions).map(([key, value]) => ({ id: key, group: 'instructions' as const, key, path: noteReference(value) })),
       ...(await dropInInstructionNotes(root, settings, api)).map(path => ({ id: `extra:${path.slice(path.lastIndexOf('/') + 1)}`, group: 'instructions' as const, path }))
@@ -45,7 +44,6 @@ export async function configurationStatus(root: string, input: unknown = {}, api
       { id: 'defaults', group: 'files', path: relativeAssistantNote('settings.md') },
       { id: 'chatNaming', group: 'instructions', key: 'chatNaming', path: noteReference(settings.instructions.chatNaming) },
     ] : [
-      { id: 'commands', group: 'files', path: relativeAssistantNote('commands.md') },
       ...Object.entries(settings.instructions).filter(([key]) => key !== 'chatNaming').map(([key, value]) => ({ id: key, group: 'instructions' as const, key, path: noteReference(value) })),
     ]
   }

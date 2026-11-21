@@ -1,3 +1,4 @@
+import { runAppCommand } from '../src/composer/appCommands'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getStore, disposeStore } from '../src/store'
 import { updateConversation } from '../src/commands'
@@ -330,11 +331,11 @@ describe('per-chat binding with simultaneous chats (readiness 4.6)', () => {
     await store.send('Describe ferns'); const second = store.getSnapshot().active!.id
     await until(() => backend.coordinator.snapshot(second)?.state === 'IDLE')
     await store.openChat(first)
-    const ready = backend.gate()
-    store.whenReady = ready.promise
-    const pending = store.send('/clear')
+    // The composer runs /clear with the chat it was typed in (src/composer/appCommands.ts), wherever the user goes next.
+    const thread = store.getSnapshot().active!
+    const pending = runAppCommand('clear', '', { thread, busy: false, connections: [], efforts: [], saved: true, store: { startPlanning: () => store.startPlanning(), send: text => store.send(text), newChat: projectId => store.newChat(projectId), stop: id => store.stop(id), clearChat: id => store.clearChat(id), renameChat: (id, title) => store.renameChat(id, title), setModelOverride: model => store.setModelOverride(model), setReasoningEffort: effort => store.setReasoningEffort(effort) }, compact: async () => ({ outcome: 'nothing' }), exportChat: async () => ({ path: '' }), openFile: () => {}, openModelMenu: () => {}, openUsage: () => false, copy: async () => true, showMenu: () => {} })
     await store.openChat(second)
-    ready.resolve(); await pending
+    await pending
     expect((await backend.api.assistant.readChat(first)).data?.thread?.messages ?? []).toEqual([])
     expect((await backend.api.assistant.readChat(second)).data?.thread?.messages.map(message => message.content)).toContain('Answer for Describe ferns')
     expect(store.getSnapshot()).toMatchObject({ active: { id: second }, error: null })

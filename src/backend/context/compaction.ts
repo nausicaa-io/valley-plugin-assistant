@@ -53,6 +53,12 @@ export const COMPACTION_INSTRUCTION = [
   `- If the conversation already contains a ${SUMMARY_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: keep still-true facts, drop stale ones, and merge newer information into one consolidated summary under the same structure.`
 ].join('\n')
 
+/** The directive with the user's focus (`/compact <focus>`): what the checkpoint keeps in full detail. */
+export const compactionInstruction = (focus?: string): string => {
+  const value = focus?.replace(/\s+/g, ' ').trim().slice(0, 500)
+  return value ? `${COMPACTION_INSTRUCTION}\n- The user asked this checkpoint to focus on: ${value}. Keep everything about it in full detail under the matching sections.` : COMPACTION_INSTRUCTION
+}
+
 /** Framing that makes the replacement message established context. */
 const CHECKPOINT_PREAMBLE = 'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue directly from the messages that follow, without acknowledging this checkpoint.'
 
@@ -116,6 +122,8 @@ export interface PrepareOptions {
   runtimeContext?: string
   /** `manual` compacts below the threshold too (the `compact now` operation). */
   reason?: 'threshold' | 'manual'
+  /** What the summary must keep in full (`/compact <focus>`), at most 500 characters. */
+  focus?: string
   signal?: AbortSignal
   trace?: ModelTrace
   onProgress?(): void
@@ -182,7 +190,7 @@ export class ContextEngine {
         const keep = view[cut]
         await options.onCompacting?.(true)
         try {
-          const summaryRequest: AiChatRequest = { ...request, requestId: crypto.randomUUID(), operation: 'assistant.compaction', messages: [...system, ...view.slice(0, cut), { role: 'user', content: COMPACTION_INSTRUCTION }], maxTokens: summaryMaxTokens(options.capacity) }
+          const summaryRequest: AiChatRequest = { ...request, requestId: crypto.randomUUID(), operation: 'assistant.compaction', messages: [...system, ...view.slice(0, cut), { role: 'user', content: compactionInstruction(options.focus) }], maxTokens: summaryMaxTokens(options.capacity) }
           const step = options.trace?.model(request.model, { messages: summaryRequest.messages, tools: summaryRequest.tools?.length ?? 0, definitions: summaryRequest.tools, options: { provider: request.provider, reasoningEffort: request.reasoningEffort, maxTokens: summaryRequest.maxTokens } })
           let result: Awaited<ReturnType<Summarize>>
           try { result = await this.summarize(summaryRequest, options.signal, () => { step?.firstToken(); options.onProgress?.() }) }

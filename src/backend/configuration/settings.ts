@@ -31,6 +31,8 @@ export const settingsSchema = z.object({
   automaticChatNaming: z.boolean().default(true),
   importMaxBytes: z.number().int().min(1024).max(2 * 1024 * 1024 * 1024).default(32 * 1024 * 1024),
   commandReporting: z.enum(['context', 'descriptive', 'concise']).default('context'),
+  /** Skills switched off in Settings → Assistant → Skills: listed there, never offered to the model or in the slash menu. */
+  disabledSkills: z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64)).max(200).default([]),
   instructions: instructionLinks.default({}),
 }).strict()
 export type MarkdownSettings = z.infer<typeof settingsSchema>

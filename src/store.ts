@@ -772,9 +772,6 @@ class AssistantStore {
     admissions.add(controller); this.admissions.set(thread.id, admissions); this.notify()
     return this.trackWork(admitTurn(async admission => {
       await admission.step('loading conversation settings', () => this.whenReady)
-      if (text.trim() === '/plan') { await this.startPlanning(thread); return }
-      // /clear stops this chat's other admissions, never the one carrying the /clear itself.
-      if (text.trim() === '/clear') { admissions.delete(controller); await this.clearActive(thread); return }
       if (!thread.messages.length && thread.titleOrigin !== 'manual') { thread.title = titleFrom(text.trim() || attachments?.map(item => item.fileName).join(', ') || 'New chat'); thread.titleOrigin = 'fallback' }
       const session = await admission.step('submitting the instruction', () => this.api.backend.callOperation<SessionSnapshot>('session.submit', transportValue({ id: submissionId, conversationId: thread.id, text: text.trim(), attachments, thread }), { cancellation: valleyCancellationOf(controller) }))
       this.unsavedThreads.delete(thread.id)
@@ -839,21 +836,6 @@ class AssistantStore {
   answerQuestion(value: string): Promise<void> {
     if (this.preparing || this.disposed) return Promise.resolve()
     return this.send(value)
-  }
-
-  /**
-   * In-app `/clear`: wipe the active chat's messages but keep its id + saved
-   * `memory.jsonl`, so the next turn starts fresh yet still remembers facts.
-   */
-  async clearActive(target?: AiChatThread): Promise<void> {
-    const active = target ?? this.state.active
-    if (!active) return
-    this.stop(active.id)
-    await this.clearSavedThread(active.id)
-    active.messages = []
-    this.state.lastModel = null
-    this.notify()
-    await this.reloadThreads()
   }
 
   dispose(): Promise<void> {

@@ -4,13 +4,17 @@ import { effectiveSettings, readSettingsDocument, saveSettings, settingsSchema }
 import { AssistantRuntime } from './engine/service'
 import { configurationHandlers } from './configuration'
 import { configurationDomainHandlers, configurationDomainSchemas } from './configuration/domainCommands'
-import { readConfig } from './store'
+import { readConfig, readCommands } from './store'
+import { listSkills, skillEntry, userSkillsNote } from './skills'
+import { installedPlugins, updateFences } from './fences'
+import { conversationMarkdown, exportFileName, transcriptMessages } from '../commands/transcript'
+import { configurationPath, relativeAssistantNote } from './configuration/markdown'
 import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, captureChat, chatRevision, restoreChat, readRatings, rateMessage } from './threads'
 import { z } from 'zod'
 import { executeProjectCommand, stopProjectProcesses } from './projectExecution'
 import { projectRequest, resumeProjectCleanup } from './projects'
 import { activityRequest } from './activity'
-import { importAttachmentFile, resumeAttachmentCleanup, discardAttachment } from './attachments'
+import { importAttachment, importAttachmentFile, resumeAttachmentCleanup, discardAttachment } from './attachments'
 import type { PluginBackendApi, PluginBackendOperationContext } from '@valley/plugin-sdk'
 import { runReaderJob, READER_OPERATION } from './attachments/reader'
 import { imageReading } from './attachments/imageReading'
@@ -188,12 +192,47 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     workflow.operation('session.submit', async (input, context) => { const value = z.object({ id: z.string().min(1).max(512), conversationId: z.string().min(1).max(256), text: z.string().max(500000), thread: chatThread.optional(), attachments: z.array(z.object({ id: z.string().uuid(), path: z.string().min(1).max(4096), fileName: z.string().min(1).max(256), kind: z.enum(['image', 'pdf', 'audio', 'file']), mime: z.string().max(128).optional() }).strict()).max(32).optional() }).strict().parse(input); return admitSubmission(value, context, api) }),
     api.rpc.handle('session.stop', input => accepted(() => runtime.coordinator.stop(sessionInput.parse(input).conversationId, api))),
     // Compaction: run one now (it queues behind a running turn), and the conversation's compactions for its marker rows.
-    api.rpc.handle('session.compact', input => accepted(() => runtime.compact(sessionInput.parse(input).conversationId, api), true)),
+    api.rpc.handle('session.compact', input => accepted(() => { const value = sessionInput.extend({ focus: z.string().max(500).optional() }).parse(input); return runtime.compact(value.conversationId, api, value.focus) }, true)),
     api.rpc.handle('session.compactions', input => accepted(async () => { const id = sessionInput.parse(input).conversationId; return await runtime.store.exists(id) ? (await runtime.store.log(id)).compaction.records : [] })),
     api.rpc.handle('session.resume', input => accepted(() => runtime.coordinator.resume(sessionInput.parse(input).conversationId, api))),
     api.rpc.handle('session.queue', input => accepted(async () => { const value = sessionInput.extend({ turnId: z.string(), patch: z.object({ text: z.string().optional(), editing: z.boolean().optional(), index: z.number().int().nonnegative().optional(), remove: z.boolean().optional() }) }).strict().parse(input); await runtime.coordinator.edit(value.conversationId, value.turnId, value.patch, api) })),
     api.rpc.handle('session.steer', input => accepted(async () => { const value = sessionInput.extend({ turnId: z.string() }).strict().parse(input); await runtime.coordinator.steer(value.conversationId, value.turnId, api) })),
     api.rpc.handle('session.mode', input => accepted(async () => { const value = sessionInput.extend({ mode: z.literal('plan') }).strict().parse(input); await runtime.coordinator.change(value.conversationId, async thread => { thread.mode = 'plan'; if (thread.plan) thread.plan.status = 'changes'; return {} }, api) })),
+    // The slash menu of a chat (its skills follow the chat's model and project) and Settings → Assistant → Skills.
+    api.rpc.handle('commands.menu', input => accepted(async () => {
+      const value = z.object({ projectId: z.string().max(256).optional(), model: z.object({ provider: z.string(), model: z.string(), connectionId: z.string().optional() }).nullable().optional() }).strict().parse(input ?? {})
+      const config = await readConfig(REALM_ROOT, api)
+      const skills = await runtime.conversationSkills({ id: 'menu', title: '', createdAt: 0, updatedAt: 0, messages: [], model: value.model ?? null, ...(value.projectId ? { projectId: value.projectId } : {}) }, config, api)
+      return { skills: skills.user.map(skillEntry), custom: await readCommands(REALM_ROOT, api) }
+    })),
+    api.rpc.handle('skills.list', () => accepted(async () => {
+      const settings = await effectiveSettings(REALM_ROOT, api), { skills, issues } = await listSkills(REALM_ROOT, settings.disabledSkills, api)
+      return { folder: userSkillsNote, commandsFolder: relativeAssistantNote('commands'), skills: skills.map(skill => ({ ...skillEntry(skill), enabled: skill.enabled, requires: skill.requires, userInvocable: skill.userInvocable, modelInvocable: skill.modelInvocable, ...(skill.folder ? { folder: skill.folder } : {}), ...(skill.shadows ? { shadows: true } : {}) })), issues }
+    })),
+    api.rpc.handle('skills.setEnabled', input => accepted(async () => {
+      const value = z.object({ name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64), enabled: z.boolean() }).strict().parse(input)
+      const document = await readSettingsDocument(REALM_ROOT, api), disabled = new Set(document.values.disabledSkills)
+      if (value.enabled) disabled.delete(value.name); else disabled.add(value.name)
+      await saveSettings(REALM_ROOT, { disabledSkills: [...disabled].sort() }, document.revision, api)
+      void channelManager.syncCommandMenus?.(REALM_ROOT).catch(() => undefined)
+      return { enabled: value.enabled }
+    })),
+    // `/export`: the conversation as a Markdown note among the chat's attachments (its configured folder when one is set).
+    api.rpc.handle('chat.export', input => accepted(async () => {
+      const { conversationId } = sessionInput.strict().parse(input)
+      const thread = await readChat(REALM_ROOT, conversationId, api)
+      if (!thread || !transcriptMessages(thread.messages).length) throw Object.assign(new Error(t('assistant.command.reply.nothingToExport')), { code: 'NOTHING_TO_EXPORT', outcome: 'not-applied' })
+      const text = conversationMarkdown(thread, { user: t('assistant.command.transcript.user'), assistant: t('assistant.command.transcript.assistant') })
+      const attachment = await importAttachment({ bytes: new TextEncoder().encode(text), fileName: exportFileName(thread.title), kind: 'file', mime: 'text/markdown', chatId: conversationId }, api)
+      return { path: attachment.path }
+    })),
+    api.rpc.handle('skills.folder', input => accepted(async () => {
+      const { kind } = z.object({ kind: z.enum(['skills', 'commands']) }).strict().parse(input)
+      await fs.mkdir(configurationPath(REALM_ROOT, kind), { recursive: true }, api)
+      return { path: relativeAssistantNote(kind) }
+    })),
+    // The UI reports the code-block fences of the installed plugins (`api.markdown.listCodeBlocks()`); channel turns read the cache.
+    api.rpc.handle('fences.update', input => accepted(async () => updateFences(REALM_ROOT, input, api, await installedPlugins(api)))),
     api.rpc.handle('plan.approve', input => accepted(async () => { const value = sessionInput.extend({ planId: z.string().uuid(), revision: z.number().int().positive(), artifactHash: z.string().length(64), instructionSnapshotId: z.string().length(64) }).strict().parse(input); await runtime.approve(value.conversationId, value, 'local-user', api) }))
   ]
   const uploads = new Map<string, { metadata: { fileName: string; mime?: string; kind: 'image' | 'pdf' | 'audio' | 'file'; folder?: string; chatId?: string }; bytes: number; spool: string; createdAt: number }>()

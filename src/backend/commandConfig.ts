@@ -21,6 +21,8 @@ export function normalizeCommands(input: unknown): CustomCommand[] {
     const cmd: CustomCommand = { name, prompt }
     const description = String(r.description ?? '').trim()
     if (description) cmd.description = description
+    const argument = String(r.argument ?? '').trim()
+    if (argument) cmd.argument = argument.slice(0, 80)
     out.push(cmd)
     if (out.length >= 100) break
   }

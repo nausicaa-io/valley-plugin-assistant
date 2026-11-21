@@ -1,7 +1,11 @@
 import { ErrorNotice } from './Preferences'
 import { MessageAttachments } from './media/MessageAttachments'
 import { route } from './router'
-import { SlashMenu, type SlashCommand } from './composer/SlashMenu'
+import { SlashMenu, slashOptionId } from './composer/SlashMenu'
+import { completion, filterMenu, menuEntries, nameMatches, resolveCommand, type MenuEntry } from './commands/registry'
+import { CommandRefused, runAppCommand } from './composer/appCommands'
+import { useCommandMenu } from './composer/useCommandMenu'
+import { useFenceSync } from './composer/fenceSync'
 import { modelValue, parseModelValue, supportedEfforts } from './models'
 import { contextWindowUsage, modelContextWindow } from './contextUsage'
 import { useToolActivity, ToolActivityRow, toolPresentation, ActivityLabel, WorkDuration, type ActivityStep } from './ToolActivity'
@@ -802,26 +806,71 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     }
   }, [attachFolder, draftId, setAttachments])
 
+  useFenceSync()
+  const commandMenu = useCommandMenu(!readOnly && draft.startsWith('/'), snap.active?.projectId, snap.active?.model)
+  const [slashGroup, setSlashGroup] = React.useState<'skills'>()
+  // Enter takes the highlighted entry once the user moved to it, or when its name matches what was typed; a menu that
+  // only matched descriptions (typing `/start` in the app lists `/new`) lets Enter run what was typed.
+  const [slashMoved, setSlashMoved] = React.useState(false)
+  const modelLabelRef = React.useRef<HTMLButtonElement | null>(null)
+  const efforts = React.useRef<readonly import('./types').ReasoningEffort[]>([])
+  const commandContext = () => ({
+    thread: snap.active, busy: snap.activeBusy, connections: snap.config?.connections ?? [], efforts: efforts.current,
+    saved: Boolean(snap.active && snap.threads.some(thread => thread.id === snap.active!.id)),
+    store: { startPlanning: () => store.startPlanning(), send: (text: string) => store.send(text), newChat: (projectId?: string) => store.newChat(projectId), stop: (id?: string) => store.stop(id), clearChat: (id: string) => store.clearChat(id), renameChat: (id: string, title: string) => store.renameChat(id, title), setModelOverride: (model: Parameters<typeof store.setModelOverride>[0]) => store.setModelOverride(model), setReasoningEffort: (effort?: import('./types').ReasoningEffort) => store.setReasoningEffort(effort) },
+    compact: (conversationId: string, focus?: string) => api.backend.call<{ outcome: string }>('session.compact', { conversationId, ...(focus ? { focus } : {}) }),
+    exportChat: (conversationId: string) => api.backend.call<{ path: string }>('chat.export', { conversationId }),
+    openFile: (path: string) => api.workspace.openFile(path),
+    openModelMenu: () => { if (modelLabelRef.current) openModelMenu(modelLabelRef.current) },
+    openUsage: () => { const chip = bodyRef.current?.querySelector<HTMLButtonElement>('.assistant-composer-meta .assistant-conversation-chip'); chip?.click(); return Boolean(chip) },
+    copy: (text: string) => copyMessageText(text, inputRef.current?.ownerDocument ?? document),
+    showMenu: (group?: 'skills') => { setDraft('/'); setSlashGroup(group); setSlashDismissed(false); setSlashIndex(0); inputRef.current?.focus() }
+  })
+
+  /** Runs what the composer holds: a built-in command here, a skill or custom command as a turn, anything else as a message. */
   const submit = (): void => {
     const text = draft.trim()
     if ((!text && attachments.length === 0) || attaching) return
+    const typed = attachments.length ? null : resolveCommand(text, { surface: 'app', skills: commandMenu.skills, custom: { chat: snap.active?.commands, overall: commandMenu.custom } })
+    if (typed?.kind === 'builtin') {
+      const name = typed.command.name as Parameters<typeof runAppCommand>[0]
+      setAttachmentError('')
+      void runAppCommand(name, typed.arg, commandContext()).then(() => { if (store.getDraft(draftId).text.trim() === text) setDraft('') })
+        .catch(error => setAttachmentError(error instanceof CommandRefused ? error.message : String(error)))
+      return
+    }
+    if (typed?.kind === 'unavailable') { setAttachmentError(uiText('assistant.command.reply.channelOnly', { command: typed.command.name })); return }
+    if (typed?.kind === 'unknown' && commandMenu.loaded) { setAttachmentError(uiText('assistant.command.reply.unknownHere', { command: typed.name })); return }
     const atts = attachments
     setDraft('')
     setAttachments([])
     void store.send(text, atts.length ? atts : undefined).catch(error => setAttachmentError(String(error)))
   }
 
-  const slashCommands: SlashCommand[] = [{ id: 'plan', label: uiText('assistant.plan.label'), description: uiText('assistant.plan.description'), run: () => { void store.startPlanning().catch(error => setAttachmentError(String(error))) } }]
-  const slashQuery = /^\/[\w-]*$/.test(draft) ? draft.slice(1).toLowerCase() : null
-  const slashMatches = slashQuery === null ? [] : slashCommands.filter(command => `${command.id} ${command.label}`.toLowerCase().includes(slashQuery))
-  const slashOpen = !slashDismissed && slashMatches.length > 0
-  const chooseSlash = (command: SlashCommand): void => { setDraft(''); setSlashDismissed(true); command.run(); inputRef.current?.focus() }
+  const slashQuery = /^\/[\w-]*$/.test(draft) ? draft.slice(1) : null
+  const slashEntries = React.useMemo(() => menuEntries('app', commandMenu.skills, commandMenu.custom.filter(command => !snap.active?.commands?.some(own => own.name === command.name)).concat(snap.active?.commands ?? []), uiText), [commandMenu, snap.active?.commands])
+  const slashMatches = slashQuery === null ? [] : filterMenu(slashEntries, slashQuery).filter(entry => !slashGroup || entry.group === slashGroup)
+  const slashOpen = !readOnly && !slashDismissed && slashMatches.length > 0
+  const slashSelected = Math.min(slashIndex, slashMatches.length - 1)
+  // Tab puts the name in the composer; Enter or a click runs it, unless it needs an argument (`<…>`), which it then waits for.
+  const completeSlash = (entry: MenuEntry): void => { setDraft(completion(entry)); setSlashGroup(undefined); inputRef.current?.focus() }
+  const chooseSlash = (entry: MenuEntry): void => {
+    if (entry.argument?.startsWith('<')) { completeSlash(entry); return }
+    setSlashDismissed(true); setSlashGroup(undefined)
+    const typed = resolveCommand(`/${entry.name}`, { surface: 'app', skills: commandMenu.skills, custom: { chat: snap.active?.commands, overall: commandMenu.custom } })
+    if (typed?.kind === 'builtin') {
+      setDraft(''); setAttachmentError('')
+      void runAppCommand(typed.command.name as Parameters<typeof runAppCommand>[0], '', commandContext()).catch(error => setAttachmentError(error instanceof CommandRefused ? error.message : String(error)))
+    } else completeSlash(entry)
+    inputRef.current?.focus()
+  }
   const composerKeyDown = (e: React.KeyboardEvent, send: () => void): void => {
     if (e.nativeEvent.isComposing) return
     if (slashOpen) {
-      if (e.key === 'Escape') { e.preventDefault(); setSlashDismissed(true); return }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setSlashIndex((slashIndex + (e.key === 'ArrowDown' ? 1 : -1) + slashMatches.length) % slashMatches.length); return }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); chooseSlash(slashMatches[Math.min(slashIndex, slashMatches.length - 1)]); return }
+      if (e.key === 'Escape') { e.preventDefault(); setSlashDismissed(true); setSlashGroup(undefined); return }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setSlashMoved(true); setSlashIndex((slashSelected + (e.key === 'ArrowDown' ? 1 : -1) + slashMatches.length) % slashMatches.length); return }
+      if (e.key === 'Tab') { e.preventDefault(); completeSlash(slashMatches[slashSelected]); return }
+      if (e.key === 'Enter' && !e.shiftKey && (slashMoved || nameMatches(slashMatches[slashSelected], slashQuery ?? ''))) { e.preventDefault(); chooseSlash(slashMatches[slashSelected]); return }
     }
     if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
     const wantsSend = sendOnEnter ? !e.shiftKey && !api.ui.hasModKey(e) : api.ui.hasModKey(e)
@@ -837,6 +886,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     try { effortModel = route({ text: draft, connections }, snap.config.routing) } catch { /* No eligible model yet. */ }
   }
   const availableEfforts = supportedEfforts(effortModel, connections)
+  efforts.current = availableEfforts
   const selectedEffort = snap.active?.reasoningEffort && availableEfforts.includes(snap.active.reasoningEffort) ? snap.active.reasoningEffort : undefined
   const selectedConnection = connections.find(connection => connection.id === (snap.active?.model?.connectionId ?? snap.active?.model?.provider) && connection.provider === snap.active?.model?.provider)
   const selectedModelInfo = selectedConnection?.models.find(model => model.id === snap.active?.model?.model)
@@ -999,7 +1049,6 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
       </div>}
 
       <div className="assistant-composer-dock">
-      {!readOnly && slashOpen && <SlashMenu commands={slashMatches} selected={Math.min(slashIndex, slashMatches.length - 1)} onSelect={chooseSlash} />}
       {!readOnly && snap.active?.mode === 'plan' && snap.active.plan?.status === 'review' && !snap.activeBusy && <div className="assistant-plan-review" role="group" aria-label={uiText('assistant.plan.review')}>
         <span>{uiText('assistant.plan.review')}</span>
         {snap.active.plan.directory && <span>{['plan.md', 'tasks.md', 'acceptance.md', 'decisions.md'].map(name => <button className="assistant-btn assistant-btn-ghost" key={name} {...fileOpenHandlers(`${snap.active!.plan!.directory}/${name}`)}>{name}</button>)}</span>}
@@ -1016,6 +1065,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         <div
           className={`assistant-composer${snap.streaming ? ' is-streaming' : ''}${danger ? ' is-dangerous' : ''}`}
         >
+          {slashOpen && <SlashMenu entries={slashMatches} selected={slashSelected} onSelect={chooseSlash} onHover={setSlashIndex} />}
           {attachmentError && <ErrorNotice error={attachmentError} />}
           {attachments.length > 0 && (
             <div className="assistant-attach-cards" role="list">
@@ -1062,12 +1112,12 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
             aria-label={uiText('assistant.composer.message')}
             placeholder={snap.active?.mode === 'plan' && !snap.activeBusy ? uiText(snap.active.plan?.status === 'changes' ? 'assistant.plan.changesPlaceholder' : 'assistant.plan.placeholder') : composerHint(snap.activeBusy, sendOnEnter)}
             aria-controls={slashOpen ? 'assistant-slash-menu' : undefined}
-            aria-activedescendant={slashOpen ? `assistant-slash-${slashMatches[Math.min(slashIndex, slashMatches.length - 1)].id}` : undefined}
+            aria-activedescendant={slashOpen ? slashOptionId(slashMatches[slashSelected]) : undefined}
             rows={1}
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value)
-              setSlashDismissed(false); setSlashIndex(0)
+              setSlashDismissed(false); setSlashIndex(0); setSlashMoved(false); if (!e.target.value.startsWith('/')) setSlashGroup(undefined)
               fitInput(e.currentTarget)
             }}
             onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void addFiles(event.clipboardData.files) } }}
@@ -1103,7 +1153,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
       {readOnly && conversationChipShown(stats, contextWindow ?? undefined) && <div className="assistant-composer-meta is-read-only"><ConversationChip stats={stats} usage={contextWindow ?? undefined} breakdown={snap.contextUsage?.breakdown} /></div>}
       {!readOnly && <div className="assistant-composer-meta">
         {snap.active?.mode === 'plan' && <span className="assistant-plan-mode" title={uiText('assistant.plan.description')}><ReadBook />{uiText('assistant.plan.label')}</span>}
-        <button type="button" className="assistant-model-label" disabled={snap.activeBusy}
+        <button ref={modelLabelRef} type="button" className="assistant-model-label" disabled={snap.activeBusy}
           aria-label={`${uiText('assistant.composer.model')}: ${selectedModelLabel}${selectedEffort ? ` ${uiText(`assistant.effort.${selectedEffort}`)}` : ''}`} aria-haspopup="menu" aria-expanded={modelMenuOpen}
           title={snap.active?.model?.model ?? uiText('auto.c614ba7c453c')}
           onClick={event => openModelMenu(event.currentTarget)}

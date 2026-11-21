@@ -32,6 +32,7 @@ export const LuSquare = icon('LuSquare')
 export const LuSparkles = icon('LuSparkles')
 export const LuGlobe = icon('LuGlobe')
 export const LuScrollText = icon('LuScrollText')
+export const LuSquareSlash = icon('LuSquareSlash')
 export const LuWind = icon('LuWind')
 export const LuFlaskConical = icon('LuFlaskConical')
 

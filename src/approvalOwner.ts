@@ -1,7 +1,7 @@
 import type { ApprovalDraft } from '@valley/plugin-sdk'
 import type { GuardAuditEntry, GuardDecision, PendingApprovalRecord, PermissionRequest } from '@valley/plugin-sdk/guard/types'
 import type { ValleyPluginApi } from './api'
-import { approvalButtons, type ChannelApprovalAction } from './channelCommands'
+import { approvalButtons, type ChannelApprovalAction } from './channelCallbacks'
 import { createUiText } from './localization'
 
 export const APPROVAL_LIMITS = { pending: 64, tokens: 128, requestBytes: 512 * 1024, totalBytes: 8 * 1024 * 1024 } as const
