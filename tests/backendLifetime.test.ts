@@ -35,6 +35,18 @@ describe('backend lifetime', () => {
     expect(activation.backend).not.toContain('background')
   })
 
+  it('declares a wake for its one dataset, so using the chat search cache never keeps the backend resident', async () => {
+    // Every dataset request subscribes the backend to that dataset; the host keeps a backend with a subscription but no
+    // matching wake running ("subscribes to datasets without wake.datasets", live test of 21 Nov).
+    const { validatePluginRuntimeActivation } = await import('@valley/plugin-sdk/pluginRuntime')
+    const declared = config as unknown as { datasets: Array<{ id: string }>; runtime: { activation: { wake?: { datasets?: string[] } } } }
+    expect(declared.datasets.map(dataset => dataset.id)).toEqual(['chat_search'])
+    expect(declared.runtime.activation.wake).toEqual({ datasets: ['chat_search'] })
+    expect(validatePluginRuntimeActivation(declared.runtime.activation)).toBe(true)
+    const used = sources(root).flatMap(file => [...fs.readFileSync(file, 'utf8').matchAll(/api\.data\.dataset(?:<[^>]*>)?\(\s*'([a-z_]+)'/g)].map(match => match[1]))
+    expect([...new Set(used)]).toEqual(['chat_search'])
+  })
+
   it('holds the keep-alive only for an enabled channel or a running turn', () => {
     const index = fs.readFileSync(path.join(root, 'index.ts'), 'utf8')
     expect(index).toMatch(/const reason = enabledChannels \? 'Messaging channel on' : \[\.\.\.pending\.values\(\)\]\.some\(entry => entry\.turn\) \? 'Assistant turn running' : null/)

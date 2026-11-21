@@ -9395,6 +9395,11 @@
       "backend": [
         "capability"
       ],
+      "wake": {
+        "datasets": [
+          "chat_search"
+        ]
+      },
       "idle": {
         "stopAfterMs": 600000
       }
