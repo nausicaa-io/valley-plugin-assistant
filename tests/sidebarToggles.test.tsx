@@ -516,3 +516,26 @@ it('shows visible icons for both cancel and deletion in the confirmation menu', 
   expect(confirm).toHaveLength(2)
   expect(confirm.every(item => Boolean(item.icon))).toBe(true)
 })
+
+it('moves focus from the composer to the open question card with Shift+Tab and back with Tab', async () => {
+  const mock = createMockValleyApi()
+  const chat = thread('asking', 'Beds')
+  const question = { id: 'q-beds', header: 'Beds', options: [{ label: 'North' }, { label: 'South' }], recommended: 1, allowOther: true }
+  chat.messages = [
+    { role: 'user', content: 'Water the beds', ts: 1 },
+    { id: 'question:q-beds', role: 'assistant', content: 'Which bed first?', question, ts: 2 }
+  ]
+  chat.question = { ...question, question: 'Which bed first?', messageId: 'question:q-beds' } as never
+  mock.chatThreads.set(chat.id, chat)
+  initRuntime(mock.api)
+  const store = getStore(mock.api)
+  await store.openChat(chat.id)
+  const { container } = render(<Page navigation={{ setController: vi.fn() }} />)
+  await act(async () => { await Promise.resolve() })
+  const composer = container.querySelector<HTMLTextAreaElement>('.assistant-composer textarea')!
+  composer.focus()
+  act(() => { fireEvent.keyDown(composer, { key: 'Tab', shiftKey: true }) })
+  expect(document.activeElement?.textContent).toContain('South')
+  fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+  expect(document.activeElement).toBe(composer)
+})
