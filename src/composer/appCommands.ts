@@ -36,12 +36,16 @@ export interface AppCommandContext {
 
 /** A refusal shown under the composer; the draft stays so it can be corrected. */
 export class CommandRefused extends Error {}
+/** A harmless outcome a command reports (nothing to compact, nothing running): a quiet notice row under the composer, never an error. */
+export class CommandNotice extends CommandRefused {}
 const refuse = (key: string, params?: Record<string, string | number>): never => { throw new CommandRefused(uiText(key, params)) }
+const notice = (key: string, params?: Record<string, string | number>): never => { throw new CommandNotice(uiText(key, params)) }
 
 export const modelOptionsOf = (connections: readonly AiConnectionStatus[]): ModelOption[] => connections.filter(connection => connection.configured)
   .flatMap(connection => connection.models.map(model => ({ connectionId: connection.id, provider: connection.provider, model: model.id, label: model.label || model.id })))
 
-type Handler = (arg: string, context: AppCommandContext) => Promise<void> | void
+/** A handler may return a quiet notice to show under the composer (what a command did that is not otherwise visible). */
+type Handler = (arg: string, context: AppCommandContext) => Promise<string | void> | string | void
 
 /** The composer's handlers, one per command of the app surface; the registry's type makes a missing one a compile error. */
 export const APP_COMMANDS: Record<SurfaceCommandName<'app'>, Handler> = {
@@ -56,9 +60,9 @@ export const APP_COMMANDS: Record<SurfaceCommandName<'app'>, Handler> = {
     await context.store.clearChat(context.thread.id)
   },
   compact: async (arg, context) => {
-    if (!context.thread || !context.saved || !context.thread.messages.length) refuse('assistant.command.reply.compactNothing')
+    if (!context.thread || !context.saved || !context.thread.messages.length) notice('assistant.command.reply.compactNothing')
     const result = await context.compact(context.thread!.id, arg || undefined)
-    if (result.outcome === 'nothing') refuse('assistant.command.reply.compactNothing')
+    if (result.outcome === 'nothing') notice('assistant.command.reply.compactNothing')
     if (result.outcome === 'failed') refuse('assistant.command.reply.compactFailed')
   },
   model: (arg, context) => {
@@ -81,18 +85,19 @@ export const APP_COMMANDS: Record<SurfaceCommandName<'app'>, Handler> = {
     if (!context.thread) return
     await context.store.renameChat(context.thread.id, arg)
   },
-  usage: (_arg, context) => { if (!context.openUsage()) refuse('assistant.command.reply.noUsage') },
+  usage: (_arg, context) => { if (!context.openUsage()) notice('assistant.command.reply.noUsage') },
   stop: (_arg, context) => {
-    if (!context.busy || !context.thread) refuse('assistant.command.reply.nothingToStop')
+    if (!context.busy || !context.thread) notice('assistant.command.reply.nothingToStop')
     context.store.stop(context.thread!.id)
   },
   copy: async (_arg, context) => {
-    if (!context.thread?.messages.length) refuse('assistant.command.reply.nothingToExport')
+    if (!context.thread?.messages.length) notice('assistant.command.reply.nothingToExport')
     const copied = await context.copy(conversationMarkdown(context.thread!, { user: uiText('assistant.command.transcript.user'), assistant: uiText('assistant.command.transcript.assistant') }))
     if (!copied) refuse('assistant.command.reply.copyFailed')
+    return uiText('assistant.command.reply.copied')
   },
   export: async (_arg, context) => {
-    if (!context.thread || !context.saved || !context.thread.messages.length) refuse('assistant.command.reply.nothingToExport')
+    if (!context.thread || !context.saved || !context.thread.messages.length) notice('assistant.command.reply.nothingToExport')
     const { path } = await context.exportChat(context.thread!.id)
     context.openFile(path)
   },
@@ -101,7 +106,7 @@ export const APP_COMMANDS: Record<SurfaceCommandName<'app'>, Handler> = {
 }
 
 /** Runs a built-in typed in the composer; a command refused while the chat is running says so before anything changes. */
-export async function runAppCommand(name: SurfaceCommandName<'app'>, arg: string, context: AppCommandContext): Promise<void> {
+export async function runAppCommand(name: SurfaceCommandName<'app'>, arg: string, context: AppCommandContext): Promise<string | undefined> {
   if (context.busy && BUILTIN_COMMANDS.find(command => command.name === name)?.busy === 'refused') refuse('assistant.command.reply.busy', { command: name })
-  await APP_COMMANDS[name](arg, context)
+  return await APP_COMMANDS[name](arg, context) || undefined
 }

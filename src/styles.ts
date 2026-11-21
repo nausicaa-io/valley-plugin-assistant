@@ -575,6 +575,7 @@ const CSS = `
 .assistant-settings .settings-list > .assistant-empty { padding-inline:10px; }
 .assistant-settings > .settings-label { font-size:var(--small-font-size); color:var(--text-secondary); margin:var(--space-3) 0 var(--space-2); }
 .assistant-empty { color:var(--text-secondary); font-size:0.8125rem; padding:10px 2px; }
+.assistant-command-notice { box-sizing:border-box; width:100%; padding:6px 10px 2px; color:var(--content-muted); font-size:var(--smaller-font-size); line-height:1.4; }
 .assistant-error-notice { display:flex; align-items:flex-start; gap:10px; box-sizing:border-box; width:100%; padding:12px; margin:10px 0; border:1px solid color-mix(in srgb,var(--tint-red-text) 35%,transparent); border-radius:5px; background:var(--tint-red-bg); color:var(--tint-red-text); font-size:var(--small-font-size); line-height:1.5; }
 .assistant-error-notice > svg { flex:0 0 16px; width:16px; height:16px; margin-top:2px; }
 .assistant-error-notice-content { flex:1; min-width:0; }

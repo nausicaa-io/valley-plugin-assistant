@@ -111,7 +111,8 @@ space or the end.
 | `/start` | the welcome without a reset | — | ✓ |
 
 The app refuses `/plan`, `/model` and `/effort` while the chat's turn runs, with the reason under the composer; the draft
-stays. Custom commands are the notes in `commands/`; a chat's and a connection's own command lists still narrow them.
+stays. A harmless outcome (nothing to compact, nothing running, nothing to copy) and what `/copy` did are a quiet notice
+line there instead, never an error box. Custom commands are the notes in `commands/`; a chat's and a connection's own command lists still narrow them.
 
 ## Who can reach the assistant through a channel
 

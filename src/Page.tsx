@@ -3,7 +3,7 @@ import { MessageAttachments } from './media/MessageAttachments'
 import { route } from './router'
 import { SlashMenu, slashOptionId } from './composer/SlashMenu'
 import { completion, filterMenu, menuEntries, nameMatches, resolveCommand, type MenuEntry } from './commands/registry'
-import { CommandRefused, runAppCommand } from './composer/appCommands'
+import { CommandNotice, CommandRefused, runAppCommand } from './composer/appCommands'
 import { useCommandMenu } from './composer/useCommandMenu'
 import { useFenceSync } from './composer/fenceSync'
 import { modelValue, parseModelValue, supportedEfforts } from './models'
@@ -768,6 +768,10 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   }
 
   const [attachmentError, setAttachmentError] = React.useState('')
+  const [commandNotice, setCommandNotice] = React.useState('')
+  // A command's harmless outcome is a quiet notice; a refusal or failure stays an error.
+  React.useEffect(() => { if (draft) setCommandNotice('') }, [draft])
+  const commandFailed = (error: unknown) => { if (error instanceof CommandNotice) setCommandNotice(error.message); else setAttachmentError(error instanceof CommandRefused ? error.message : String(error)) }
   const [dropping, setDropping] = React.useState(false)
   const dragDepth = React.useRef(0)
   const clearDrop = React.useCallback(() => { dragDepth.current = 0; setDropping(false) }, [])
@@ -842,9 +846,9 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     const typed = attachments.length ? null : resolveCommand(text, { surface: 'app', skills: commandMenu.skills, custom: { chat: snap.active?.commands, overall: commandMenu.custom } })
     if (typed?.kind === 'builtin') {
       const name = typed.command.name as Parameters<typeof runAppCommand>[0]
-      setAttachmentError('')
-      void runAppCommand(name, typed.arg, commandContext()).then(() => { if (store.getDraft(draftId).text.trim() === text) setDraft('') })
-        .catch(error => setAttachmentError(error instanceof CommandRefused ? error.message : String(error)))
+      setAttachmentError(''); setCommandNotice('')
+      void runAppCommand(name, typed.arg, commandContext()).then(done => { if (store.getDraft(draftId).text.trim() === text) setDraft(''); if (done) setCommandNotice(done) })
+        .catch(error => { if (error instanceof CommandNotice && store.getDraft(draftId).text.trim() === text) setDraft(''); commandFailed(error) })
       return
     }
     if (typed?.kind === 'unavailable') { setAttachmentError(uiText('assistant.command.reply.channelOnly', { command: typed.command.name })); return }
@@ -867,8 +871,8 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     setSlashDismissed(true); setSlashGroup(undefined)
     const typed = resolveCommand(`/${entry.name}`, { surface: 'app', skills: commandMenu.skills, custom: { chat: snap.active?.commands, overall: commandMenu.custom } })
     if (typed?.kind === 'builtin') {
-      setDraft(''); setAttachmentError('')
-      void runAppCommand(typed.command.name as Parameters<typeof runAppCommand>[0], '', commandContext()).catch(error => setAttachmentError(error instanceof CommandRefused ? error.message : String(error)))
+      setDraft(''); setAttachmentError(''); setCommandNotice('')
+      void runAppCommand(typed.command.name as Parameters<typeof runAppCommand>[0], '', commandContext()).then(done => { if (done) setCommandNotice(done) }).catch(commandFailed)
     } else completeSlash(entry)
     inputRef.current?.focus()
   }
@@ -1062,6 +1066,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         >
           {slashOpen && <SlashMenu entries={slashMatches} selected={slashSelected} onSelect={chooseSlash} onHover={setSlashIndex} />}
           {attachmentError && <ErrorNotice error={attachmentError} />}
+          {commandNotice && !attachmentError && <div className="assistant-command-notice" role="status">{commandNotice}</div>}
           {attachments.length > 0 && (
             <div className="assistant-attach-cards" role="list">
               {attachments.map((a, i) => (

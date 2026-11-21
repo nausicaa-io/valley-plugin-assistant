@@ -1049,6 +1049,7 @@
   "assistant.command.reply.busy": "请等待此聊天的回合结束或将其停止，然后再使用 /{{command}}。",
   "assistant.command.reply.noUsage": "此聊天还没有用量。",
   "assistant.command.reply.copyFailed": "无法复制对话。",
+  "assistant.command.reply.copied": "已将对话复制为 Markdown。",
   "assistant.command.reply.channelOnly": "/{{command}} 是 Telegram 和 WhatsApp 的命令。",
   "assistant.command.reply.unknownHere": "未知命令 /{{command}}。输入 / 查看命令。",
   "assistant.command.reply.skillNeeds.web": "/{{command}} 需要能够搜索网络的模型；请用 /model 选择一个。",

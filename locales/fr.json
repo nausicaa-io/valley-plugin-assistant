@@ -1049,6 +1049,7 @@
   "assistant.command.reply.busy": "Attends la fin du tour de ce chat, ou arrête-le, avant /{{command}}.",
   "assistant.command.reply.noUsage": "Ce chat n'a encore aucune utilisation.",
   "assistant.command.reply.copyFailed": "La conversation n'a pas pu être copiée.",
+  "assistant.command.reply.copied": "Conversation copiée en Markdown.",
   "assistant.command.reply.channelOnly": "/{{command}} est une commande de Telegram et WhatsApp.",
   "assistant.command.reply.unknownHere": "Commande inconnue /{{command}}. Tape / pour voir les commandes.",
   "assistant.command.reply.skillNeeds.web": "/{{command}} nécessite un modèle capable de chercher sur le web ; choisis-en un avec /model.",
