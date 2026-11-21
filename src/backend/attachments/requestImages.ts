@@ -14,6 +14,14 @@ type OwnerApi = PluginBackendOperationContext['api']
  * with their size and saved path, and the model can look at one again with `attachment_view`.
  */
 export const REQUEST_IMAGE_LIMIT = 3
+/**
+ * Core sends a provider request body of at most 2,000,000 base64 characters (1,500,000 bytes;
+ * `src/main/platform/network/index.ts` `base64Schema`). Images are chosen newest first while the request's text, tool
+ * definitions (`REQUEST_RESERVE_BYTES`) and their base64 still fit; an image that does not fit stays a reference.
+ */
+export const REQUEST_BODY_BYTES = 1_500_000
+export const REQUEST_RESERVE_BYTES = 96 * 1024
+const encodedBytes = (bytes: number) => Math.ceil(bytes / 3) * 4 + 64
 
 /** The one-line reference an image leaves in the request text. */
 export function imageReference(ref: AiImageRef, attached: boolean): string {
@@ -43,7 +51,7 @@ export function imageLoader(api: OwnerApi = backendApi()): ImageLoad {
  * in the text. Without `load` (a model that cannot see images) every image is a reference only. Image references are
  * never sent to core themselves.
  */
-export async function withRequestImages(messages: AiMessage[], load: ImageLoad | undefined, viewed: readonly AiImageRef[] = [], limit = REQUEST_IMAGE_LIMIT): Promise<AiMessage[]> {
+export async function withRequestImages(messages: AiMessage[], load: ImageLoad | undefined, viewed: readonly AiImageRef[] = [], limit = REQUEST_IMAGE_LIMIT, bodyBytes = REQUEST_BODY_BYTES): Promise<AiMessage[]> {
   const list = messages.map(({ images, ...message }) => ({ message: message as AiMessage, images: images ?? [] }))
   if (viewed.length) {
     const runtime = list.findIndex(entry => entry.message.runtimeContext)
@@ -52,8 +60,14 @@ export async function withRequestImages(messages: AiMessage[], load: ImageLoad |
   }
   // Newest first: the last message's last image is the newest.
   const order = list.flatMap((entry, index) => entry.images.map((ref, position) => ({ index, position, ref }))).reverse()
-  const chosen = new Set<string>()
-  if (load) for (const item of order) { if (chosen.size >= limit) break; chosen.add(`${item.index}:${item.position}`) }
+  const chosen = new Set<string>(), oversize = new Set<string>()
+  let room = bodyBytes - REQUEST_RESERVE_BYTES - new TextEncoder().encode(JSON.stringify(list.map(entry => entry.message))).length - list.reduce((sum, entry) => sum + entry.images.length * 200, 0)
+  if (load) for (const item of order) {
+    if (chosen.size >= limit) break
+    const id = `${item.index}:${item.position}`, cost = encodedBytes(item.ref.bytes)
+    if (cost > room) { oversize.add(id); continue }
+    chosen.add(id); room -= cost
+  }
   const loaded = new Map<string, Uint8Array | null>()
   await Promise.all([...chosen].map(async id => { const [index, position] = id.split(':').map(Number); loaded.set(id, await load!(list[index].images[position])) }))
   return list.map(({ message, images }, index) => {
@@ -62,7 +76,9 @@ export async function withRequestImages(messages: AiMessage[], load: ImageLoad |
     images.forEach((ref, position) => {
       const bytes = loaded.get(`${index}:${position}`)
       if (bytes) attachments.push({ mime: ref.mime, dataBase64: base64Of(bytes) })
-      lines.push(bytes === null && chosen.has(`${index}:${position}`) ? `[image ${ref.name}: ${ref.width}×${ref.height}, saved at ${ref.path}; its model-sized copy is no longer available, read the attachment again]` : imageReference(ref, Boolean(bytes)))
+      const id = `${index}:${position}`
+      lines.push(bytes === null && chosen.has(id) ? `[image ${ref.name}: ${ref.width}×${ref.height}, saved at ${ref.path}; its model-sized copy is no longer available, read the attachment again]`
+        : oversize.has(id) ? `[image ${ref.name}: ${ref.width}×${ref.height}, saved at ${ref.path}; not sent with this request because it would exceed the request size limit]` : imageReference(ref, Boolean(bytes)))
     })
     return { ...message, content: [message.content, ...lines].filter(Boolean).join('\n'), ...(attachments.length ? { attachments } : {}) }
   })

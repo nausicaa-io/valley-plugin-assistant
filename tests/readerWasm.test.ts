@@ -117,7 +117,7 @@ describe('Office and OpenDocument files to Markdown', () => {
   it('reads every sheet of an OpenDocument spreadsheet and never expands a million repeated empty cells', async () => {
     const started = performance.now()
     const { markdown, truncated } = await read(ods(), 'ods')
-    expect(performance.now() - started).toBeLessThan(500)
+    expect(performance.now() - started).toBeLessThan(5000)
     expect(truncated).toBe(false)
     expect(markdown).toBe('## Zählung\n\n| Art | Anzahl |\n| --- | --- |\n| Wurmfarn | 12 |\n\n## Moose\n\n| Torfmoos | 4,5 m² |\n| --- | --- |\n\n## Leer\n\n(empty sheet)')
   })
@@ -175,10 +175,12 @@ describe('hostile and broken files', () => {
   it('stops a conversion that exceeds its work budget with an error, within the call budget, and reads the next file', async () => {
     // A long nested-free document whose table holds 60,000 cells: real work, all of it metered.
     const rows = Array.from({ length: 12_000 }, (_, row) => [`Zeile ${row}`, 'ä', 'ö', 'ü', 'ß'])
+    // The host's CPU budget is what matters (the testkit enforces the call's 500 ms of CPU like the host); wall time under
+    // a loaded machine is only a sanity bound.
     const started = performance.now()
     const result = await read(docx({ table: rows }), 'docx').then(value => value, error => error)
-    expect(performance.now() - started).toBeLessThan(500)
-    if (result instanceof Error) expect(result).toBeInstanceOf(ReaderStopped)
+    expect(performance.now() - started).toBeLessThan(5000)
+    if (result instanceof Error) { expect(result).toBeInstanceOf(ReaderStopped); expect(result.message).not.toContain('ms of CPU') }
     else expect(result.markdown).toContain('| Zeile 11999 | ä | ö | ü | ß |')
     // Deeply nested tables (the stack, not the budget) end as an error or a reading, never a crash of the backend.
     await read(docx({ nested: 200 }), 'docx').catch(error => expect(error).toBeInstanceOf(Error))

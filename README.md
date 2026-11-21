@@ -85,8 +85,10 @@ the first within 4 MiB (after DeepSeek's attachment-local policy). An image alre
 metadata passes unchanged. The attachment keeps its original bytes and name; the model-sized copy is made once into
 `cache/images/` and rebuilt from the attachment when the cache was cleared.
 
-Each request sends only the newest three images as image blocks (`REQUEST_IMAGE_LIMIT`); every older image is a one-line
-reference with its name, size and saved path, and the model can look at one again with `attachment_view`.
+Each request sends only the newest three images as image blocks (`REQUEST_IMAGE_LIMIT`), and only while the request
+stays within core's provider request body limit (1.5 MB, `REQUEST_BODY_BYTES`): every other image is a one-line
+reference with its name, size and saved path (and the reason when it was left out for size), and the model can look at
+one again with `attachment_view`.
 
 ## Long conversations
 

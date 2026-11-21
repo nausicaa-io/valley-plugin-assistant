@@ -64,6 +64,8 @@ export async function extractPdf(document: PDFDocumentProxy, options: { startPag
       try {
         const pixels = await largestPageImage(page, options.ops)
         options.signal?.throwIfAborted()
+        // A page with little text and no picture (a title page, a sparse diagram) keeps its text as it is.
+        if (!pixels && native) { pages.push({ page: number, method: 'text', text: native }); continue }
         if (!pixels) {
           const warning = `Page ${number}: the page holds no picture to read (only drawings or no content); its text, if any, is kept.`
           warnings.push(warning); pages.push({ page: number, method: 'unreadable', text: native, warning }); continue

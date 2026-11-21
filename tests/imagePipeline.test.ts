@@ -148,3 +148,17 @@ describe('the newest images of a request', () => {
     expect(gone[5].content).toContain('its model-sized copy is no longer available')
   })
 })
+
+describe('the request size limit', () => {
+  const load = vi.fn(async (value: AiImageRef) => new Uint8Array(value.bytes))
+  it('sends the newest images only while the request stays within core\'s body limit, and says why the others are references', async () => {
+    const big = (n: number, bytes: number): AiImageRef => ({ ...ref(n), bytes })
+    const messages: AiMessage[] = [{ role: 'user', content: 'Drei Fotos', images: [big(1, 300_000), big(2, 900_000), big(3, 500_000)] }]
+    const sent = await withRequestImages(messages, load)
+    // Newest first: 3 (500 KB) fits, 2 (900 KB) would pass 1.5 MB with it, 1 (300 KB) still fits.
+    expect(sent[0].attachments?.map(item => Buffer.from(item.dataBase64, 'base64').length)).toEqual([300_000, 500_000])
+    expect(sent[0].content).toContain('[image shot-2.png: 102×50, saved at .valley/plugins/data/assistant/chats/chat-1/attachments/shot-2.png; not sent with this request because it would exceed the request size limit]')
+    const total = JSON.stringify(sent).length
+    expect(total).toBeLessThan(1_500_000)
+  })
+})
