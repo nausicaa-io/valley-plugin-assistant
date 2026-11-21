@@ -21,6 +21,8 @@ used.
 | `src/commands/registry.ts` | `packages/interaction/commands/src/index.ts` |
 | `src/backend/skills.ts` | `packages/skill/{skill-filesystem,skill,tool-skill}/src/index.ts` |
 | `src/questions.ts` | `packages/interaction/user-questions/src/types.ts` |
+| `src/backend/tools/files.ts` | `packages/fs/{tool-fs/src/read,tool-fs/src/read-render,tool-fs/src/edit,tool-fs/src/write,fs-observation-policy/src/index}.ts` |
+| `src/backend/tools/fileSearch.ts` | `packages/fs/tool-fs-search/src/{glob,grep,search-core}.ts` |
 
 ## PDF.js
 

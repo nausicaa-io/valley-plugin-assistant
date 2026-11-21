@@ -2,7 +2,7 @@ import type { MessageContent, MessageDestination } from '../../contracts/channel
 import type { AiMessage } from '../../types'
 
 /** Every surface gets the same reply shape: a short opening line saying what will happen, then the work, then a summary. */
-export const replyShapeInstruction = 'Reply shape, on every surface: start every reply with one short sentence saying what you will do, written before any tool call. When you are finished, end with a short summary of what you did and the result. For a short direct answer, the answer itself can be both.'
+export const replyShapeInstruction = 'Reply shape, on every surface: when you will use tools, start with one short sentence saying what you will do, written before the first tool call, and end with a short summary of what you did and the result. A question you can answer directly gets the answer itself, with no opening sentence, no summary and no remark about tools.'
 /** Same on every surface: when the request is unclear, offer the likely meanings as buttons instead of guessing. */
 export const stoppedNote = '[The user stopped this request before it finished. Do not continue or repeat it now; act on it only if the user asks for it again.]'
 

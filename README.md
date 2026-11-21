@@ -2,7 +2,7 @@
 
 Assistant provides Chat conversations and Projects. A Project shares selected working folders and instructions across conversations; folders can be outside the realm. Files are edited directly through core Guards. Removing a folder revokes access and stops its work. Deleting a project preserves files and converts its conversations to standalone Chats.
 
-AI Providers and Usage & Tokens live in core Artificial Intelligence settings. MCP connections also live there: each remote or local connection has its own account identity and encrypted credentials. Assistant discovers lightweight command summaries with `command_list`, loads only a selected schema with `command_describe`, and calls its exact ID with `command_execute`. For MCP it first lists `mcp:connections`, selects the requested account, then discovers that connection’s `mcp:tools`. Remote tool names and content never override conversation instructions. Unknown write outcomes require reconciliation before retrying.
+AI Providers and Usage & Tokens live in core Artificial Intelligence settings. MCP connections also live there: each remote or local connection has its own account identity and encrypted credentials. The model works with files through its own file tools (see File tools) and runs terminal commands with `project_command`. For Valley's and the plugins' actions it discovers lightweight command summaries with `command_list`, loads only a selected schema with `command_describe`, and calls its exact ID with `command_execute`. For MCP it first lists `mcp:connections`, selects the requested account, then discovers that connection’s `mcp:tools`. Remote tool names and content never override conversation instructions. Unknown write outcomes require reconciliation before retrying.
 
 AI Providers and Usage & Tokens live in main Settings beside Accounts. Core owns provider requests, credentials, budgets, and global Guards; these remain available with Assistant disabled. Other plugins use the typed `api.ai` service. Assistant retains conversation and channel rules.
 
@@ -55,6 +55,32 @@ assistant/
 ```
 
 A conversation is read only when it is used: the chat list comes from the `chat.json` files, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
+
+## File tools
+
+The model reads and changes files with six tools after the DeepSeek Harness file tools (MIT, see `THIRD_PARTY_NOTICES.md`),
+with their names and parameters; every bound is in `FILE_LIMITS` (`src/backend/tools/files.ts`).
+
+| Tool | What it does | Bounds |
+| --- | --- | --- |
+| `read` | a text file as numbered lines, from `offset` for `limit` lines; PDF, Office, OpenDocument, image and audio files through the attachment readers (the file becomes an attachment of the chat; `attachment_read` pages on) | 2,000 lines, 2,000 characters a line, 50 KB per call; text files up to 4 MB |
+| `list` | a folder, folders first | 1,000 entries |
+| `glob` | files whose path matches a pattern (`*.md` at any depth, `notes/*.md` anchored, `**`, `{a,b}`, `[…]`) | 1,000 paths; walks at most 2,000 folders and 50,000 entries |
+| `grep` | lines matching a regular expression, grouped by file, with `include`, `ignore_case` and up to 10 `context` lines | 250 matches shown, 2,000 files read |
+| `write` | creates a file, or replaces one read in this conversation | 4 MB |
+| `edit` | replaces literal text (once, or every match with `replace_all`) in a file read in this conversation | 4 MB |
+
+Paths are relative to the working directory, absolute or `~/…`. Every call goes through the host's guarded project file
+commands (`projects.read`, `projects.list`, `projects.write`, `projects.openFile`) in the turn's agent scope, never through a
+shell: under Realm only the tools reach the realm and the project's folders, under Full access the whole disk; core Guards,
+the blocked `.valley/` folder and unsaved editor buffers refuse as the host decides, and the tool says why in plain words.
+`edit` and an overwrite need a read of the file in the same conversation and are refused when the file changed since
+(the version is kept in memory per conversation; after a restart the model reads again). `glob` and `grep` skip `.git`,
+`.svn`, `.hg`, `node_modules` and `.valley`, and count folders Guards refuse instead of failing. A result above 16 KiB is
+stored like any long tool output (`output_read`); a write whose outcome stayed unknown is recorded and never repeated.
+Writes report per resolved target path (realm conventions inside the realm, the repository's own outside it). There is no
+move or delete tool: neither existed before (21 Nov inventory); Valley's own file commands stay reachable through
+`command_list`.
 
 ## Slash commands
 

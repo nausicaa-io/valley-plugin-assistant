@@ -200,6 +200,7 @@ export const Queue: FC<IconProps> = (p) => <Svg {...p}><path d="M4 6h16M4 12h10M
 export const Chevrons: FC<IconProps> = (p) => <Svg {...p}><path d="m5 6 6 6-6 6m8-12 6 6-6 6" /></Svg>
 
 export const ReadBook: FC<IconProps> = (p) => <Svg {...p}><path d="M12 7v14m0-14C9 4 5 3 2 3v16c4 0 7 1 10 2m0-14c3-3 7-4 10-4v16c-4 0-7 1-10 2" /></Svg>
+export const FileText: FC<IconProps> = (p) => <Svg {...p}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></Svg>
 export const Terminal: FC<IconProps> = (p) => <Svg {...p}><rect x="3" y="3" width="18" height="18" rx="3" /><path d="m7 8 3 3-3 3m6 1h4" /></Svg>
 
 export const ArrowDown: FC<IconProps> = (p) => <Svg {...p}><path d="M12 4v16m7-7-7 7-7-7" /></Svg>

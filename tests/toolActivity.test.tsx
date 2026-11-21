@@ -153,3 +153,17 @@ it('ticks only live work, freezes at the recorded end and clears its timer', () 
     expect(vi.getTimerCount()).toBe(0)
   } finally { vi.useRealTimers() }
 })
+
+it('labels the file tools with the file and the search pattern, and keeps the terminal icon for commands', async () => {
+  const { toolPresentation } = await import('../src/ToolActivity')
+  const icons = await import('../src/icons')
+  expect(toolPresentation('read', { file_path: 'Readme.md' })).toMatchObject({ category: 'read', path: 'Readme.md', detail: 'Readme.md', label: 'Read', Icon: icons.FileText })
+  expect(toolPresentation('list', {}, true)).toMatchObject({ category: 'read', detail: '.', label: 'Reading', Icon: icons.FileText })
+  expect(toolPresentation('edit', { file_path: 'notes/beds.md' })).toMatchObject({ category: 'edit', path: 'notes/beds.md', label: 'Edited', Icon: icons.Pencil })
+  expect(toolPresentation('write', { file_path: 'notes/new.md' })).toMatchObject({ category: 'edit', Icon: icons.Pencil })
+  expect(toolPresentation('grep', { pattern: 'fern', path: 'notes' })).toMatchObject({ category: 'search', path: '', detail: 'fern', label: 'Searched', Icon: icons.Search })
+  expect(toolPresentation('glob', { pattern: '**/*.md' })).toMatchObject({ category: 'search', detail: '**/*.md', Icon: icons.Search })
+  expect(toolPresentation('project_command', { command: 'npm test' })).toMatchObject({ category: 'command', detail: 'npm test', Icon: icons.Terminal })
+  render(<ActivityLabel name="read" args={{ file_path: 'notes/ferns.md' }} />)
+  expect(screen.getByRole('button', { name: 'ferns.md' })).toHaveAttribute('title', 'notes/ferns.md')
+})

@@ -1,6 +1,6 @@
 import type { ProjectActivity } from '@valley/plugin-sdk/pluginExecution'
 import { api, React } from './runtime'
-import { Tool, Warning, ReadBook, Terminal, Pencil, ChevronRight, Stopwatch } from './icons'
+import { Tool, Warning, ReadBook, Terminal, Pencil, ChevronRight, Stopwatch, FileText, Search } from './icons'
 import { uiText } from './localization'
 import { openFileFrom } from './tabs'
 export function formatWorkDuration(milliseconds: number): string {
@@ -34,15 +34,19 @@ export function WorkDuration({ startedAt, endedAt, running }: { startedAt?: numb
   return <span className="assistant-work-duration" ref={ref}><Stopwatch /><span>{uiText(duration ? running ? 'assistant.activity.workingFor' : 'assistant.activity.workedFor' : running ? 'assistant.activity.working' : 'assistant.activity.worked', { duration })}</span></span>
 }
 
+/** The backend's file tools (read, list, glob, grep, write, edit): their rows carry the file icon and the file or pattern. */
+const FILE_TOOLS: Record<string, 'read' | 'search' | 'edit'> = { read: 'read', list: 'read', glob: 'search', grep: 'search', write: 'edit', edit: 'edit' }
 export function toolPresentation(name: string, args: Record<string, unknown> = {}, running = false) {
-  const category = /command|shell|terminal|exec/.test(name) ? 'command'
+  const file = FILE_TOOLS[name]
+  const category = file ?? (/command|shell|terminal|exec/.test(name) ? 'command'
     : /search|find/.test(name) ? 'search'
       : /write|edit|patch|create|delete|rename/.test(name) ? 'edit'
-        : /read|list|open|inspect/.test(name) ? 'read' : 'other'
-  const path = typeof args.path === 'string' ? args.path : typeof args.relPath === 'string' ? args.relPath : ''
+        : /read|list|open|inspect/.test(name) ? 'read' : 'other')
+  const path = typeof args.file_path === 'string' ? args.file_path : typeof args.path === 'string' ? args.path : typeof args.relPath === 'string' ? args.relPath : ''
   const detail = category === 'command' ? String(args.command ?? args.id ?? args.cmd ?? name)
-    : path || String(args.query ?? args.pattern ?? name.replace(/[_-]+/g, ' '))
-  return { category, path, detail, label: uiText(`assistant.activity.${category}.${running ? 'active' : 'done'}`), Icon: category === 'command' ? Terminal : category === 'edit' ? Pencil : category === 'other' ? Tool : ReadBook }
+    : file === 'search' ? String(args.pattern ?? name) : path || (name === 'list' ? '.' : String(args.query ?? args.pattern ?? name.replace(/[_-]+/g, ' ')))
+  const Icon = file ? category === 'search' ? Search : category === 'edit' ? Pencil : FileText : category === 'command' ? Terminal : category === 'edit' ? Pencil : category === 'other' ? Tool : ReadBook
+  return { category, path: file === 'search' ? '' : path, detail, label: uiText(`assistant.activity.${category}.${running ? 'active' : 'done'}`), Icon }
 }
 
 export function activitySummary(names: string[]): string {

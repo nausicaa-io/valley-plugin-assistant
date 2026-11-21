@@ -2,7 +2,7 @@ import { ChannelReplyService } from '../channels/replies'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { registerChannelTools } from '../channels/tools'
-import { conversationAttachmentMetadata, listConversationAttachments } from '../attachments'
+import { conversationAttachmentMetadata, importAttachmentFile, listConversationAttachments } from '../attachments'
 import { z } from 'zod'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import type { PluginBackendApi, PluginBackendOperationContext } from '@valley/plugin-sdk'
@@ -21,11 +21,13 @@ import { readChat, saveChat, readGuardOverrides } from '../threads'
 import { authenticatedSender, dispatchConversationCommand } from './commands'
 import { resolveCommand } from '../../commands/registry'
 import { registerAttachmentImport } from './attachmentTools'
+import { registerFileTools, type DocumentReader, type FileAccess, type HostInvoke } from '../tools/files'
+import { registerFileSearchTools } from '../tools/fileSearch'
 import type { OutboundDelivery } from '../channels/deliveryQueue'
 import { readConfig, readPersonality, readCommands } from '../store'
 import { compileInstructions } from '../configuration/instructions'
 import { effectiveSettings } from '../configuration/settings'
-import { executionContext } from '../projects'
+import { executionContext, rootsFor } from '../projects'
 import { executeProjectCommand } from '../projectExecution'
 import { PlanService, instructionContext, type PlanFiles } from '../plans'
 import { ChannelBus } from '../channels/bus'
@@ -451,7 +453,7 @@ export class AssistantRuntime {
     const writing = writingSection(await readFences(root, api), { channel: thread.source, plugins: await installedPlugins(api) })
     const catalog = skillCatalog(skillSet.model)
     let webTurn = Boolean(invokedSkill?.requires.includes('web'))
-    const systemText = instructions.text + `\n\n${replyShapeInstruction}\n\n${clarifyInstruction}\n\n${writing}${catalog ? `\n\n${catalog}` : ''}` + (thread.source ? '\n\nYour final answer is automatically delivered to this conversation. Reply directly to the user. Do not call channel_send for ordinary text or include delivery receipts, IDs or transport status in your answer.' : '') + '\n\nThe runtime context after the conversation names the access mode, the authorized working directory and the roots. Never pass an absolute external path to a realm-relative command. Discover the appropriate file command with command_list and command_describe; use project_command for terminal work. A tool result that was too long ends with where its full text is stored; read more of it with output_read.'
+    const systemText = instructions.text + `\n\n${replyShapeInstruction}\n\n${clarifyInstruction}\n\n${writing}${catalog ? `\n\n${catalog}` : ''}` + (thread.source ? '\n\nYour final answer is automatically delivered to this conversation. Reply directly to the user. Do not call channel_send for ordinary text or include delivery receipts, IDs or transport status in your answer.' : '') + '\n\nThe runtime context after the conversation names the access mode, the authorized working directory and the roots. For files use read, list, glob, grep, write and edit (relative paths start at the working directory); use project_command only for terminal commands, and command_list with command_describe for Valley and plugin actions (never pass an absolute external path to a realm-relative command). A tool result that was too long ends with where its full text is stored; read more of it with output_read.'
     const protectFrom = protectedMessage(thread, turn ?? session.currentTurn)
     if (compacting) {
       progress.stage('compacting the conversation', PROVIDER_WAIT_MS)
@@ -514,6 +516,23 @@ export class AssistantRuntime {
     // Images the model asked to see again this turn (`attachment_view`); sent as the newest images of each request.
     const viewed: AiImageRef[] = [], loadImage = imageLoader(api)
     registerAttachmentImport(registry, { conversationId: thread.id, scopeId, planning: thread.mode === 'plan', access })
+    // File tools (after DeepSeek's read/list/glob/grep/write/edit): every file goes through the host's guarded project file
+    // commands in this turn's scope, so Realm only, Full access, the project's folders, Guards and open editors apply as the host defines.
+    const fileAccess: FileAccess = { mode: access.mode, root: access.root, cwd: access.cwd, home: access.home, realm: (access as { realm?: string }).realm, folders: access.project ? await rootsFor(access.project, api) : [] }
+    const hostInvoke: HostInvoke = (command, input) => api.agent.invoke(scopeId, command, input)
+    const readDocument: DocumentReader = async target => {
+      const opened = z.object({ handle: z.string().min(1), name: z.string().min(1).max(4096), size: z.number().int().nonnegative() }).passthrough().parse(await api.agent.invoke(scopeId, 'projects.openFile', { rootId: target.rootId, path: target.path }))
+      try {
+        const attachment = await importAttachmentFile({ fileHandle: opened.handle, fileName: opened.name, kind: 'file', chatId: thread.id }, api)
+        if (!attachment.id) throw new Error('The file could not be kept as an attachment of this conversation')
+        await referenceAttachments(thread.id, [{ role: 'assistant', content: '', attachmentIds: [attachment.id] }], api)
+        const extracted = await ingestAttachment(root, { path: attachment.path, kind: attachment.kind, fileName: attachment.fileName, mime: attachment.mime, chatId: thread.id, images: imageAccess, signal: controls.signal }, api)
+        if (extracted.images?.length) viewed.push(...extracted.images)
+        return { attachmentId: attachment.id, fileName: attachment.fileName, text: extracted.text, nextPage: extracted.nextPage, nextOffset: extracted.nextOffset, total: extracted.total, warnings: extracted.warnings, images: extracted.images?.length }
+      } finally { await api.files.release([opened.handle]) }
+    }
+    registerFileTools(registry, { chatId: thread.id, access: fileAccess, invoke: hostInvoke, readDocument })
+    registerFileSearchTools(registry, { access: fileAccess, invoke: hostInvoke })
     registry.register({ name: 'ask_user', description: `Ask the user one concise question with ${QUESTION_LIMITS.options.min} to ${QUESTION_LIMITS.options.max} options when you are unsure what they mean or need them to choose. The options appear as buttons in the app, Telegram and WhatsApp; the user may also type an answer unless allowOther is false. Labels: unique, at most ${QUESTION_LIMITS.label} characters (20 or fewer reads best on every surface); description: one optional sentence of at most ${QUESTION_LIMITS.description} characters; question at most ${QUESTION_LIMITS.question} characters; header: an optional heading of at most ${QUESTION_LIMITS.header} characters. When you recommend one option, give its index as recommended: it is shown first and marked Recommended; do not write "(recommended)" into the label. Input outside these limits is refused with the reason; fix it and call again. End your turn after calling it: the answer arrives as the next user message. An answer never approves a plan or a guarded action.`, group: 'chat', parameters: z.object({
       question: z.string().describe(`The question, at most ${QUESTION_LIMITS.question} characters.`),
       header: z.string().optional().describe(`Optional short heading, at most ${QUESTION_LIMITS.header} characters, such as "Confirm" or "Choose a format".`),

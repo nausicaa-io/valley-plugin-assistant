@@ -44,7 +44,7 @@ export async function executionContext(chatId: string, api: PluginBackendOperati
   const selected = project ? (await rootsFor(project, api))[0] : undefined
   const relative = selected ? path.relative(access.root.path, selected.path) : ''
   const cwd = selected && relative !== '..' && !relative.startsWith('../') && !path.isAbsolute(relative) ? selected.path : access.cwd
-  return { ...access, cwd, project, roots: [access.root] }
+  return { ...access, realm: access.cwd, cwd, project, roots: [access.root] }
 }
 export function executionFile(context: Awaited<ReturnType<typeof executionContext>>, rootId: string, file: string): ProjectFile {
   if (rootId !== context.root.id) throw new Error('Folder access changed; start a new turn')
