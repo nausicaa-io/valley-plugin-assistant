@@ -41,7 +41,7 @@ export function registerQuizTools(registry: ToolRegistry, repository: AssistantR
         const file = executionFile(ports.access, ports.access.root.id, image)
         const opened = z.object({ handle: z.string(), name: z.string(), size: z.number().nonnegative() }).passthrough().parse(await api.agent.invoke(ports.scopeId, 'projects.openFile', { ...file }))
         try {
-          const attachment = await importAttachmentFile({ fileHandle: opened.handle, fileName: opened.name || path.basename(image), kind: 'image' })
+          const attachment = await importAttachmentFile({ fileHandle: opened.handle, fileName: opened.name || path.basename(image), kind: 'image', chatId: ports.thread.id })
           if (!attachment.id || attachment.kind !== 'image') throw new Error('Question image is not a supported image; original bytes were preserved.')
           attachments.push(attachment)
         } finally { await api.files.release([opened.handle]) }

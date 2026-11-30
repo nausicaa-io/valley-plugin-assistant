@@ -29,6 +29,14 @@
       "descriptionKey": "auto.d39f9be319d6"
     },
     {
+      "id": "personalities",
+      "label": "Personalities",
+      "labelKey": "assistant.preferences.personalities",
+      "icon": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9.937%2015.5A2%202%200%200%200%208.5%2014.063l-6.135-1.582a.5.5%200%200%201%200-.962L8.5%209.936A2%202%200%200%200%209.937%208.5l1.582-6.135a.5.5%200%200%201%20.963%200L14.063%208.5A2%202%200%200%200%2015.5%209.937l6.135%201.581a.5.5%200%200%201%200%20.964L15.5%2014.063a2%202%200%200%200-1.437%201.437l-1.582%206.135a.5.5%200%200%201-.963%200z%22%2F%3E%3Cpath%20d%3D%22M20%203v4%22%2F%3E%3Cpath%20d%3D%22M22%205h-4%22%2F%3E%3Cpath%20d%3D%22M4%2017v2%22%2F%3E%3Cpath%20d%3D%22M5%2018H3%22%2F%3E%3C%2Fsvg%3E",
+      "description": "Named sets of instructions and response style for chats.",
+      "descriptionKey": "assistant.settings.personalitiesDescription"
+    },
+    {
       "id": "instructions",
       "label": "Instructions",
       "labelKey": "assistant.preferences.instructions",
@@ -38,7 +46,7 @@
     },
     {
       "id": "voice",
-      "label": "Voice Provider",
+      "label": "Voice",
       "labelKey": "assistant.preferences.voiceProvider",
       "icon": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22black%22%3E%3Cpath%20d%3D%22M20.7134%207.12811L20.4668%207.69379C20.2864%208.10792%2019.7136%208.10792%2019.5331%207.69379L19.2866%207.12811C18.8471%206.11947%2018.0555%205.31641%2017.0677%204.87708L16.308%204.53922C15.8973%204.35653%2015.8973%203.75881%2016.308%203.57612L17.0252%203.25714C18.0384%202.80651%2018.8442%201.97373%2019.2761%200.930828L19.5293%200.319534C19.7058%20-0.106511%2020.2942%20-0.106511%2020.4706%200.319534L20.7238%200.930828C21.1558%201.97373%2021.9616%202.80651%2022.9748%203.25714L23.6919%203.57612C24.1027%203.75881%2024.1027%204.35653%2023.6919%204.53922L22.9323%204.87708C21.9445%205.31641%2021.1529%206.11947%2020.7134%207.12811ZM8.5%206H6.5V18H8.5V6ZM4%2010H2V14H4V10ZM13%202H11V22H13V2ZM17.5%208H15.5V18H17.5V8ZM22%2010H20V14H22V10Z%22%2F%3E%3C%2Fsvg%3E",
       "description": "Speech provider, voice and conversation mode.",

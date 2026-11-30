@@ -171,6 +171,35 @@ describe('canonical Markdown configuration', () => {
     expect((await readPersonality(root, 'naturalist'))?.instructions).toBe('Describe tree species.')
   })
 
+  it('applies every extra Markdown note in instructions/ to every conversation and manages them from Settings', async () => {
+    await ensureScaffold(root)
+    await saveNote('instructions/Fern care.md', formatMarkdown({ includes: [] }, '# Fern care\n\nWater ferns weekly.'))
+    await saveNote('instructions/vault.md', formatMarkdown({ includes: [] }, '# Legacy vault note\n\nOld wording.'))
+    await saveNote('instructions/custom tools.md', formatMarkdown({ includes: [] }, '# Linked tools\n\nLinked elsewhere.'))
+    await saveNote('instructions/notes.txt', 'Not Markdown')
+    await saveCurrentSettings({ instructions: { ...(await readSettingsDocument(root)).values.instructions, tools: noteReference('.valley/plugins/data/assistant/instructions/custom tools.md') } })
+    const scope = { conversationId: 'chat-1', mode: 'execute' as const, context: 'REALM' as const }
+    const bundle = await compileInstructions(root, scope)
+    expect(bundle.text).toContain('Water ferns weekly.')
+    expect(bundle.text).not.toContain('Old wording.')
+    expect(bundle.text.match(/Linked elsewhere\./g)).toHaveLength(1)
+    expect(bundle.sources.map(source => source.path)).toContain('.valley/plugins/data/assistant/instructions/Fern care.md')
+    const handlers = configurationHandlers(root)
+    const listed = async () => ((await handlers['configuration.status']({ scope: 'instructions' })) as { notes: Array<{ id: string; path: string }> }).notes.filter(note => note.id.startsWith('extra:'))
+    expect(await listed()).toEqual([{ id: 'extra:Fern care.md', group: 'instructions', path: '.valley/plugins/data/assistant/instructions/Fern care.md' }])
+    expect(await handlers['configuration.instruction.create']({ name: 'Moss / survey' })).toEqual({ id: 'extra:Moss survey.md' })
+    await expect(handlers['configuration.instruction.create']({ name: 'Moss survey' })).rejects.toThrow('already exists')
+    await expect(handlers['configuration.instruction.create']({ name: 'global' })).rejects.toThrow('built-in')
+    const draft = await handlers['configuration.note']({ scope: 'instructions', noteId: 'extra:Moss survey.md' }) as { revision: number }
+    await handlers['configuration.note.set']({ scope: 'instructions', noteId: 'extra:Moss survey.md', body: '# Moss survey\n\nCount moss patches.', includes: [], expectedRevision: draft.revision })
+    expect((await compileInstructions(root, scope)).text).toContain('Count moss patches.')
+    await handlers['configuration.instruction.remove']({ noteId: 'extra:Moss survey.md' })
+    await expect(fs.access(configurationPath(root, 'instructions/Moss survey.md'))).rejects.toThrow()
+    expect((await compileInstructions(root, scope)).text).not.toContain('Count moss patches.')
+    await expect(handlers['configuration.instruction.remove']({ noteId: 'extra:global.md' })).rejects.toThrow('unavailable')
+    expect(await fs.readFile(configurationPath(root, 'instructions/global.md'), 'utf8')).toContain('# Assistant')
+  })
+
   it('treats Markdown as conversation authority, including removing an optional override', async () => {
     const original = thread({ attachmentParser: 'parser-a' })
     await saveChat(root, original)

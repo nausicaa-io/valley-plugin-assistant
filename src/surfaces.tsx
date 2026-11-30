@@ -38,7 +38,7 @@ export function ConversationProperties({ subject, titleField }: { subject?: Plug
   if (!summary) return <div className="right-panel-body" role="alert">{uiText('assistant.surface.missing')}</div>
   return <div className="assistant-properties-frame" data-plugin-widget-layout="fill">
     <api.ui.ScrollPanel fill bodyClassName="assistant-properties-scroll">
-      <div className="right-panel-body assistant-properties">
+      <div className="assistant-insights" data-tab="conversation">
         <ChatDetail key={id} summary={summary} personalities={personalities} connections={snap.config?.connections ?? []} embedded titleField={titleField} backTo="" onBack={() => {}} onChanged={() => store.reloadThreads()} />
       </div>
     </api.ui.ScrollPanel>

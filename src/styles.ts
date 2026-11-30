@@ -533,7 +533,6 @@ const CSS = `
 .assistant-thread-open.is-renaming { cursor:text; }
 .assistant-panel .assistant-thread-rename:focus-visible { outline:none; box-shadow:none; }
 
-.assistant-instruction-list .settings-list-row { padding:12px 8px; border-bottom:1px solid var(--border-light); border-radius:3px; }
 .assistant-instruction-list .settings-list-sub { white-space:normal; line-height:1.5; }
 .assistant-instruction-editor { display:flex; flex-direction:column; gap:12px; min-width:0; padding:8px 0 16px; }
 .assistant-instruction-editor > .settings-description { margin:0; line-height:1.5; }
@@ -548,6 +547,8 @@ const CSS = `
 .assistant-instruction-links { color:var(--text-secondary); font-size:var(--small-font-size); }
 .assistant-instruction-links summary { cursor:pointer; padding:4px 0; }
 .assistant-instruction-link { margin-top:6px; }
+.assistant-instruction-name > * { width:100%; }
+.assistant-instruction-name input { width:100%; box-sizing:border-box; }
 .assistant-instruction-link > span { flex:1; overflow-wrap:anywhere; }
 .assistant-instruction-link > :first-child { min-width:0; flex:1; }
 .assistant-instruction-path { font-size:var(--small-font-size); color:var(--text-secondary); overflow-wrap:anywhere; }
@@ -561,8 +562,12 @@ const CSS = `
 .assistant-instruction-editor.compact .assistant-instruction-text { min-height:160px; padding:8px; }
 .assistant-instruction-editor.compact .settings-description { font-size:var(--small-font-size); }
 .assistant-attachment-defaults > .settings-row-control { width:100%; }
-.assistant-preference-section { margin:0 0 var(--space-4); min-width:0; }
-.assistant-preference-section > .settings-label { margin:var(--space-3) 0 var(--space-2); font-size:var(--small-font-size); color:var(--text-secondary); }
+.assistant-settings > .settings-section + .settings-section { margin-top:var(--space-4); }
+.assistant-settings > .settings-listpage + .settings-section > .settings-label:first-child { margin-top:0; }
+.assistant-settings .settings-section > .settings-description, .assistant-settings .assistant-list-note { margin:0; color:var(--text-secondary); font-size:var(--small-font-size); line-height:1.5; }
+.assistant-settings .assistant-list-note { padding:10px 14px; border-bottom:1px solid var(--border-light); }
+.assistant-connection-state { display:inline-flex; align-items:center; gap:8px; }
+.assistant-readonly-value { min-width:0; color:var(--text-secondary); font-size:var(--small-font-size); overflow-wrap:anywhere; user-select:text; }
 .settings-row-control > .assistant-native-field { flex:1 1 150px; width:auto; min-width:0; }
 .assistant-preference-control { gap:6px; }
 .assistant-preference-stack { display:flex; flex-direction:column; gap:6px; width:min(320px,50%); min-width:min(180px,50%); }
@@ -612,9 +617,13 @@ const CSS = `
 .assistant-queued-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--small-font-size); }
 .assistant-queued-message form { display:flex; width:100%; gap:4px; }
 .assistant-queued-message textarea { flex:1; min-width:0; color:var(--text-color); background:var(--control-bg); border:1px solid var(--control-border); border-radius:var(--control-radius); font:inherit; }
-.assistant-properties { padding:0 var(--space-3); }
-.assistant-property-row { display:flex; align-items:center; min-height:38px; padding:6px 0; gap:12px; border-bottom:1px solid var(--border-light); box-sizing:border-box; }
-.assistant-property-label { flex:0 0 34%; min-width:0; color:var(--text-secondary); font-size:var(--small-font-size); overflow-wrap:anywhere; }
+.assistant-property-row { display:flex; align-items:center; justify-content:space-between; min-height:30px; padding:2px 0; gap:12px; box-sizing:border-box; }
+.assistant-property-label { flex:0 0 38%; min-width:0; overflow:hidden; color:var(--text-tertiary); font-size:inherit; line-height:22px; text-overflow:ellipsis; white-space:nowrap; }
+.assistant-insights[data-tab="conversation"] .assistant-insight-identity { padding-top:4px; }
+.assistant-insights[data-tab="conversation"] :is(.assistant-insight-body > .settings-description, .assistant-attachment-defaults .settings-description, .assistant-instruction-editor > .settings-description) { margin:0 0 4px; color:var(--text-tertiary); font-size:inherit; line-height:1.45; }
+.assistant-insights[data-tab="conversation"] .assistant-property-heading { min-height:28px; padding:0; gap:6px; color:var(--text-secondary); font-size:var(--smaller-font-size); font-weight:600; }
+.assistant-insights[data-tab="conversation"] .assistant-property-heading > svg { width:12px; height:12px; }
+.assistant-insights[data-tab="conversation"] .assistant-instruction-editor { padding:0; }
 .assistant-property-control { flex:1; min-width:0; display:flex; justify-content:flex-end; }
 .assistant-property-control > *, .assistant-property-control .settings-row-control { min-width:0; max-width:100%; }
 .assistant-property-control .settings-row-control { width:100%; }

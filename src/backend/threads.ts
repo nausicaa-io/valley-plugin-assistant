@@ -2,7 +2,7 @@ import type { DatasetRecord, PluginBackendOperationContext } from '@valley/plugi
 type OwnerApi = PluginBackendOperationContext['api']
 type DatasetRow = DatasetRecord & { state?: string }
 import { stopChatProcesses } from './processScopes'
-import { assertChatWritable, referenceAttachments, deleteChatData, markChatDeleting } from './attachments'
+import { assertChatWritable, referenceAttachments, deleteChatData, markChatDeleting, ensureChatAttachmentFolder } from './attachments'
 import { boundedQuery } from './persistence/repositories'
 import { cancelChatRuns } from './engine'
 import { t, backendApi } from './runtime'
@@ -351,7 +351,13 @@ export async function saveChat(realmRoot: string, thread: AiChatThread, api: Own
     const project = await api.data.dataset('projects').get({ id: thread.projectId })
     if (!project || project.deleting) delete thread.projectId
   }
-  await referenceAttachments(thread.id, [...thread.messages, ...(thread.pendingMessages ?? []).map(item => ({ role: 'user' as const, content: item.text, attachmentIds: item.attachments?.flatMap(attachment => attachment.id ? [attachment.id] : []) }))], api)
+  const moved = await referenceAttachments(thread.id, [...thread.messages, ...(thread.pendingMessages ?? []).map(item => ({ role: 'user' as const, content: item.text, attachmentIds: item.attachments?.flatMap(attachment => attachment.id ? [attachment.id] : []) }))], api)
+  if (moved.size) {
+    for (const message of thread.messages) for (const file of message.attachmentFiles ?? []) file.path = moved.get(file.path) ?? file.path
+    for (const item of thread.pendingMessages ?? []) for (const file of item.attachments ?? []) file.path = moved.get(file.path) ?? file.path
+  }
+  // The folder is a convenience; imports create it on demand, so it never blocks saving the conversation.
+  await ensureChatAttachmentFolder(thread.id, api).catch(() => undefined)
   const dir = chatDir(realmRoot, thread)
   await fs.mkdir(dir, { recursive: true }, api)
   const prior = await readMeta(dir, api)

@@ -7,11 +7,12 @@ import { useAssistant, useChannels } from './hooks'
 import { Chat, Folder, ChevronLeft, ChevronRight, Telegram, WhatsApp, Trash, X, Plus, FolderOpen } from './icons'
 import { uiText } from './localization'
 import { fileOpenHandlers } from './tabs'
-import { ChatPreferences, ChannelVisibility, AttachmentFolder, SpeechPreferences, Personalities, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions, coalesced } from './Preferences'
+import { ChatPreferences, ChannelVisibility, AttachmentFolder, SpeechPreferences, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions, coalesced, useSettingsResource, useMarkdownSettings, useSpeechSettings, speechProviderLabel } from './Preferences'
 import { modelValue, parseModelValue } from './models'
-import { LuPlus, RiVoiceAiFill, LuBot, LuExternalLink, LuSettings, LuPlay } from './settingsIcons'
-import { changeConversation, readConversation, updateConversation } from './commands'
+import { LuPlus, RiVoiceAiFill, LuSparkles, LuGlobe, LuScrollText, LuExternalLink, LuSettings, LuPlay } from './settingsIcons'
+import { readConversation, updateConversation } from './commands'
 import type { ConfigurationStatus, ConfigurationDraft, ConfigurationNote } from './backend/configuration'
+import { InsightSection } from './trajectory/ConversationInsights'
 
 const SettingsRow: typeof api.ui.settings.Row = props => React.createElement(api.ui.settings.Row, props)
 const Button: typeof api.ui.settings.Button = props => React.createElement(api.ui.settings.Button, props)
@@ -19,7 +20,7 @@ const TextField: typeof api.ui.settings.TextField = props => React.createElement
 const Toggle: typeof api.ui.settings.Toggle = props => React.createElement(api.ui.settings.Toggle, props)
 const RowControl: FC<{ children: ReactNode }> = ({ children }) => <div className="settings-row-control">{children}</div>
 
-const ListPage: FC<{ title: string; addLabel?: string; onAdd?: () => void; children: ReactNode }> = ({ title, addLabel, onAdd, children }) => <section className="settings-section settings-listpage">
+const ListPage: FC<{ title: string; addLabel?: string; onAdd?: () => void; className?: string; children: ReactNode }> = ({ title, addLabel, onAdd, className, children }) => <section className={`settings-section settings-listpage${className ? ` ${className}` : ''}`}>
   <div className="settings-listpage-header"><h4 className="settings-label">{title}</h4>{onAdd && <Button className="settings-listpage-add" size="small" aria-label={addLabel} title={addLabel} onClick={onAdd}><LuPlus /></Button>}</div>
   <div className="settings-list">{children}</div>
 </section>
@@ -76,8 +77,12 @@ export const ConfigurationLinks: FC<{ scope?: 'settings' | 'instructions' | 'cha
 }
 
 type InstructionScope = 'instructions' | 'conversation' | 'channel'
+const isDropIn = (note: ConfigurationNote) => note.id.startsWith('extra:')
+const noteName = (note: ConfigurationNote) => isDropIn(note) ? note.id.slice('extra:'.length).replace(/\.md$/, '') : uiText(`assistant.configuration.note.${note.id}`)
+const noteHelp = (note: ConfigurationNote) => isDropIn(note) ? words('dropInHelp') : uiText(`assistant.instructions.help.${note.id}`)
 
-const InstructionEditor: FC<{ scope: InstructionScope; id?: string; note: ConfigurationNote; compact?: boolean }> = ({ scope, id, note, compact }) => {
+const InstructionEditor: FC<{ scope: InstructionScope; id?: string; note: ConfigurationNote; compact?: boolean; onRemoved?: () => void }> = ({ scope, id, note, compact, onRemoved }) => {
+  const [removing, setRemoving] = React.useState(false)
   const [draft, setDraft] = React.useState<ConfigurationDraft>(), [body, setBody] = React.useState(''), [includes, setIncludes] = React.useState<string[]>([])
   const [error, setError] = React.useState(''), [pending, setPending] = React.useState(false), [include, setInclude] = React.useState('')
   const [choosing, setChoosing] = React.useState(false), [linkedOpen, setLinkedOpen] = React.useState(false), [path, setPath] = React.useState(note.path), [choiceRevision, setChoiceRevision] = React.useState<number>()
@@ -96,14 +101,16 @@ const InstructionEditor: FC<{ scope: InstructionScope; id?: string; note: Config
   return <div className={`assistant-instruction-editor${compact ? ' compact' : ''}`}>
     <Status loading={!draft && !error} pending={pending} error={error} />
     {draft && <>
-      <p className="settings-description">{uiText(`assistant.instructions.help.${note.id}`)}</p>
+      <p className="settings-description">{noteHelp(note)}</p>
       <label className="assistant-instruction-label">{words('instructions')}<textarea className="assistant-instruction-text" value={body} disabled={pending} onChange={event => setBody(event.target.value)} spellCheck={false} /></label>
       <section className="assistant-instruction-links"><button type="button" className="assistant-property-heading" aria-expanded={linkedOpen} onClick={() => setLinkedOpen(!linkedOpen)}><ChevronRight className={linkedOpen ? 'expanded' : ''} />{words('linkedNotes')}{includes.length ? ` · ${includes.length}` : ''}</button>{linkedOpen && <>
         {includes.map((path, index) => <div key={`${index}:${path}`} className="assistant-instruction-link"><span>{path}</span><button type="button" className="assistant-iconbtn" aria-label={`${words('remove')}: ${path}`} disabled={pending} onClick={() => setIncludes(includes.filter((_, i) => i !== index))}><X /></button></div>)}
         <div className="assistant-instruction-link"><api.ui.ResourcePicker value={include} onChange={setInclude} kinds={['file']} filters={{ extension: 'md' }} allowCustom={false} ariaLabel={words('linkedNotes')} /><Button size="small" disabled={pending || !include || includes.includes(include)} onClick={() => { setIncludes([...includes, include]); setInclude('') }}>{words('add')}</Button></div>
       </>}</section>
       <div className="assistant-instruction-actions"><Button size="small" disabled={pending || !dirty} onClick={() => void save()}>{uiText('auto.efc007a393f6')}</Button><Button size="small" variant="ghost" disabled={pending} onClick={() => void read().catch(error => setError(String(error)))}>{words('reload')}</Button><span className="assistant-instruction-count">{new TextEncoder().encode(body).length.toLocaleString()} {words('bytes')}</span></div>
-      <div className="assistant-instruction-source"><span title={draft.path}>{draft.path.split('/').pop()}</span><Button size="small" variant="ghost" {...fileOpenHandlers(draft.path)}>{words('openNote')}</Button>{note.key && <Button size="small" variant="ghost" onClick={() => { setPath(draft.path); setChoiceRevision(draft.settingsRevision); setChoosing(true) }}>{uiText('assistant.configuration.choose')}</Button>}</div>
+      <div className="assistant-instruction-source"><span title={draft.path}>{draft.path.split('/').pop()}</span><Button size="small" variant="ghost" {...fileOpenHandlers(draft.path)}>{words('openNote')}</Button>{note.key && <Button size="small" variant="ghost" onClick={() => { setPath(draft.path); setChoiceRevision(draft.settingsRevision); setChoosing(true) }}>{uiText('assistant.configuration.choose')}</Button>}{isDropIn(note) && onRemoved && (removing
+        ? <><Button size="small" variant="danger" disabled={pending} onClick={() => { setPending(true); void api.backend.call('configuration.instruction.remove', { noteId: note.id }).then(() => onRemoved()).catch(error => { setError(String(error)); setPending(false) }) }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{words('confirmRemoveInstruction')}</span></Button><Button size="small" variant="ghost" disabled={pending} onClick={() => setRemoving(false)}>{uiText('auto.77dfd2135f4d')}</Button></>
+        : <Button size="small" variant="ghost" disabled={pending} onClick={() => setRemoving(true)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{words('removeInstruction')}</span></Button>)}</div>
     </>}
     {choosing && <api.ui.Modal title={uiText('assistant.configuration.choose')} size="small" onClose={() => setChoosing(false)} footer={<Button disabled={pending || !path} onClick={() => { setPending(true); void api.backend.call('configuration.link', { key: note.key, path, expectedRevision: choiceRevision }).then(() => { setChoosing(false); return read() }).catch(error => setError(String(error))).finally(() => setPending(false)) }}>{uiText('auto.efc007a393f6')}</Button>}><api.ui.ResourcePicker value={path} onChange={setPath} kinds={['file']} filters={{ extension: 'md' }} allowCustom={false} ariaLabel={uiText('assistant.configuration.choose')} /></api.ui.Modal>}
   </div>
@@ -111,9 +118,25 @@ const InstructionEditor: FC<{ scope: InstructionScope; id?: string; note: Config
 
 const InstructionsPane: FC = () => {
   const [status, setStatus] = React.useState<ConfigurationStatus>(), [selected, setSelected] = React.useState<string>(), [error, setError] = React.useState('')
-  React.useEffect(() => { let live = true; const refresh = () => { void api.backend.call<ConfigurationStatus>('configuration.status', { scope: 'instructions' }).then(value => { if (live) setStatus(value) }).catch(error => { if (live) setError(String(error)) }) }; refresh(); const off = api.backend.on('configuration.changed', refresh); return () => { live = false; off() } }, [])
+  const [creating, setCreating] = React.useState(false), [name, setName] = React.useState(''), [saving, setSaving] = React.useState(false)
+  const refresh = React.useCallback(() => api.backend.call<ConfigurationStatus>('configuration.status', { scope: 'instructions' }).then(setStatus), [])
+  React.useEffect(() => { let live = true; const update = () => { void api.backend.call<ConfigurationStatus>('configuration.status', { scope: 'instructions' }).then(value => { if (live) setStatus(value) }).catch(error => { if (live) setError(String(error)) }) }; update(); const off = api.backend.on('configuration.changed', update), offFiles = api.data.files.onChanged(path => { if (path.endsWith('.md')) update() }); return () => { live = false; off(); offFiles() } }, [])
+  const create = async () => {
+    if (saving || !name.trim()) return
+    setSaving(true)
+    try { const { id } = await api.backend.call<{ id: string }>('configuration.instruction.create', { name }); await refresh(); setCreating(false); setName(''); setError(''); setSelected(id) }
+    catch (error) { setError(String(error)) } finally { setSaving(false) }
+  }
   const current = status?.notes.find(note => note.id === selected)
-  return <><Status loading={!status && !error} error={error} />{status?.diagnostics.map(diagnostic => <ErrorNotice key={diagnostic.path} error={`${diagnostic.message}${diagnostic.retained ? ` · ${uiText('assistant.configuration.retained')}` : ''}`} />)}{current ? <><CrumbBand backTo={words('instructions')} current={uiText(`assistant.configuration.note.${current.id}`)} onBack={() => setSelected(undefined)} /><InstructionEditor key={current.path} scope="instructions" note={current} /></> : <><p className="settings-description">{words('readyInstructions')}</p><div className="assistant-instruction-list">{status?.notes.filter(note => note.group === 'instructions').map(note => <ListRow key={note.id} glyph={note.id === 'global' ? <LuBot /> : note.id === 'external' ? <LuExternalLink /> : note.id === 'tools' ? <LuSettings /> : note.id === 'voice' ? <RiVoiceAiFill /> : note.id === 'plan' ? <LuPlay /> : note.id === 'telegram' ? <Telegram /> : note.id === 'whatsapp' ? <WhatsApp /> : note.id === 'chatNaming' ? <Chat /> : <FolderOpen />} name={uiText(`assistant.configuration.note.${note.id}`)} sub={uiText(`assistant.instructions.help.${note.id}`)} onOpen={() => setSelected(note.id)} />)}</div></>}</>
+  const builtIn = status?.notes.filter(note => note.group === 'instructions' && !isDropIn(note)) ?? [], dropIns = status?.notes.filter(isDropIn) ?? []
+  const glyph = (id: string) => id === 'global' ? <LuGlobe /> : id === 'external' ? <LuExternalLink /> : id === 'tools' ? <LuSettings /> : id === 'voice' ? <RiVoiceAiFill /> : id === 'plan' ? <LuPlay /> : id === 'telegram' ? <Telegram /> : id === 'whatsapp' ? <WhatsApp /> : id === 'chatNaming' ? <Chat /> : <FolderOpen />
+  return <><Status loading={!status && !error} error={error} />{status?.diagnostics.map(diagnostic => <ErrorNotice key={diagnostic.path} error={`${diagnostic.message}${diagnostic.retained ? ` · ${uiText('assistant.configuration.retained')}` : ''}`} />)}{current
+    ? <><CrumbBand backTo={words('instructions')} current={noteName(current)} onBack={() => setSelected(undefined)} /><InstructionEditor key={current.path} scope="instructions" note={current} onRemoved={() => { setSelected(undefined); void refresh() }} /></>
+    : <><ListPage title={words('builtInGuidance')} className="assistant-instruction-list"><p className="settings-description assistant-list-note">{words('readyInstructions')}</p>{builtIn.map(note => <ListRow key={note.id} glyph={glyph(note.id)} name={noteName(note)} sub={noteHelp(note)} onOpen={() => setSelected(note.id)} />)}</ListPage>
+      {status && <ListPage title={words('dropInNotes')} addLabel={words('addInstruction')} onAdd={() => setCreating(true)} className="assistant-instruction-list"><p className="settings-description assistant-list-note">{words('dropInHelp')}</p>{dropIns.length ? dropIns.map(note => <ListRow key={note.id} glyph={<FolderOpen />} name={noteName(note)} sub={note.path.split('/').pop() ?? ''} onOpen={() => setSelected(note.id)} />) : <p className="assistant-empty">{words('noDropIns')}</p>}</ListPage>}</>}
+    {creating && <api.ui.Modal title={words('addInstruction')} size="small" onClose={() => { if (!saving) { setCreating(false); setName('') } }} footer={<Button disabled={saving || !name.trim()} onClick={() => void create()}>{words('createInstruction')}</Button>}>
+      <div className="assistant-instruction-label assistant-instruction-name">{words('instructionName')}<TextField ariaLabel={words('instructionName')} value={name} disabled={saving} onChange={setName} /></div>
+    </api.ui.Modal>}</>
 }
 
 const ContextInstructions: FC<{ scope: 'conversation' | 'channel'; id: string }> = ({ scope, id }) => {
@@ -127,13 +150,15 @@ const PropertySection: FC<{ title: string; children: ReactNode }> = ({ title, ch
   return <section className="assistant-property-section"><button type="button" className="assistant-property-heading" aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight className={open ? 'expanded' : ''} />{title}</button>{open && <div className="assistant-property-body">{children}</div>}</section>
 }
 
-const PropertyRow: typeof api.ui.settings.Row = ({ title, description, children }) => <div className="assistant-property-row"><div className="assistant-property-label" title={typeof description === 'string' ? description : undefined}>{title}</div><div className="assistant-property-control">{children}</div></div>
+const DetailSection: FC<{ id: string; title: string; embedded?: boolean; open?: boolean; children: ReactNode }> = ({ id, title, embedded, open = false, children }) => embedded ? <InsightSection id={id} title={title} open={open}>{children}</InsightSection> : <PropertySection title={title}>{children}</PropertySection>
+
+const PropertyRow: typeof api.ui.settings.Row =({ title, description, children }) => <div className="assistant-property-row"><div className="assistant-property-label" title={typeof description === 'string' ? description : undefined}>{title}</div><div className="assistant-property-control">{children}</div></div>
 
 export const ChatDetail: FC<{ summary: AiChatSummary; personalities: AiPersonality[]; connections: AiConnectionStatus[]; backTo: string; onBack: () => void; onChanged: () => Promise<void>; embedded?: boolean; titleField?: boolean }> = ({ summary, backTo, onBack, onChanged, embedded, titleField = !embedded }) => {
   const { snap, store } = useAssistant(), Row = embedded ? PropertyRow : SettingsRow
   const choices = useChoices(), { channels } = useChannels()
   const channel = channels.find(channel => channel.id === summary.channelId)
-  const [thread, setThread] = React.useState<AiChatThread | null>(null), [error, setError] = React.useState(''), [confirmDelete, setConfirmDelete] = React.useState(false)
+  const [thread, setThread] = React.useState<AiChatThread | null>(null), [error, setError] = React.useState('')
   React.useEffect(() => {
     const current = store.getSnapshot().active
     if (current?.id === summary.id) { setThread(current); return }
@@ -146,23 +171,24 @@ export const ChatDetail: FC<{ summary: AiChatSummary; personalities: AiPersonali
     {!embedded && <CrumbBand backTo={backTo} current={summary.title} onBack={onBack} />}
     {error && <ErrorNotice error={error} />}
     {thread && <>
-      <Row title={uiText('assistant.permissions.heading')}><api.ui.AccessControl variant="field" onChange={() => { void action(() => store.reloadConfig()) }} /></Row>
-      {titleField && <Row title={uiText('assistant.surface.title')}><TextField value={thread.title} ariaLabel={uiText('assistant.surface.title')} onChange={title => setThread({ ...thread, title })} onCommit={title => { void action(() => store.renameChat(thread.id, title)) }} /></Row>}
-      <Row title={uiText('assistant.surface.pinned')}><Toggle checked={thread.pinned === true} label={uiText('assistant.surface.pinned')} onChange={pinned => { setThread({ ...thread, pinned }); void action(() => store.setPinned(thread.id, pinned)) }} /></Row>
-      <PropertySection title={words('behavior')}>
+      <div className={embedded ? 'assistant-insight-identity' : undefined}>
+        {titleField && <Row title={uiText('assistant.surface.title')}><TextField value={thread.title} ariaLabel={uiText('assistant.surface.title')} onChange={title => setThread({ ...thread, title })} onCommit={title => { void action(() => store.renameChat(thread.id, title)) }} /></Row>}
+        <Row title={uiText('assistant.permissions.heading')}><api.ui.AccessControl variant="field" onChange={() => { void action(() => store.reloadConfig()) }} /></Row>
+        <Row title={uiText('assistant.surface.pinned')}><Toggle checked={thread.pinned === true} label={uiText('assistant.surface.pinned')} onChange={pinned => { setThread({ ...thread, pinned }); void action(() => store.setPinned(thread.id, pinned)) }} /></Row>
+      </div>
+      <DetailSection id="behavior" embedded={embedded} open title={words('behavior')}>
         <Row title={words('defaultModel')}><Select ariaLabel={words('defaultModel')} value={modelValue(thread.model)} options={modelOptions(choices.value?.connections ?? [], modelValue(thread.model))} onChange={value => { void action(async () => { const model = parseModelValue(value, choices.value?.connections ?? []); if (value && !model) return; const result = await updateConversation(api, thread.id, { model: model ?? null }); setThread(result.value) }) }} /></Row>
         <Row title={words('defaultProfileId')}><Select ariaLabel={words('defaultProfileId')} value={thread.profileId ?? ''} options={profileOptions(choices.value?.profiles ?? [], thread.profileId ?? '')} onChange={profileId => { void action(async () => { const result = await updateConversation(api, thread.id, { profileId }); setThread(result.value) }) }} /></Row>
         <Row title={words('attachmentParser')}><Select ariaLabel={words('attachmentParser')} value={thread.attachmentParser ?? ''} options={[...modelOptions(choices.value?.connections ?? [], thread.attachmentParser ?? ''), ...(!thread.attachmentParser || thread.attachmentParser !== 'markitdown' ? [{ value: 'markitdown', label: 'MarkItDown' }] : [])]} onChange={attachmentParser => { void action(async () => { const result = await updateConversation(api, thread.id, { attachmentParser }); setThread(result.value) }) }} /></Row>
-      </PropertySection>
-      <PropertySection title={words('instructions')}>{thread.instructionsPath ? <ContextInstructions scope="conversation" id={thread.id} /> : <p className="settings-description">{words('unsavedInstructions')}</p>}</PropertySection>
-      {channel && <PropertySection title={words('connectionDefaults')}>
+      </DetailSection>
+      <DetailSection id="instructions" embedded={embedded} title={words('instructions')}>{thread.instructionsPath ? <ContextInstructions scope="conversation" id={thread.id} /> : <p className="settings-description">{words('unsavedInstructions')}</p>}</DetailSection>
+      {channel && <DetailSection id="connection" embedded={embedded} title={words('connectionDefaults')}>
         <p className="settings-description">{channel.displayName}</p>
         <Row title={words('defaultProfileId')}><Select ariaLabel={words('connectionPersonality')} value={channel.defaultProfile ?? ''} options={profileOptions(choices.value?.profiles ?? [], channel.defaultProfile ?? '')} onChange={value => { void action(async () => { const result = await api.channels.setConfig(channel.id, { defaultProfile: value || null }, channel.configurationRevisions); if (!result.ok) throw new Error(result.error) }) }} /></Row>
         <Row title={words('defaultModel')}><Select ariaLabel={words('connectionModel')} value={modelValue(channel.defaultRouting?.default)} options={modelOptions(choices.value?.connections ?? [], modelValue(channel.defaultRouting?.default))} onChange={value => { void action(async () => { const model = parseModelValue(value, choices.value?.connections ?? []); if (value && !model) return; const result = await api.channels.setConfig(channel.id, { defaultRouting: model ? { ...(channel.defaultRouting ?? { auto: false, rules: [] }), default: model } : null }, channel.configurationRevisions); if (!result.ok) throw new Error(result.error) }) }} /></Row>
         <ContextInstructions scope="channel" id={channel.id} />
-      </PropertySection>}
-      <PropertySection title={words('attachmentDefaults')}><AttachmentFolder compact /></PropertySection>
-      <Row title=""><RowControl>{confirmDelete ? <><Button variant="danger" onClick={() => { void action(async () => { await changeConversation(api, thread.id, 'delete-chat'); onBack() }) }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{uiText('auto.c9f2829e382c')}</span></Button><Button variant="ghost" onClick={() => setConfirmDelete(false)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><X />{uiText('auto.77dfd2135f4d')}</span></Button></> : <Button variant="ghost" onClick={() => setConfirmDelete(true)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{uiText('auto.db9121e79c1c')}</span></Button>}</RowControl></Row>
+      </DetailSection>}
+      <DetailSection id="attachments" embedded={embedded} title={words('attachmentDefaults')}><AttachmentFolder compact /></DetailSection>
     </>}
   </>
 }
@@ -182,7 +208,7 @@ const ProjectForm: FC<{ context: ProjectContext; pending: boolean; perform(metho
       {context.roots.map(root => <div className="assistant-project-folder" key={root.id}><FolderOpen /><div><strong>{root.name}</strong><span>{root.path}</span></div><button type="button" className="assistant-iconbtn" disabled={pending} aria-label={`${uiText('assistant.project.removeFolder')}: ${root.name}`} title={uiText('assistant.project.removeFolder')} onClick={() => void perform('removeFolder', { rootId: root.id })}><X /></button></div>)}
     </section>
     <section className="assistant-project-section">
-      <div className="assistant-project-section-head"><LuBot /><h4>{uiText('assistant.configuration.note.project')}</h4></div>
+      <div className="assistant-project-section-head"><LuScrollText /><h4>{uiText('assistant.configuration.note.project')}</h4></div>
       <p className="settings-description">{uiText('assistant.project.instructionHelp')}</p>
       <textarea className="assistant-instruction-text" aria-label={uiText('assistant.configuration.note.project')} placeholder={uiText('assistant.project.instructionPlaceholder')} value={instructions} disabled={pending} onChange={event => { setInstructions(event.target.value); edit() }} />
     </section>
@@ -254,23 +280,27 @@ const ConnectionDetail: FC<{ channel: ChannelInfo; onBack(): void; onChanged(): 
   }
   const fields: Array<{ key: 'token' | 'verifyToken' | 'appSecret'; label: string }> = channel.type === 'whatsapp' ? [{ key: 'token', label: uiText('auto.f69d5c7e6ea9') }, { key: 'verifyToken', label: uiText('auto.f952bc03ff37') }, { key: 'appSecret', label: uiText('auto.b2bd6aa20a30') }] : [{ key: 'token', label: uiText('auto.617a9b4cdbe6') }]
   return <><CrumbBand backTo={channel.type === 'telegram' ? 'Telegram' : 'WhatsApp'} current={channel.displayName} onBack={onBack} />
+    <Section title={words('status')}>
+      <SettingsRow title={<span className="assistant-connection-state"><span className={`assistant-connection-indicator${channel.connected ? ' is-connected' : ''}`} />{channel.connected ? uiText('assistant.configuration.connected') : uiText('assistant.configuration.disconnected')}</span>} description={words('statusHelp')}><Button disabled={pending} onClick={() => void run(() => channel.running ? api.channels.stop(channel.id, channel.configurationRevisions) : api.channels.start(channel.id, channel.configurationRevisions))}>{channel.running ? uiText('auto.9e253470c876') : uiText('auto.952f375412e8')}</Button></SettingsRow>
+    </Section>
     <Section title={words('connection')}>
-      <SettingsRow title={words('channelId')} description={channel.id} />
       <SettingsRow title={words('name')}>{field('name', words('name'))}</SettingsRow>
       <SettingsRow title={words('allowFrom')} description={words('allowFromHelp')}>{field('allowFrom', words('allowFrom'))}</SettingsRow>
       {channel.type === 'whatsapp' && (['phoneNumberId', 'graphVersion', 'webhookPort', 'publicCallbackUrl'] as const).map(key => <SettingsRow key={key} title={words(key)}>{field(key, words(key))}</SettingsRow>)}
+      <SettingsRow title={words('channelId')}><span className="assistant-readonly-value">{channel.id}</span></SettingsRow>
     </Section>
-    <h4 className="settings-label">{words('credentials')}</h4>
-    {fields.map(field => <SettingsRow key={field.key} title={field.label} description={uiText('assistant.configuration.credentials')}><RowControl><TextField type="password" value={secrets[field.key] ?? ''} ariaLabel={field.label} disabled={pending} onChange={value => { setSecrets(current => ({ ...current, [field.key]: value })); setSaved(false) }} /></RowControl></SettingsRow>)}
-
-    <SettingsRow title={channel.connected ? uiText('assistant.configuration.connected') : uiText('assistant.configuration.disconnected')}><RowControl><Button disabled={pending} onClick={() => void run(() => channel.running ? api.channels.stop(channel.id, channel.configurationRevisions) : api.channels.start(channel.id, channel.configurationRevisions))}>{channel.running ? uiText('auto.9e253470c876') : uiText('auto.952f375412e8')}</Button>{confirmDelete ? <><Button variant="danger" disabled={pending} onClick={() => void run(async () => { const result = await api.channels.remove(channel.id, draftRevision); if (result.ok) onBack(); return result })}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{uiText('auto.2a8865aab33b')}</span></Button><Button variant="ghost" onClick={() => setConfirmDelete(false)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><X />{uiText('auto.77dfd2135f4d')}</span></Button></> : <Button variant="ghost" onClick={() => setConfirmDelete(true)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{uiText('auto.e963907dac5c')}</span></Button>}</RowControl></SettingsRow>
+    <Section title={words('credentials')} description={uiText('assistant.configuration.credentials')}>
+      {fields.map(field => <SettingsRow key={field.key} title={field.label}><RowControl><TextField type="password" value={secrets[field.key] ?? ''} ariaLabel={field.label} disabled={pending} onChange={value => { setSecrets(current => ({ ...current, [field.key]: value })); setSaved(false) }} /></RowControl></SettingsRow>)}
+    </Section>
     <div className="assistant-connection-footer">
       <button type="button" className="assistant-connection-save" disabled={pending || (!dirty && !Object.values(secrets).some(Boolean))} onClick={() => void save()}>{pending ? words('saving') : uiText('auto.efc007a393f6')}</button>
       {saved && <span className="assistant-connection-saved" role="status">{uiText('auto.f133b2924e9e')}</span>}
       {channel.configurationApplication && <p className="assistant-connection-error" role="status">{channel.configurationApplication.reason}</p>}
       {(error || channel.error) && <p className="assistant-connection-error" role="alert">{cleanErrorMessage(error || channel.error || '')}</p>}
     </div>
-
+    <Section>
+      <SettingsRow title={words('removeConnection')} description={words('removeConnectionHelp')}><RowControl>{confirmDelete ? <><Button variant="danger" disabled={pending} onClick={() => void run(async () => { const result = await api.channels.remove(channel.id, draftRevision); if (result.ok) onBack(); return result })}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{uiText('auto.2a8865aab33b')}</span></Button><Button variant="ghost" onClick={() => setConfirmDelete(false)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><X />{uiText('auto.77dfd2135f4d')}</span></Button></> : <Button variant="ghost" onClick={() => setConfirmDelete(true)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{uiText('auto.e963907dac5c')}</span></Button>}</RowControl></SettingsRow>
+    </Section>
   </>
 }
 
@@ -288,14 +318,88 @@ const ChannelPane: FC<{ type: 'telegram' | 'whatsapp' }> = ({ type }) => {
   const list = channels.filter(channel => channel.type === type), current = list.find(channel => channel.id === selected), label = type === 'telegram' ? 'Telegram' : 'WhatsApp'
   if (current) return <ConnectionDetail key={current.id} channel={current} onBack={() => setSelected(null)} onChanged={refresh} />
   const add = async () => { if (adding) return; setAdding(true); try { const result = await api.channels.add(type, `${label} ${list.length + 1}`, configurationRevisions); if (!result.ok) throw new Error(result.error); await refresh(); if (result.data?.id) setSelected(result.data.id) } catch (error) { setError(String(error)) } finally { setAdding(false) } }
-  return <>{error && <ErrorNotice error={error} />}<ListPage title={uiText('auto.8f3509b64e0e')} addLabel={uiText('assistant.configuration.addConnection')} onAdd={() => void add()}><Status loading={!loaded && !error} pending={adding} />{loaded && !list.length && <p className="assistant-empty">{uiText('auto.032029fdbd4e')}</p>}{list.map(channel => <ListRow key={channel.id} glyph={type === 'telegram' ? <Telegram /> : <WhatsApp />} name={channel.displayName} sub={channel.connected ? uiText('assistant.configuration.connected') : uiText('assistant.configuration.disconnected')} onOpen={() => setSelected(channel.id)} />)}</ListPage></>
+  return <>{error && <ErrorNotice error={error} />}
+    <ListPage title={uiText('auto.8f3509b64e0e')} addLabel={uiText('assistant.configuration.addConnection')} onAdd={() => void add()}><Status loading={!loaded && !error} pending={adding} />{loaded && !list.length && <p className="assistant-empty">{uiText('auto.032029fdbd4e')}</p>}{list.map(channel => <ListRow key={channel.id} glyph={type === 'telegram' ? <Telegram /> : <WhatsApp />} name={channel.displayName} sub={channel.connected ? uiText('assistant.configuration.connected') : uiText('assistant.configuration.disconnected')} onOpen={() => setSelected(channel.id)} />)}</ListPage>
+    <Section title={words('sidebar')}><ChannelVisibility type={type} /></Section>
+  </>
+}
+
+const PersonalitiesPane: FC = () => {
+  const read = React.useCallback(async () => { const result = await api.assistant.listPersonalities(); if (!result.ok) throw new Error(result.error); return result.data?.personalities ?? [] }, [])
+  const state = useSettingsResource(read), prefs = useMarkdownSettings()
+  const [selected, setSelected] = React.useState<string>(), [creating, setCreating] = React.useState(false), [name, setName] = React.useState(''), [removing, setRemoving] = React.useState(false)
+  const checked = async (work: Promise<{ ok: boolean; error?: string }>) => { const result = await work; if (!result.ok) throw new Error(result.error) }
+  const defaultId = prefs.settings?.defaultProfileId || 'default', current = state.value?.find(profile => profile.id === selected)
+  const create = () => state.save(async () => {
+    const config = await api.assistant.getConfig(); if (!config.ok || !config.data) throw new Error(config.error)
+    const id = `profile-${crypto.randomUUID()}`
+    await checked(api.assistant.savePersonality({ id, configurationRevision: 0, name: name.trim(), isDefault: false, instructions: '', routing: config.data.routing }))
+    setCreating(false); setName(''); setSelected(id)
+  })
+  if (current) return <>
+    <CrumbBand backTo={words('personalities')} current={current.name} onBack={() => { setSelected(undefined); setRemoving(false) }} />
+    <Status error={state.error || prefs.error} />
+    <Section title={words('personality')}>
+      <SettingsRow title={words('name')}><SavedText label={words('name')} value={current.name} disabled={state.pending} onSave={next => next.trim() ? state.save(() => checked(api.assistant.savePersonality({ ...current, name: next.trim() }))) : Promise.resolve(false)} /></SettingsRow>
+      <SettingsRow title={words('instructions')} description={current.instructionsPath || words('personalityInstructionsHelp')}><Button variant="ghost" disabled={!current.instructionsPath} {...(current.instructionsPath ? fileOpenHandlers(current.instructionsPath) : {})}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{words('openNote')}</span></Button></SettingsRow>
+      <SettingsRow title={words('useForNewChats')} description={words('useForNewChatsHelp')}><Toggle label={words('useForNewChats')} checked={defaultId === current.id} disabled={prefs.pending || !prefs.settings || (defaultId === current.id && current.id === 'default')} onChange={on => { void prefs.set('defaultProfileId', on ? current.id : 'default') }} /></SettingsRow>
+    </Section>
+    {current.id !== 'default' && <Section>
+      <SettingsRow title={words('deletePersonality')} description={words('deletePersonalityHelp')}><RowControl>{removing ? <><Button variant="danger" disabled={state.pending} onClick={() => { void (async () => { if (defaultId === current.id) await prefs.set('defaultProfileId', 'default'); if (await state.save(() => checked(api.assistant.deletePersonality(current.id, current.configurationRevision)))) { setRemoving(false); setSelected(undefined) } })() }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{words('delete')}</span></Button><Button variant="ghost" onClick={() => setRemoving(false)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><X />{words('cancel')}</span></Button></> : <Button variant="ghost" onClick={() => setRemoving(true)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Trash />{words('delete')}</span></Button>}</RowControl></SettingsRow>
+    </Section>}
+  </>
+  return <>{(state.error || prefs.error) && <ErrorNotice error={state.error || prefs.error} />}
+    <ListPage title={words('personalities')} addLabel={words('addPersonality')} onAdd={() => setCreating(true)}>
+      <p className="settings-description assistant-list-note">{words('personalitiesHelp')}</p>
+      <Status loading={!state.value && !state.error} />
+      {state.value?.map(profile => <ListRow key={profile.id} glyph={<LuSparkles />} name={profile.name} sub={profile.id === defaultId ? words('usedForNewChats') : words(profile.id === 'default' ? 'builtInPersonality' : 'customPersonality')} onOpen={() => setSelected(profile.id)} />)}
+    </ListPage>
+    {creating && <api.ui.Modal title={words('addPersonality')} size="small" onClose={() => { if (!state.pending) { setCreating(false); setName('') } }} footer={<Button disabled={state.pending || !name.trim()} onClick={() => void create()}>{words('createInstruction')}</Button>}>
+      <div className="assistant-instruction-label assistant-instruction-name">{words('name')}<TextField ariaLabel={words('name')} value={name} disabled={state.pending} onChange={setName} /></div>
+    </api.ui.Modal>}
+  </>
+}
+
+/** Settings → Assistant: every area as one row with its current state, so the whole setup reads at a glance. */
+const Overview: FC = () => {
+  const prefs = useMarkdownSettings(), choices = useChoices(), speech = useSpeechSettings()
+  const [notes, setNotes] = React.useState<ConfigurationNote[]>(), [projects, setProjects] = React.useState<AssistantProject[]>(), [channels, setChannels] = React.useState<ChannelInfo[]>()
+  React.useEffect(() => {
+    let live = true
+    const readNotes = coalesced(async () => { const status = await api.backend.call<ConfigurationStatus>('configuration.status', { scope: 'instructions' }); if (live) setNotes(status.notes) })
+    const readProjects = coalesced(async () => { const list = await api.backend.call<AssistantProject[]>('projects.request', { method: 'list' }); if (live) setProjects(list) })
+    const readChannels = coalesced(async () => { const result = await api.channels.list(); if (live && result.ok) setChannels(result.data?.channels ?? []) })
+    void readNotes(); void readProjects(); void readChannels()
+    const offs = [api.backend.on('configuration.changed', () => { void readNotes() }), api.backend.on('projects.changed', () => { void readProjects() }), api.backend.on('channels.changed', () => { void readChannels() }), api.data.files.onChanged(path => { if (path.endsWith('.md')) { void readNotes(); void readProjects(); void readChannels() } })]
+    return () => { live = false; for (const off of offs) off() }
+  }, [])
+  const settings = prefs.settings, profiles = choices.value?.profiles, open = (section: string) => () => api.workspace.openSettings(`plugin:assistant#${section}`)
+  const model = settings && (settings.defaultModel ? modelOptions(choices.value?.connections ?? [], settings.defaultModel).find(option => option.value === settings.defaultModel)?.label ?? settings.defaultModel : uiText('assistant.settings.automatic'))
+  const personality = settings && (profiles?.find(profile => profile.id === (settings.defaultProfileId || 'default'))?.name ?? settings.defaultProfileId)
+  const channel = (type: 'telegram' | 'whatsapp') => {
+    if (!channels) return undefined
+    const list = channels.filter(item => item.type === type), hidden = settings && !settings[type === 'telegram' ? 'showTelegram' : 'showWhatsApp']
+    return [list.length ? uiText('assistant.preferences.summaryConnections', { connected: list.filter(item => item.connected).length, count: list.length }) : words('noConnections'), ...(hidden ? [words('hiddenInSidebar')] : [])].join(' · ')
+  }
+  const builtIn = notes?.filter(note => note.group === 'instructions' && !isDropIn(note)).length, extra = notes?.filter(isDropIn).length
+  return <>
+    <Status error={prefs.error || choices.error || speech.error} />
+    <ListPage title={words('conversations')}>
+      <ListRow glyph={<Chat />} name={uiText('plugin.assistant.section.chat')} sub={settings ? uiText('assistant.preferences.summaryChat', { model: model ?? '', personality: personality ?? '' }) : words('chatSummaryFallback')} onOpen={open('chat')} />
+      <ListRow glyph={<LuSparkles />} name={words('personalities')} sub={profiles?.length ? profiles.map(profile => profile.name).join(', ') : uiText('assistant.settings.personalitiesDescription')} onOpen={open('personalities')} />
+      <ListRow glyph={<FolderOpen />} name={words('instructions')} sub={notes ? uiText('assistant.preferences.summaryInstructions', { builtIn: builtIn ?? 0, extra: extra ?? 0 }) : uiText('assistant.instructions.description')} onOpen={open('instructions')} />
+      <ListRow glyph={<Folder />} name={uiText('assistant.project.projects')} sub={projects?.length ? projects.map(project => project.name).join(', ') : projects ? uiText('assistant.settings.noProjects') : uiText('assistant.settings.projectsDescription')} onOpen={open('projects')} />
+    </ListPage>
+    <ListPage title={words('voiceAndChannels')}>
+      <ListRow glyph={<RiVoiceAiFill />} name={words('voiceProvider')} sub={speech.speech ? `${speechProviderLabel(speech.speech.provider)} · ${words(speech.speech.liveMode)}` : uiText('assistant.instructions.voiceDescription')} onOpen={open('voice')} />
+      <ListRow glyph={<Telegram />} name="Telegram" sub={channel('telegram') ?? words('channelSummaryFallback')} onOpen={open('telegram')} />
+      <ListRow glyph={<WhatsApp />} name="WhatsApp" sub={channel('whatsapp') ?? words('channelSummaryFallback')} onOpen={open('whatsapp')} />
+    </ListPage>
+    <Section title={words('data')}><Storage /></Section>
+  </>
 }
 
 export const Settings: FC<{ section?: string }> = ({ section }) => {
   if (section === 'evaluations') return <div className="assistant-settings"><AiHarnessesSection /></div>
-  return <div className="assistant-settings">{section === 'projects' ? <ProjectsPane /> : section === 'telegram' || section === 'whatsapp' ? <ChannelPane type={section} /> : section === 'instructions' ? <InstructionsPane /> : section === 'voice' ? <SpeechPreferences /> : section === 'chat' ? <ChatPreferences /> : <>
-    <Section title={words('channels')}><ChannelVisibility /></Section>
-    <ListPage title={words('customize')}><ListRow glyph={<FolderOpen />} name={words('instructions')} sub={uiText('assistant.instructions.description')} onOpen={() => api.workspace.openSettings('plugin:assistant#instructions')} /><ListRow glyph={<RiVoiceAiFill />} name={words('voiceProvider')} sub={uiText('assistant.instructions.voiceDescription')} onOpen={() => api.workspace.openSettings('plugin:assistant#voice')} /></ListPage>
-    <Personalities /><Storage />
-  </>}</div>
+  return <div className="assistant-settings">{section === 'projects' ? <ProjectsPane /> : section === 'telegram' || section === 'whatsapp' ? <ChannelPane type={section} /> : section === 'instructions' ? <InstructionsPane /> : section === 'voice' ? <SpeechPreferences /> : section === 'chat' ? <ChatPreferences /> : section === 'personalities' ? <PersonalitiesPane /> : <Overview />}</div>
 }
