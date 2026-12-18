@@ -26,15 +26,20 @@ type Signal = (content: MessageContent) => Promise<unknown>
  * provider's typing indicator while it runs and sends the opening line as its own message as soon as the model has
  * written it, before the first tool runs. The final answer, with its summary, is still delivered at the end.
  */
-export function channelPresence(input: { runId: string; destination: MessageDestination; messageId?: string; send: Send; signal: Signal }) {
-  const { destination } = input
+export function channelPresence(input: { runId: string; destination: MessageDestination; messageId?: string; send: Send; signal: Signal; cancellation: AbortSignal }) {
+  const { destination, cancellation } = input
   let opened = false, stopped = false
   const typing = () => {
-    if (stopped || (destination.kind === 'whatsapp' && !input.messageId)) return
+    if (stopped || cancellation.aborted || (destination.kind === 'whatsapp' && !input.messageId)) return
     void input.signal({ type: 'activity', action: 'typing', ...(input.messageId && destination.kind === 'whatsapp' ? { messageId: input.messageId } : {}) }).catch(() => undefined)
   }
   typing()
+  // valley-plugin: interval while one channel turn runs; stop() clears it when the turn ends, fails, is stopped or times out
   const timer = setInterval(typing, destination.kind === 'whatsapp' ? 20000 : 4500)
+  // A stopped or timed-out turn can still be waiting on a runtime that ignores cancellation; the indicator ends with the turn, not with that wait.
+  const stop = () => { stopped = true; clearInterval(timer); cancellation.removeEventListener('abort', stop) }
+  cancellation.addEventListener('abort', stop, { once: true })
+  if (cancellation.aborted) stop()
   return {
     async open(text: string | undefined) {
       if (opened || stopped) return
@@ -42,6 +47,6 @@ export function channelPresence(input: { runId: string; destination: MessageDest
       const line = text?.trim() || openingFallback
       await input.send({ id: `opening:${input.runId}`, conversationId: destination.conversationId, destination, content: { type: 'text', text: line } })
     },
-    stop() { stopped = true; clearInterval(timer) }
+    stop
   }
 }

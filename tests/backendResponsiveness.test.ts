@@ -437,6 +437,20 @@ describe('reply shape on every surface', () => {
     expect(channelFixture.activity.mock.calls[0][1]).toEqual({ type: 'activity', action: 'typing', messageId: 'wamid.fern' })
     expect(sent.filter(content => content.type === 'text').map(content => content.text)).toEqual(['Working on it.', 'Paused. Summary: playback is paused.'])
   })
+  it('stops the Telegram typing indicator when a turn times out while its runtime ignores cancellation', async () => {
+    vi.useFakeTimers()
+    const test = createBackendChannelFixture()
+    const chat = { ...thread(), id: 'telegram-stuck', source: 'telegram', channelId: 'telegram-channel', chatRef: '42' } as AiChatThread
+    channelFixture.infer.mockImplementationOnce(() => new Promise<void>(() => {}))
+    await test.runtime.submit({ id: 'stuck-turn', conversationId: chat.id, text: 'Play Fern Song', thread: chat })
+    const failed = expect(test.runtime.coordinator.waitForTurn(chat.id, 'stuck-turn')).rejects.toThrow('10 seconds')
+    await vi.advanceTimersByTimeAsync(10000)
+    await failed
+    const typed = channelFixture.activity.mock.calls.length
+    expect(typed).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(channelFixture.activity.mock.calls.length).toBe(typed)
+  })
   it('opens an in-app turn that goes straight to a tool with the same fallback line', async () => {
     const test = createBackendChannelFixture(), chat = thread()
     channelFixture.infer.mockImplementationOnce(async (_input, _context, hooks: RuntimeHooks) => {
