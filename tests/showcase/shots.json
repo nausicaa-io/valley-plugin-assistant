@@ -1,0 +1,92 @@
+{
+  "realm": "preview",
+  "viewport": {
+    "width": 1600,
+    "height": 1000,
+    "deviceScaleFactor": 1
+  },
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "shots": [
+    {
+      "name": "chat",
+      "alt": "A chat in the Harbor booking app project: Assistant read three research notes, wrote a meeting note and lists the fixes in a table, with the steps folded under Worked for 28s",
+      "steps": [
+        "key:Escape",
+        "cmd:assistant:open-chat|{\"id\":\"chat-kiosk-fixes\"}",
+        "side:assistant",
+        "close:left",
+        "wait:1500",
+        "tryclick:assistant|[data-view=\"chat\"]",
+        "wait:2000",
+        "blur:assistant",
+        "wait:500"
+      ]
+    },
+    {
+      "name": "work",
+      "alt": "The work of a turn unfolded: Assistant read the release plan, ran the To-Do list command and searched the realm before naming the two tasks that block Release 2.0",
+      "steps": [
+        "key:Escape",
+        "cmd:assistant:open-chat|{\"id\":\"chat-release-blockers\"}",
+        "side:assistant",
+        "close:left",
+        "wait:1500",
+        "tryclick:assistant|[data-view=\"chat\"]",
+        "wait:2000",
+        "aeval:(()=>{const s=[...document.querySelectorAll('.assistant-activity-group > summary')][0];if(!s)return null;if(!s.parentElement.open)s.click();return s.textContent})()",
+        "wait:1500",
+        "blur:assistant",
+        "wait:500"
+      ]
+    },
+    {
+      "name": "trajectory",
+      "alt": "The Trajectory view of a turn: a timeline of input, model and tool steps, every step as a row, and the step inspector with timing, calls and token share",
+      "steps": [
+        "key:Escape",
+        "cmd:assistant:open-chat|{\"id\":\"chat-kiosk-fixes\"}",
+        "close:",
+        "wait:1500",
+        "click:assistant|[data-view=\"trajectory\"]",
+        "wait:2500",
+        "aeval:(()=>{const e=[...document.querySelectorAll('.assistant-trajectory-row')].find(e=>e.getAttribute('aria-label')==='Tool: write_note');if(!e)return null;e.click();return true})()",
+        "wait:2500",
+        "drag:.right-sidebar-resizer|1180",
+        "wait:1500",
+        "blur:assistant",
+        "wait:500"
+      ]
+    },
+    {
+      "name": "sidebar",
+      "alt": "Assistant in the right sidebar next to the meeting note it wrote, drafting a short message for the Harbor team",
+      "steps": [
+        "key:Escape",
+        "cmd:assistant:open-chat|{\"id\":\"chat-harbor-message\"}",
+        "wait:1500",
+        "tryclick:assistant|[data-view=\"chat\"]",
+        "wait:800",
+        "cmd:file:open|{\"path\":\"Meetings/Kiosk fixes for Thursday.md\"}",
+        "right:assistant",
+        "close:right",
+        "drag:.right-sidebar-resizer|1040",
+        "wait:2500",
+        "blur:assistant|right_sidebar",
+        "wait:500"
+      ]
+    },
+    {
+      "name": "settings",
+      "alt": "Assistant settings: chat defaults, personalities, instructions, projects, and the Telegram and WhatsApp channels",
+      "steps": [
+        "key:Escape",
+        "wait:800",
+        "trycmd:settings:open|{\"pageId\":\"plugin:assistant\"}",
+        "wait:4000"
+      ]
+    }
+  ]
+}
