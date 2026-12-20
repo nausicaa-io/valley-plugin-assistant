@@ -1,5 +1,7 @@
 # Assistant
 
+## An AI that works inside your realm
+
 Chat with an AI that reads and edits your realm: it works from your notes, shows every step it takes, and stays in reach in the sidebar, in projects, and on Telegram and WhatsApp.
 
 ![A chat in the Harbor booking app project: Assistant read three research notes, wrote a meeting note and lists the fixes in a table, with the steps folded under Worked for 28s](gallery/dark/chat.png)
