@@ -19,8 +19,9 @@ const records: TrajectoryRecord[] = [
 ]
 const stats: ConversationStatistics = { turns: 1, steps: 1, inputTokens: 1200, outputTokens: 80, totalTokens: 1280, tokensPerSecond: 40, turnUsage: [{ turnId: 'run-1', userMessageId: 'u1', steps: 1, inputTokens: 1200, outputTokens: 80, totalTokens: 1280 }], messageUsage: { u1: 1280 } }
 
-async function mount() {
+async function mount(ui: Record<string, unknown> = {}) {
   const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+  Object.assign(mock.api.ui, ui)
   mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow notes', createdAt: 1, updatedAt: 1, messages: [{ id: 'u1', role: 'user', content: 'List the meadow grasses', ts: 1 }, { id: 'a1', role: 'assistant', content: 'Meadow grasses listed.', ts: 2 }] })
   let ratings: Record<string, string> = { a1: 'down' }
   const original = mock.api.backend.call
@@ -87,6 +88,14 @@ it('shows the waiting line while Valley\'s window asks for this chat, from the s
   expect(view.queryByRole('button', { name: /always allow/i })).toBeNull()
   accept('IDLE', 1001)
   await waitFor(() => expect(waiting()).toHaveLength(0))
+})
+
+it('gives Valley\'s approval notice the conversation it sits in, so the notice shows that chat\'s approvals', async () => {
+  const GuardApproval = vi.fn((_props: { conversationId?: string }) => null)
+  const { Page } = await mount({ GuardApproval })
+  render(<Page navigation={{ setController: vi.fn() }} />)
+  await waitFor(() => expect(GuardApproval).toHaveBeenCalled())
+  expect(GuardApproval.mock.calls.at(-1)?.[0]).toMatchObject({ conversationId: 'meadow' })
 })
 
 it('rates the reply that ends a turn: up or down, exclusive, off on a second click, read back from the chat', async () => {

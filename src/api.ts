@@ -18,7 +18,7 @@ export type ValleyPluginApi = HostApi & {
   mcp?: AssistantMcpApi
   ai: HostApi['ai'] & AssistantAiExtras
   ui: HostApi['ui'] & {
-    GuardApproval?: import('react').ComponentType<{ onResolved?: (decision: 'allow' | 'disallow') => void }>
+    GuardApproval?: import('react').ComponentType<{ conversationId?: string; onResolved?: (decision: 'allow' | 'disallow') => void }>
   }
 }
 const configurations = new WeakMap<object, { ready(): Promise<void>; dispose(): void }>()

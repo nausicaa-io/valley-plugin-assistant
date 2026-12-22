@@ -1022,7 +1022,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
 
         {snap.stopped && !snap.activeBusy && stoppedWork < 0 && <div className="assistant-msg theirs" role="status"><div className="assistant-bubble assistant-stopped">{uiText('assistant.run.stopped')}</div></div>}
         {snap.sessionState === 'AWAITING_APPROVAL' && <div className="assistant-run-status" role="status"><Hand />{uiText('assistant.run.approval')}</div>}
-        {!readOnly && api.ui.GuardApproval && <api.ui.GuardApproval />}
+        {!readOnly && api.ui.GuardApproval && conversationId && <api.ui.GuardApproval conversationId={conversationId} />}
 
         {!readOnly && snap.active?.quiz && (
           <div className="assistant-quiz-choices">
