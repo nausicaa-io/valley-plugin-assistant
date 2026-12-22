@@ -16,8 +16,6 @@ export const MAX_PITCH = 12
 export const MIN_PITCH = 5
 const COLUMN_MARGIN = 24
 const MAX_COLUMN = 420
-const MARK_STEP = 24
-const MAX_MARKS = 2000
 /** Narrower message areas hide the navigator rather than cover text. */
 export const NAVIGATOR_MIN_WIDTH = 520
 const PREVIEW_GAP = 8
@@ -99,57 +97,83 @@ function keyboardFocus(element: HTMLElement): boolean {
   try { return element.matches(':focus-visible') } catch { return true }
 }
 
-function anchorsOf(content: HTMLElement): HTMLElement[] {
-  return [...content.querySelectorAll<HTMLElement>('[data-nav-turn]')].sort((a, b) => Number(a.dataset.navTurn) - Number(b.dataset.navTurn))
+/**
+ * Which user message the conversation shows. A host scroll panel moves the whole content document instead of scrolling
+ * inside it, so no scroll event reaches the plugin: observing the actual turn rows (`[data-nav-owner]` / `[data-nav-turn]`)
+ * with one IntersectionObserver tracks the active turn without injecting synthetic mark nodes or forcing layout on scroll.
+ */
+export function useReadingIndex(content: HTMLElement | null, count: number, atEnd: boolean): number {
+  const [observed, setObserved] = React.useState(0)
+  React.useEffect(() => {
+    const view = content?.ownerDocument.defaultView as (Window & typeof globalThis) | null | undefined
+    if (!content || !view?.IntersectionObserver || count < 2) return
+    const visible = new Map<Element, { turn: number; top: number; iTop: number; iBottom: number }>()
+    const pick = (): void => {
+      if (!visible.size) return
+      let minTop = Infinity
+      let maxBottom = -Infinity
+      for (const entry of visible.values()) {
+        if (entry.iTop < minTop) minTop = entry.iTop
+        if (entry.iBottom > maxBottom) maxBottom = entry.iBottom
+      }
+      const line = minTop + Math.min(120, Math.max(0, maxBottom - minTop) / 3)
+      let best = -1
+      let lowest = Infinity
+      for (const entry of visible.values()) {
+        if (entry.turn < lowest) lowest = entry.turn
+        if (entry.top <= line && entry.turn > best) best = entry.turn
+      }
+      const next = best >= 0 ? best : Number.isFinite(lowest) ? lowest : 0
+      setObserved(previous => previous === next ? previous : next)
+    }
+    const observer = new view.IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const element = entry.target as HTMLElement
+        const raw = element.dataset.navOwner ?? element.dataset.navTurn
+        const turn = Number(raw)
+        if (!Number.isFinite(turn)) continue
+        if (entry.isIntersecting) {
+          visible.set(element, {
+            turn,
+            top: entry.boundingClientRect.top,
+            iTop: entry.intersectionRect.top,
+            iBottom: entry.intersectionRect.bottom
+          })
+        } else {
+          visible.delete(element)
+        }
+      }
+      pick()
+    })
+    const tracked = new Set<Element>()
+    const syncTargets = (): void => {
+      const owners = content.querySelectorAll<HTMLElement>('[data-nav-owner]')
+      const targets = owners.length ? owners : content.querySelectorAll<HTMLElement>('[data-nav-turn]')
+      const present = new Set<Element>(targets)
+      for (const element of tracked) {
+        if (!present.has(element)) { observer.unobserve(element); visible.delete(element); tracked.delete(element) }
+      }
+      for (const element of present) {
+        if (!tracked.has(element)) { observer.observe(element); tracked.add(element) }
+      }
+    }
+    syncTargets()
+    const mutations = view.MutationObserver ? new view.MutationObserver(syncTargets) : null
+    mutations?.observe(content, { childList: true })
+    return () => { mutations?.disconnect(); observer.disconnect(); visible.clear(); tracked.clear() }
+  }, [content, count])
+  if (count <= 0) return -1
+  if (!content || atEnd) return atEnd ? count - 1 : 0
+  return Math.max(0, Math.min(count - 1, observed))
 }
 
 /**
- * Which user message the conversation shows. A host scroll panel moves the whole content document instead of scrolling
- * inside it, so no scroll event reaches the plugin: invisible marks down the content report through an intersection
- * observer which part is shown, as the Trajectory list does.
+ * Self-contained navigator that owns the IntersectionObserver reading index so scroll-driven turn changes
+ * re-render only the navigator rail, never the chat transcript or its Markdown widgets.
  */
-export function useReadingIndex(content: HTMLElement | null, count: number, atEnd: boolean): number {
-  const [visible, setVisible] = React.useState<{ top: number; bottom: number }>()
-  const [height, setHeight] = React.useState(0)
-  React.useEffect(() => {
-    const view = content?.ownerDocument.defaultView
-    if (!content || !view?.ResizeObserver) return
-    const observer = new view.ResizeObserver(() => setHeight(Math.round(content.scrollHeight)))
-    observer.observe(content)
-    setHeight(Math.round(content.scrollHeight))
-    return () => observer.disconnect()
-  }, [content])
-  React.useEffect(() => {
-    const view = content?.ownerDocument.defaultView
-    if (!content || !view?.IntersectionObserver || count < 2 || height <= 0) return
-    const step = Math.max(MARK_STEP, Math.ceil(height / MAX_MARKS))
-    const layer = content.ownerDocument.createElement('div')
-    layer.className = 'assistant-nav-marks'
-    layer.setAttribute('aria-hidden', 'true')
-    for (let top = 0; top < height; top += step) {
-      const mark = content.ownerDocument.createElement('span')
-      mark.style.top = `${top}px`
-      mark.dataset.top = String(top)
-      layer.appendChild(mark)
-    }
-    content.appendChild(layer)
-    const shown = new Set<number>()
-    const observer = new view.IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const top = Number((entry.target as HTMLElement).dataset.top)
-        if (entry.isIntersecting) shown.add(top); else shown.delete(top)
-      }
-      if (!shown.size) return
-      const next = { top: Math.min(...shown), bottom: Math.max(...shown) + step }
-      setVisible(previous => previous?.top === next.top && previous.bottom === next.bottom ? previous : next)
-    })
-    layer.querySelectorAll('span').forEach(mark => observer.observe(mark))
-    return () => { observer.disconnect(); layer.remove() }
-  }, [content, count, height])
-  if (!content) return atEnd ? count - 1 : 0
-  const base = content.getBoundingClientRect().top
-  const anchors = anchorsOf(content).map(anchor => anchor.getBoundingClientRect().top - base)
-  return readingIndex(anchors, visible, atEnd)
+export function LiveMessageNavigator(props: Omit<React.ComponentProps<typeof MessageNavigator>, 'active'> & { atEnd: boolean }): React.ReactElement | null {
+  const active = useReadingIndex(props.content ?? null, props.items.length, props.atEnd)
+  return <MessageNavigator {...props} active={active} />
 }
 
 /** Scrolls the conversation so the user message is at the top of the view; the host panel scrolls for the frame. */

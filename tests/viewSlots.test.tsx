@@ -521,16 +521,28 @@ describe('declared Assistant view slots', () => {
       const { style } = rules.find(rule => rule.selectorText === selector)!
       return Object.fromEntries(Array.from({ length: style.length }, (_, index) => [style[index], style.getPropertyValue(style[index]).trim()]))
     }
+    expect(declarations('.assistant-bubble')['white-space']).toBeUndefined()
     expect(declarations('.md-embedded.assistant-message-markdown :is(.md-note, .markdown-body)')).toEqual({
+      'white-space': 'normal',
       '--md-note-font': 'var(--markdown-font, var(--body-font))',
       '--md-note-size': 'var(--markdown-size, var(--text-font-size))',
-      '--md-note-line': 'var(--markdown-line-height, 1.65)',
-      '--md-block-gap': 'var(--markdown-paragraph-spacing, 1em)',
-      '--md-heading-gap': 'var(--markdown-heading-spacing, 1em)',
-      ...Object.fromEntries(['heading-spacing', 'h1-size', 'h2-size', 'h3-size', 'h4-size', 'h5-size', 'h6-size', 'mono-size', 'inline-code-size', 'table-size'].map(name => [`--markdown-${name}`, 'unset']))
+      '--md-note-line': 'var(--markdown-line-height, 1.55)',
+      '--md-block-gap': '0.7em',
+      '--md-heading-gap': '1.05em',
+      '--md-list-gap': '0.28em',
+      '--markdown-heading-spacing': '1.05em',
+      '--markdown-h1-size': '1.35em',
+      '--markdown-h2-size': '1.2em',
+      '--markdown-h3-size': '1.08em',
+      '--markdown-h4-size': '1em',
+      '--markdown-h5-size': '0.95em',
+      '--markdown-h6-size': '0.9em',
+      '--markdown-mono-size': 'unset',
+      '--markdown-inline-code-size': 'unset',
+      '--markdown-table-size': 'unset'
     })
-    expect(declarations('.md-embedded.assistant-message-markdown .md-reading')).toEqual({ 'font-family': 'var(--md-note-font)', 'font-size': 'var(--md-note-size)', 'line-height': 'var(--md-note-line)' })
-    expect(declarations('.assistant-bubble.assistant-streaming')).toEqual({ 'font-family': 'var(--markdown-font, var(--body-font))', 'font-size': 'var(--markdown-size, var(--text-font-size))', 'line-height': 'var(--markdown-line-height, 1.65)' })
+    expect(declarations('.md-embedded.assistant-message-markdown .md-reading')).toEqual({ 'font-family': 'var(--md-note-font)', 'font-size': 'var(--md-note-size)', 'line-height': 'var(--md-note-line)', 'white-space': 'normal' })
+    expect(declarations('.assistant-bubble.assistant-streaming')).toEqual({ 'white-space': 'pre-wrap', 'font-family': 'var(--markdown-font, var(--body-font))', 'font-size': 'var(--markdown-size, var(--text-font-size))', 'line-height': 'var(--markdown-line-height, 1.55)' })
     expect(rules.filter(rule => rule.selectorText.includes('.md-embedded')).every(rule => rule.selectorText.includes('.assistant-message-markdown'))).toBe(true)
   })
 

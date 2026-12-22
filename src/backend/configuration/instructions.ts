@@ -61,7 +61,8 @@ export async function compileInstructions(root: string, input: InstructionScope,
   const profileId = scope.profileId || settings.defaultProfileId || 'default'
   if (!/^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(profileId) || profileId.includes('..')) throw new Error('Invalid personality reference')
   if (!scope.channelReplacesPersonality) {
-    const { readPersonality } = await import('../store')
+    const { DEFAULT_PROFILE_ID, ensureDefaultPersonality, readPersonality } = await import('../store')
+    if (profileId === DEFAULT_PROFILE_ID) await ensureDefaultPersonality(root, api)
     if (!await readPersonality(root, profileId, api)) throw new Error(`Personality not found: ${profileId}`)
     roots.push(relativeAssistantNote(`personalities/${profileId}/instructions.md`))
   }

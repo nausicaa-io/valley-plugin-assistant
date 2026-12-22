@@ -4,7 +4,23 @@ import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
 import type { DriverResult } from '@valley/plugin-sdk/types'
 import type { ChannelsInfo, AiStreamEvent, ChannelMessage } from './types'
 import type { AiDriver, ChannelDriver, AiBalanceResult, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardOverridesResult, AiGuardResult, AiHarnessPackageResult, AiHarnessRunResult, AiHarnessRunsResult, AiHarnessesResult, AiMemoryResult, AiModelsResult, AiOllamaStatusResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, AiUsageResult, ChannelsResult } from './apiTypes'
-export type ValleyPluginApi = HostApi & { assistant: AiDriver; channels: ChannelDriver }
+export interface AssistantMcpApi {
+  request<T = unknown>(method: string, payload?: unknown): Promise<T>
+}
+export interface AssistantAiExtras {
+  balance?: (input: { provider: string; connectionId?: string }) => Promise<{ provider: string; balance: { available: number; currency: string; note?: string } | null }>
+  ollamaStatus?: (input?: { provider?: string; connectionId?: string }) => Promise<{ running: boolean; models?: Array<{ name: string; size?: number }> } | null>
+  subscriptions?: () => Promise<unknown>
+}
+export type ValleyPluginApi = HostApi & {
+  assistant: AiDriver
+  channels: ChannelDriver
+  mcp?: AssistantMcpApi
+  ai: HostApi['ai'] & AssistantAiExtras
+  ui: HostApi['ui'] & {
+    GuardApproval?: import('react').ComponentType<{ onResolved?: (decision: 'allow' | 'disallow') => void }>
+  }
+}
 const configurations = new WeakMap<object, { ready(): Promise<void>; dispose(): void }>()
 export function assistantConfigurationReady(api: ValleyPluginApi): Promise<void> { return configurations.get(api)?.ready() ?? Promise.resolve() }
 export function disposeAssistantConfiguration(api: ValleyPluginApi): void { configurations.get(api)?.dispose(); configurations.delete(api) }

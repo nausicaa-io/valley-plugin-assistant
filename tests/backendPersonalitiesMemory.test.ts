@@ -6,10 +6,13 @@ import { tmpdir } from 'os'
 
 
 
+import { compileInstructions } from '../src/backend/configuration/instructions'
+import { backendApi } from '../src/backend/runtime'
 import {
   appendMemory,
   clearChat,
   deletePersonality,
+  ensureScaffold,
   listPersonalities,
   readConfig,
   readMemory,
@@ -81,6 +84,17 @@ describe('personalities', () => {
     })
     await deletePersonality(root, 'default', (await readPersonality(root, 'default'))!.configurationRevision!)
     expect(await readPersonality(root, 'default')).not.toBeNull()
+  })
+
+  it('re-seeds the default personality if its file was removed after a prior revision', async () => {
+    await ensureScaffold(root)
+    const file = chorus('personalities', 'default', 'instructions.md')
+    expect(await exists(file)).toBe(true)
+    await fs.unlink(file)
+    expect(await exists(file)).toBe(false)
+    const bundle = await compileInstructions(root, { conversationId: 'chat-recover', mode: 'execute', context: 'REALM' }, backendApi())
+    expect(bundle.text).toContain('Default personality')
+    expect(await exists(file)).toBe(true)
   })
 })
 

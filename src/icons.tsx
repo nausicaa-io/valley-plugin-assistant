@@ -223,3 +223,30 @@ export const Database: FC<IconProps> = (p) => <Svg {...p}><ellipse cx="12" cy="5
 export const Gauge: FC<IconProps> = (p) => <Svg {...p}><path d="m12 14 4-4M3.3 19a10 10 0 1 1 17.4 0" /></Svg>
 export const ThumbUp: FC<IconProps> = (p) => <Svg {...p}><path d="M7 10v11" /><path className="assistant-thumb-fill" d="M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 8a2 2 0 0 1-1.9 1.4H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9Z" /></Svg>
 export const ThumbDown: FC<IconProps> = (p) => <Svg {...p}><path d="M17 14V3" /><path className="assistant-thumb-fill" d="M9 18.1 10 14H4.2a2 2 0 0 1-1.9-2.6l2.3-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.8a2 2 0 0 0-1.8 1.1L12 22a3.1 3.1 0 0 1-3-3.9Z" /></Svg>
+
+export const Plug: FC<IconProps> = (p) => (
+  <Svg {...p}>
+    <path d="M12 22v-5" />
+    <path d="M9 8V2" />
+    <path d="M15 8V2" />
+    <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+  </Svg>
+)
+
+export const BarChart: FC<IconProps> = (p) => (
+  <Svg {...p}>
+    <path d="M3 3v18h18" />
+    <path d="M18 17V9" />
+    <path d="M13 17V5" />
+    <path d="M8 17v-3" />
+  </Svg>
+)
+
+export const Coins: FC<IconProps> = (p) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M18.09 10.37A6 6 0 1 1 10.34 18" />
+    <path d="M7 6h1v4" />
+    <path d="m16.71 13.88.7.71-2.82 2.82" />
+  </Svg>
+)

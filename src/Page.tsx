@@ -47,7 +47,11 @@ import { useConversationStats } from './trajectory/client'
 import { messageTurnFor } from './trajectory/stats'
 import type { TrajectoryTurnUsage } from './trajectory/types'
 import { useMessageRatings, type MessageRating } from './ratings'
-import { MessageNavigator, NAVIGATOR_MIN_WIDTH, jumpToMessage, navigatorItems, useReadingIndex } from './MessageNavigator'
+import { LiveMessageNavigator, NAVIGATOR_MIN_WIDTH, jumpToMessage, navigatorItems } from './MessageNavigator'
+import { refreshUtilitySummary, setAssistantWorkspaceView, useUtilityState } from './workspaceView'
+import { McpView } from './views/McpView'
+import { UsageView } from './views/UsageView'
+import { BudgetView } from './views/BudgetView'
 
 /** Unsupported formats remain downloadable file attachments. */
 function attachmentKind(file: File): InboundAttachment['kind'] | null {
@@ -72,7 +76,7 @@ function fileToBase64(file: Blob): Promise<string> {
 
 type ApprovalAction = 'allow-once' | 'skip' | 'always-allow' | 'always-ask' | 'block'
 
-/** The Guard approval card — one prompt, the full button set (C4.4). */
+/** The Guard approval card — clean Allow / Disallow buttons (never biometrics or passwords). */
 const ApprovalCard: FC<{ request: PermissionRequest; onRespond: (a: ApprovalAction) => void }> = ({ request, onRespond }) => {
   const targetLabel = request.target.path ?? request.target.id ?? request.actionLabel
   let args = ''
@@ -87,20 +91,6 @@ const ApprovalCard: FC<{ request: PermissionRequest; onRespond: (a: ApprovalActi
         {uiText('auto.3ad0e3698278')}{' '}<code>{request.actionLabel}</code>
         {targetLabel !== request.actionLabel && <span className="assistant-approval-target"> · {targetLabel}</span>}?
       </div>
-      <div className="assistant-approval-actions">
-        <button className="assistant-btn" onClick={() => onRespond('allow-once')}>
-          <Check className="" /> {uiText('auto.c551e6cf17a5')}</button>
-        <button className="assistant-btn assistant-btn-ghost" onClick={() => onRespond('skip')}>
-          <X className="" /> {uiText('auto.3da474537ac3')}</button>
-        {request.canRememberApproval && (
-          <button className="assistant-btn assistant-btn-ghost" onClick={() => onRespond('always-allow')}>
-            {uiText('auto.611a1cce4ffe')}</button>
-        )}
-        <button className="assistant-btn assistant-btn-ghost" onClick={() => onRespond('always-ask')}>
-          {uiText('auto.065b047a8bc3')}</button>
-        <button className="assistant-btn assistant-btn-ghost assistant-btn-danger" onClick={() => onRespond('block')}>
-          {uiText('auto.08991ac33209')}</button>
-      </div>
       {(args && args !== '{}' && args !== 'undefined') && (
         <details className="assistant-approval-details">
           <summary>{uiText('auto.dc3decbb9384')}</summary>
@@ -108,6 +98,27 @@ const ApprovalCard: FC<{ request: PermissionRequest; onRespond: (a: ApprovalActi
           {request.diffPreview && <pre className="assistant-approval-args">{request.diffPreview}</pre>}
         </details>
       )}
+      <div className="assistant-approval-actions">
+        <div className="assistant-approval-primary">
+          <button type="button" className="assistant-btn" onClick={() => onRespond('allow-once')}>
+            <Check className="" /> {uiText('assistant.approval.allow')}
+          </button>
+          <button type="button" className="assistant-btn assistant-btn-ghost assistant-btn-danger" onClick={() => onRespond('skip')}>
+            <X className="" /> {uiText('assistant.approval.disallow')}
+          </button>
+        </div>
+        <div className="assistant-approval-secondary">
+          {request.canRememberApproval && (
+            <button type="button" className="assistant-approval-link" onClick={() => onRespond('always-allow')}>
+              {uiText('auto.611a1cce4ffe')}
+            </button>
+          )}
+          {request.canRememberApproval && <span className="assistant-approval-sep" aria-hidden="true">·</span>}
+          <button type="button" className="assistant-approval-link assistant-approval-link--danger" onClick={() => onRespond('block')}>
+            {uiText('auto.08991ac33209')}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -245,9 +256,9 @@ async function copyMessageText(content: string, owner: Document): Promise<boolea
   try { await owner.defaultView!.navigator.clipboard.writeText(content); return true } catch { return false }
 }
 
-const WorkDisclosure: FC<{ summary: React.ReactNode; children: React.ReactNode }> = ({ summary, children }) => {
+const WorkDisclosure: FC<{ summary: React.ReactNode; children: React.ReactNode; navOwner?: number }> = ({ summary, children, navOwner }) => {
   const [open, setOpen] = React.useState(false)
-  return <details className="assistant-activity-group" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="assistant-activity-group" data-nav-owner={navOwner} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{summary}</summary>
     {open && children}
   </details>
@@ -256,11 +267,28 @@ const WorkDisclosure: FC<{ summary: React.ReactNode; children: React.ReactNode }
 /** A sent message of plain lines (no block or inline Markdown that renders wider than its source), whose bubble can hug its text. */
 export const plainLines = (content: string): boolean => !/[`$|<]|!\[|\[\[|^\s*(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|-{3,}\s*$|={3,}\s*$)|^( {4}|\t)/m.test(content)
 
-const BubbleContent: FC<{ content: string; className?: string }> = ({ content, className }) => (
+const EMPTY_MARKDOWN_CONTEXT = Object.freeze({})
+
+// `React` is bound dynamically by `initRuntime(api)` at plugin registration time, so `React.memo` cannot run at module load.
+const memoCache = new WeakMap<object, { react: typeof React; wrapped: React.ComponentType<never> }>()
+function memoized<P extends object>(component: FC<P>): React.ComponentType<P> {
+  const cached = memoCache.get(component)
+  if (cached && cached.react === React) return cached.wrapped as unknown as React.ComponentType<P>
+  const wrapped = React.memo(component)
+  memoCache.set(component, { react: React, wrapped: wrapped as unknown as React.ComponentType<never> })
+  return wrapped
+}
+
+const BubbleContentInner: FC<{ content: string; className?: string }> = ({ content, className }) => (
   <div className="assistant-bubble-md">
-    <api.ui.MarkdownView value={content} context={{}} className={className} />
+    <api.ui.MarkdownView value={content} context={EMPTY_MARKDOWN_CONTEXT} className={className} />
   </div>
 )
+
+const BubbleContent: FC<{ content: string; className?: string }> = (props) => {
+  const Component = memoized(BubbleContentInner)
+  return <Component {...props} />
+}
 
 export { CHAT_TITLE_MAX } from './types'
 import { CHAT_TITLE_MAX, clampChatTitle } from './types'
@@ -344,7 +372,21 @@ const MessageMeta: FC<{ content: string; ts?: number; showTime: boolean; turn?: 
 }
 
 /** One message row: user / assistant text. */
-const MessageRow: FC<{ message: AiMessage; showMeta?: boolean; copyText?: string; showTime: boolean; turn?: TrajectoryTurnUsage; rating?: MessageRatingControl; navTurn?: number; renderIndex?: number; searchCurrent?: boolean }> = ({
+type MessageRowProps = {
+  message: AiMessage
+  showMeta?: boolean
+  copyText?: string
+  showTime: boolean
+  turn?: TrajectoryTurnUsage
+  ratingValue?: MessageRating
+  onRate?: (messageId: string, value: MessageRating | null) => void
+  navTurn?: number
+  navOwner?: number
+  renderIndex?: number
+  searchCurrent?: boolean
+}
+
+const MessageRow: FC<MessageRowProps> = ({
   renderIndex,
   searchCurrent,
   message,
@@ -352,18 +394,25 @@ const MessageRow: FC<{ message: AiMessage; showMeta?: boolean; copyText?: string
   copyText,
   showTime,
   turn,
-  rating,
-  navTurn
+  ratingValue,
+  onRate,
+  navTurn,
+  navOwner
 }) => {
+  const mine = message.role === 'user'
+  const rating = React.useMemo<MessageRatingControl | undefined>(
+    () => !mine && onRate && message.id ? { value: ratingValue, onRate: value => onRate(message.id!, value) } : undefined,
+    [mine, onRate, message.id, ratingValue]
+  )
   if (message.role === 'tool') return <ActivityBlock entries={[{ result: message }]} />
   if (message.role === 'system') return null
-  const mine = message.role === 'user'
   const content = message.displayContent ?? message.content
+  const Bubble = memoized(BubbleContentInner)
   return (
-    <div className={`assistant-msg ${mine ? 'mine' : 'theirs'}${searchCurrent ? ' is-search-current' : ''}`} data-nav-turn={navTurn} data-render-index={renderIndex}>
+    <div className={`assistant-msg ${mine ? 'mine' : 'theirs'}${searchCurrent ? ' is-search-current' : ''}`} data-nav-turn={navTurn} data-nav-owner={navOwner} data-render-index={renderIndex}>
       <MessageAttachments files={message.attachmentFiles} />
-      {content && (message.error ? <ErrorNotice error={content} /> : <div className={`assistant-bubble${mine && plainLines(content) ? ' is-fit' : ''}`}>{mine && plainLines(content) && <span className="assistant-bubble-sizer" aria-hidden="true">{content}</span>}<BubbleContent content={content} className="assistant-message-markdown" /></div>)}
-      {showMeta && <MessageMeta content={copyText ?? content} ts={message.ts} showTime={showTime} turn={mine ? undefined : turn} rating={mine ? undefined : rating} />}
+      {content && (message.error ? <ErrorNotice error={content} /> : <div className={`assistant-bubble${mine && plainLines(content) ? ' is-fit' : ''}`}>{mine && plainLines(content) && <span className="assistant-bubble-sizer" aria-hidden="true">{content}</span>}<Bubble content={content} className="assistant-message-markdown" /></div>)}
+      {showMeta && <MessageMeta content={copyText ?? content} ts={message.ts} showTime={showTime} turn={mine ? undefined : turn} rating={rating} />}
     </div>
   )
 }
@@ -631,7 +680,24 @@ const PaneTabs: FC<{ id: string; view: 'chat' | 'trajectory'; onChange(view: 'ch
   </div>
 }
 
-export const Page: FC<MainWorkspaceViewProps> = ({ navigation, instanceId }) => instanceId ? <PinnedChat id={instanceId} /> : <ChatView navigation={navigation} />
+export const Page: FC<MainWorkspaceViewProps> = ({ navigation, instanceId }) => {
+  const utility = useUtilityState()
+  const { store } = useAssistant()
+  if (instanceId) return <PinnedChat id={instanceId} />
+  if (utility.view === 'mcp') return <McpView />
+  if (utility.view === 'usage') {
+    return (
+      <UsageView
+        onOpenChat={(id) => {
+          setAssistantWorkspaceView('chat')
+          void store.openChat(id)
+        }}
+      />
+    )
+  }
+  if (utility.view === 'budget') return <BudgetView />
+  return <ChatView navigation={navigation} />
+}
 
 /**
  * A main tab pinned to one conversation (opened with ⌘-click). The store shows one conversation at a time and the tab makes
@@ -652,7 +718,11 @@ const PinnedChat: FC<{ id: string }> = ({ id }) => {
 
 export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; sidebar?: { onBack(): void; onProperties(): void }; instanceId?: string }> = ({ navigation, sidebar, instanceId }) => {
   const { store, snap } = useAssistant()
+  const utility = useUtilityState()
   const activity = useToolActivity(snap.active?.id)
+  React.useEffect(() => {
+    if (!snap.activeBusy) void refreshUtilitySummary(api)
+  }, [snap.activeBusy])
   React.useEffect(() => {
     if (!navigation) return
     navigation.setController({
@@ -693,10 +763,18 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const { ratings, rate } = useMessageRatings(conversationId && hasTurns ? conversationId : undefined)
   const messageIndex = React.useMemo(() => new Map(messages.map((message, index) => [message, index])), [messages])
   const navItems = React.useMemo(() => navigatorItems(messages), [messages])
-  const navTurns = React.useMemo(() => {
+  const { navTurns, navOwners } = React.useMemo(() => {
     const turns = new Map<number, number>()
-    renderItems.forEach((item, index) => { if (item.kind === 'message' && item.message.role === 'user') turns.set(index, turns.size) })
-    return turns
+    const owners = new Map<number, number>()
+    let currentTurn = -1
+    renderItems.forEach((item, index) => {
+      if (item.kind === 'message' && item.message.role === 'user') {
+        currentTurn += 1
+        turns.set(index, currentTurn)
+      }
+      if (currentTurn >= 0) owners.set(index, currentTurn)
+    })
+    return { navTurns: turns, navOwners: owners }
   }, [renderItems])
   const [messageContent, setMessageContent] = React.useState<HTMLDivElement | null>(null)
   const messagesRef = React.useRef<HTMLDivElement | null>(null)
@@ -749,8 +827,9 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     observer.observe(element)
     return () => observer.disconnect()
   }, [chatShown, conversationId])
-  const readingIndex = useReadingIndex(chatShown ? messageContent : null, navItems.length, !awayFromBottom)
   const navigatorShown = chatShown && navItems.length >= 2 && messagesArea.width >= NAVIGATOR_MIN_WIDTH
+  const handleAtEndChange = React.useCallback((atEnd: boolean) => setAwayFromBottom(!atEnd), [])
+  const handleNavigatorJump = React.useCallback((index: number) => { jumpToMessage(messageContent, index) }, [messageContent])
 
   const jumpToLatest = (): void => {
     requestScroll()
@@ -804,9 +883,10 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     }
   }, [attachFolder, draftId, setAttachments])
 
+  const budgetPaused = utility.budgetExceeded && utility.budgetBehavior === 'pause'
   const submit = (): void => {
     const text = draft.trim()
-    if ((!text && attachments.length === 0) || attaching) return
+    if ((!text && attachments.length === 0) || attaching || budgetPaused) return
     const atts = attachments
     setDraft('')
     setAttachments([])
@@ -897,6 +977,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     },
   }
 
+  const MemoMessageRow = memoized(MessageRow)
   const paneTabs = conversationId && hasTurns ? <PaneTabs id={paneId} view={paneView} onChange={showPane} /> : null
   return (
     <div className="assistant-page" aria-busy={!snap.ready}>
@@ -931,32 +1012,46 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         {...dragHandlers}
       >
       {paneView === 'trajectory' && conversationId ? <div className="assistant-trajectory-pane" id={`${paneId}-panel-trajectory`} role="tabpanel" aria-labelledby={`${paneId}-tab-trajectory`}><TrajectoryView conversationId={conversationId} onReveal={sidebar ? undefined : () => api.workspace.showProperties(instanceId, { segmentId: STEP_SEGMENT_ID })} /></div> : <div className="assistant-messages" ref={messagesRef} data-plugin-widget-layout="fill" {...(hasTurns ? { id: `${paneId}-panel-chat`, role: 'tabpanel', 'aria-labelledby': `${paneId}-tab-chat` } : {})}>
-      <api.ui.ScrollPanel fill followEnd scrollToEndKey={`${draftId}:${scrollRequest}`} onAtEndChange={atEnd => setAwayFromBottom(!atEnd)}>
-      <div className={`assistant-message-content${navItems.length >= 2 ? ' has-nav-marks' : ''}${navigatorShown ? ' has-navigator' : ''}`} ref={setMessageContent} {...dragHandlers}>
+      <api.ui.ScrollPanel fill followEnd scrollToEndKey={`${draftId}:${scrollRequest}`} onAtEndChange={handleAtEndChange}>
+      <div className={`assistant-message-content${navigatorShown ? ' has-navigator' : ''}`} ref={setMessageContent} {...dragHandlers}>
         {activity.error && <ErrorNotice error={activity.error} />}
         {snap.error && !messages.some(message => message.error && (message.content === snap.error || message.failure === snap.error)) && <ErrorNotice error={snap.error} />}
         {searchMarks.length > 0 && <div className="assistant-search-marks" aria-hidden="true">{searchMarks.map(mark => <span key={mark.key} className={`assistant-search-mark${mark.current ? ' is-current' : ''}`} style={{ left: mark.left, top: mark.top, width: mark.width, height: mark.height }} />)}</div>}
         {messages.length === 0 && !snap.streaming && !readOnly && (
           <div className="assistant-welcome">
             <h2>{uiText('assistant.welcome.prompt')}</h2>
+            {snap.config && !connections.some((c) => c.configured) && (
+              <div className="assistant-onboard">
+                <p>{uiText('assistant.utility.noProviderHint')}</p>
+                <button
+                  type="button"
+                  className="assistant-btn"
+                  onClick={() => api.workspace.openSettings('ai-providers')}
+                >
+                  {uiText('assistant.utility.openProviders')}
+                </button>
+              </div>
+            )}
           </div>
         )}
         {renderItems.map((item, i) =>
           item.kind === 'message' ? (
-            <MessageRow
+            <MemoMessageRow
               key={i}
               message={item.message}
               showMeta={item.message.role === 'user' || (turnCopy[i] != null && (!snap.activeBusy || i < renderItems.length - 1))}
               copyText={turnCopy[i]}
               showTime={showTimestamps}
               turn={turnCopy[i] != null ? messageTurnFor(stats, messages, messageIndex.get(item.message) ?? -1) : undefined}
-              rating={turnCopy[i] != null && item.message.id ? { value: ratings[item.message.id], onRate: value => rate(item.message.id!, value) } : undefined}
+              ratingValue={turnCopy[i] != null && item.message.id ? ratings[item.message.id] : undefined}
+              onRate={turnCopy[i] != null && item.message.id ? rate : undefined}
               navTurn={navTurns.get(i)}
+              navOwner={navOwners.get(i)}
               renderIndex={i}
               searchCurrent={searchItem === i}
             />
           ) : (
-            <WorkDisclosure key={i} summary={<><WorkDuration startedAt={item.startedAt} endedAt={item.endedAt} running={snap.activeBusy && !renderItems.slice(i + 1).some(next => next.kind === 'message' && next.message.role === 'user')} /><ChevronRight className="assistant-activity-caret" />{stoppedWork === i && <span className="assistant-work-stopped" role="status">{uiText('assistant.run.stopped')}</span>}</>}>
+            <WorkDisclosure key={i} navOwner={navOwners.get(i)} summary={<><WorkDuration startedAt={item.startedAt} endedAt={item.endedAt} running={snap.activeBusy && !renderItems.slice(i + 1).some(next => next.kind === 'message' && next.message.role === 'user')} /><ChevronRight className="assistant-activity-caret" />{stoppedWork === i && <span className="assistant-work-stopped" role="status">{uiText('assistant.run.stopped')}</span>}</>}>
               <api.ui.ScrollPanel maxHeight={340} bodyClassName="assistant-activity-group-body"><div tabIndex={0} role="region" aria-label={uiText('assistant.activity.timeline')}><ol className="assistant-work-timeline">{item.entries.map((entry, index) => <li key={entry.step ? `${entry.step.runId}:${entry.step.callId}` : index}>{entry.message
                 ? <div className="assistant-activity-commentary" key={index}><BubbleContent content={entry.message.displayContent ?? entry.message.content} /></div>
                 : entry.step && snap.active
@@ -980,6 +1075,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         {snap.pending && (
           <ApprovalCard request={snap.pending} onRespond={(a) => store.respond(snap.pending!.requestId, a)} />
         )}
+        {!readOnly && api.ui.GuardApproval && <api.ui.GuardApproval />}
 
         {!readOnly && snap.active?.quiz && (
           <div className="assistant-quiz-choices">
@@ -997,10 +1093,18 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         )}
       </div>
       </api.ui.ScrollPanel>
-      {navigatorShown && <MessageNavigator items={navItems} active={readingIndex} area={messagesArea} content={messageContent} onJump={index => { jumpToMessage(messageContent, index) }} />}
+      {navigatorShown && <LiveMessageNavigator items={navItems} area={messagesArea} content={messageContent} atEnd={!awayFromBottom} onJump={handleNavigatorJump} />}
       </div>}
 
       <div className="assistant-composer-dock">
+      {!readOnly && utility.budgetExceeded && (
+        <div className="assistant-budget-banner" role="status">
+          <span>{utility.budgetReason || uiText('assistant.utility.budgetReached')}</span>
+          <button type="button" className="assistant-btn assistant-btn-ghost" onClick={() => setAssistantWorkspaceView('budget')}>
+            {uiText('assistant.utility.budget')}
+          </button>
+        </div>
+      )}
       {!readOnly && slashOpen && <SlashMenu commands={slashMatches} selected={Math.min(slashIndex, slashMatches.length - 1)} onSelect={chooseSlash} />}
       {!readOnly && snap.active?.mode === 'plan' && snap.active.plan?.status === 'review' && !snap.activeBusy && <div className="assistant-plan-review" role="group" aria-label={uiText('assistant.plan.review')}>
         <span>{uiText('assistant.plan.review')}</span>
@@ -1111,6 +1215,16 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           onClick={event => openModelMenu(event.currentTarget)}
         ><span className="assistant-model-name">{selectedModelLabel}</span>{selectedEffort && <span className="assistant-model-effort">{uiText(`assistant.effort.${selectedEffort}`)}</span>}</button>
         <PermissionControl disabled={snap.activeBusy} onChanged={() => { void store.reloadConfig().catch(error => setAttachmentError(String(error))) }} />
+        {utility.mcpTotal > 0 && (
+          <button
+            type="button"
+            className="assistant-meta-pill"
+            onClick={() => setAssistantWorkspaceView('mcp')}
+            title={uiText('assistant.utility.mcp')}
+          >
+            MCP: {utility.mcpConnected}/{utility.mcpTotal}
+          </button>
+        )}
         <ConversationChip stats={stats} usage={contextWindow ?? undefined} breakdown={snap.contextUsage?.breakdown} />
       </div>}
       </div>

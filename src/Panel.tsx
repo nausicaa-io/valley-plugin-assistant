@@ -5,12 +5,16 @@ import { React, api } from './runtime'
 import type { FC } from 'react'
 import type { AiChatSummary } from './types'
 import { usePluginSetting, useAssistant, useChannels } from './hooks'
-import { Chat, ChevronLeft, ChevronRight, Clock, Search, More, Pencil, PinFilled, PinOutline, Compose, Telegram, Trash, WhatsApp, X } from './icons'
+import { BarChart, Chat, ChevronLeft, ChevronRight, Clock, Coins, Plug, Search, More, Pencil, PinFilled, PinOutline, Compose, Telegram, Trash, WhatsApp, X } from './icons'
 import { LuSettings, RiVoiceAiFill } from './settingsIcons'
 import { uiText } from './localization'
 import { ConversationProperties } from './surfaces'
 import { ErrorNotice } from './Preferences'
 import { focusedPinnedChat, openChatTab, opensInNewTab } from './tabs'
+import { refreshUtilitySummary, setAssistantWorkspaceView, useUtilityState, type AssistantWorkspaceView } from './workspaceView'
+import { McpView } from './views/McpView'
+import { UsageView } from './views/UsageView'
+import { BudgetView } from './views/BudgetView'
 
 /**
  * Left-sidebar panel: a conversation list, a New-chat button, and a quick prompt
@@ -139,8 +143,12 @@ const ThreadRow: FC<{ thread: AiChatSummary; busy?: boolean; unread?: boolean; e
   </div>
 }
 
-export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(source: SourceFilter): void; onOpen(): void } }> = ({ navigation }) => {
+export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(source: SourceFilter): void; onOpen(): void; onOpenUtility?(view: Exclude<AssistantWorkspaceView, 'chat'>): void } }> = ({ navigation }) => {
   const { store, snap } = useAssistant()
+  const utility = useUtilityState()
+  React.useEffect(() => {
+    void refreshUtilitySummary(api)
+  }, [snap.active?.id, snap.threads.length, snap.activeBusy])
   const [localFilter, setLocalFilter] = React.useState<SourceFilter>('chat')
   const filter = navigation?.source ?? localFilter
   const setFilter = navigation?.onSourceChange ?? setLocalFilter
@@ -176,6 +184,7 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
   }
   const openChatNow = async (id: string, newTab = false): Promise<void> => {
     setError('')
+    setAssistantWorkspaceView('chat')
     const title = snap.threads.find(thread => thread.id === id)?.title ?? uiText('manifest.name')
     if (newTab || !navigation && focusedPinnedChat()) { openChatTab(id, title, newTab); return }
     try {
@@ -185,10 +194,18 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
     } catch (error) { setError(String(error)) }
   }
   const newChat = async (projectId?: string): Promise<void> => {
+    setAssistantWorkspaceView('chat')
     store.newChat(projectId)
     if (navigation) navigation.onOpen()
     else api.workspace.openMainTab()
   }
+  const openUtility = (view: Exclude<AssistantWorkspaceView, 'chat'>): void => {
+    setAssistantWorkspaceView(view)
+    if (navigation?.onOpenUtility) navigation.onOpenUtility(view)
+    else api.workspace.openMainTab()
+  }
+  const compactTokens = (n: number): string =>
+    n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}K` : String(n)
   const visible = snap.threads.filter(thread => {
     if (thread.source === 'telegram' && !showTelegram || thread.source === 'whatsapp' && !showWhatsApp) return false
     if ((thread.source ?? 'chat') !== filter) return false
@@ -199,8 +216,8 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
   const sections = !chronological && !channelView
   const pinned = sections ? visible.filter(thread => thread.pinned) : []
   const recents = visible.filter(thread => !thread.pinned).filter(thread => !thread.projectId || projectsReady && !projects.some(project => project.id === thread.projectId))
-  const row = (thread: AiChatSummary): React.ReactNode => <ThreadRow key={thread.id} thread={thread} busy={snap.busyChatIds?.includes(thread.id)} unread={snap.unreadChatIds?.includes(thread.id)} errored={snap.erroredChatIds?.includes(thread.id)} preview={chronological} showTime={channelView || chronological} connected={channels.some(channel => channel.id === thread.channelId && channel.connected && channel.running && !channel.error)} project={projects.find(project => project.id === thread.projectId)?.name}
-    active={snap.active?.id === thread.id} editing={renamingId === thread.id} pinMark={!sections} onPin={thread.source === 'telegram' || thread.source === 'whatsapp' ? undefined : () => { void store.setPinned(thread.id, !thread.pinned) }} onOpen={event => void openChat(thread.id, opensInNewTab(event))} onMenu={event => openChatMenu(event, thread)} onStartRename={() => startRename(thread.id)} onRename={name => {
+  const row = (thread: AiChatSummary): React.ReactNode => <ThreadRow key={thread.id} thread={thread} busy={snap.busyChatIds?.includes(thread.id)} unread={snap.unreadChatIds?.includes(thread.id) || snap.pending?.chatId === thread.id} errored={snap.erroredChatIds?.includes(thread.id)} preview={chronological} showTime={channelView || chronological} connected={channels.some(channel => channel.id === thread.channelId && channel.connected && channel.running && !channel.error)} project={projects.find(project => project.id === thread.projectId)?.name}
+    active={utility.view === 'chat' && snap.active?.id === thread.id} editing={renamingId === thread.id} pinMark={!sections} onPin={thread.source === 'telegram' || thread.source === 'whatsapp' ? undefined : () => { void store.setPinned(thread.id, !thread.pinned) }} onOpen={event => void openChat(thread.id, opensInNewTab(event))} onMenu={event => openChatMenu(event, thread)} onStartRename={() => startRename(thread.id)} onRename={name => {
       const next = name === undefined ? undefined : clampChatTitle(name)
       if (next && next !== thread.title) void store.renameChat(thread.id, next).catch(error => setError(String(error)))
       setRenamingId(null)
@@ -234,12 +251,59 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
       }) : channelView ? <section className="assistant-chat-section">{visible.map(thread => row(thread))}</section> : <section className="assistant-chat-section"><h3><button className="assistant-section-toggle" aria-expanded={recentsExpanded} onClick={() => setRecentsExpanded(!recentsExpanded)}>{uiText('assistant.sidebar.recents')}<ChevronRight className={recentsExpanded ? 'is-expanded' : ''} /></button><button className="assistant-iconbtn" aria-label={uiText('auto.009bf6b90cde')} title={uiText('auto.009bf6b90cde')} onClick={() => void newChat()}><Compose /></button></h3>{recentsExpanded && recents.map(thread => row(thread))}</section>}
       {!visible.length && <div className="assistant-empty assistant-sidebar-empty">{uiText(query ? 'assistant.sidebar.noResults' : 'auto.265928933f22')}</div>}
     </div>
+    <nav className="assistant-sidebar-utilities" aria-label={uiText('assistant.utility.views')}>
+      <button
+        type="button"
+        className={`assistant-utility-btn${utility.view === 'mcp' ? ' active' : ''}`}
+        aria-current={utility.view === 'mcp' ? 'page' : undefined}
+        onClick={() => openUtility('mcp')}
+      >
+        <span className="assistant-utility-left">
+          <Plug />
+          <span>{uiText('assistant.utility.mcp')}</span>
+        </span>
+        <span className="assistant-utility-meta">
+          {(utility.mcpConnected > 0 || utility.mcpAttention) && (
+            <span className={`assistant-utility-dot${utility.mcpAttention ? ' is-warn' : ' is-ok'}`} aria-hidden="true" />
+          )}
+          <span>{utility.mcpConnected > 0 ? utility.mcpConnected : utility.mcpTotal || ''}</span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className={`assistant-utility-btn${utility.view === 'usage' ? ' active' : ''}`}
+        aria-current={utility.view === 'usage' ? 'page' : undefined}
+        onClick={() => openUtility('usage')}
+      >
+        <span className="assistant-utility-left">
+          <BarChart />
+          <span>{uiText('assistant.utility.usage')}</span>
+        </span>
+        <span className="assistant-utility-meta">
+          {utility.monthTokens > 0 ? compactTokens(utility.monthTokens) : ''}
+        </span>
+      </button>
+      <button
+        type="button"
+        className={`assistant-utility-btn${utility.view === 'budget' ? ' active' : ''}`}
+        aria-current={utility.view === 'budget' ? 'page' : undefined}
+        onClick={() => openUtility('budget')}
+      >
+        <span className="assistant-utility-left">
+          <Coins />
+          <span>{uiText('assistant.utility.budget')}</span>
+        </span>
+        <span className={`assistant-utility-meta${utility.budgetExceeded ? ' is-warn' : ''}`}>
+          {utility.budgetPercent !== undefined ? `${utility.budgetPercent}%` : ''}
+        </span>
+      </button>
+    </nav>
   </div>
 }
 
 export const SidebarPage: FC = () => {
-  const { snap } = useAssistant()
-  const [screen, setScreen] = React.useState<'chat' | 'list' | 'details'>('chat')
+  const { store, snap } = useAssistant()
+  const [screen, setScreen] = React.useState<'chat' | 'list' | 'details' | 'mcp' | 'usage' | 'budget'>('chat')
   const [source, setSource] = React.useState<SourceFilter>(snap.active?.source ?? 'chat')
   const showTelegram = usePluginSetting('showTelegram', true)
   const showWhatsApp = usePluginSetting('showWhatsApp', true)
@@ -267,9 +331,12 @@ export const SidebarPage: FC = () => {
     </div>
     <div className="assistant-mobile-content">
       <div className="assistant-mobile-list" hidden={screen !== 'list'}>
-        <Panel navigation={{ source, onSourceChange: setSource, onOpen: () => setScreen('chat') }} />
+        <Panel navigation={{ source, onSourceChange: setSource, onOpen: () => setScreen('chat'), onOpenUtility: view => setScreen(view) }} />
       </div>
       {screen === 'chat' && <ChatView sidebar={{ onBack: () => setScreen('list'), onProperties: () => setScreen('details') }} />}
+      {screen === 'mcp' && <McpView onBack={() => setScreen('chat')} />}
+      {screen === 'usage' && <UsageView onBack={() => setScreen('chat')} onOpenChat={(id) => { void store.openChat(id); setScreen('chat') }} />}
+      {screen === 'budget' && <BudgetView onBack={() => setScreen('chat')} />}
       {screen === 'details' && <div className="assistant-mobile-details">
         <div className="assistant-mobile-details-head"><button className="assistant-iconbtn" aria-label={uiText('assistant.mobile.resume')} title={uiText('assistant.mobile.resume')} onClick={() => setScreen('chat')}><ChevronLeft /></button><span>{uiText('assistant.mobile.settings')}</span></div>
         <div className="assistant-mobile-details-body" data-plugin-widget-layout="fill"><api.ui.ScrollPanel fill><ConversationProperties titleField /></api.ui.ScrollPanel></div>

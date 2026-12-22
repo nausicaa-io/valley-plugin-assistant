@@ -31,6 +31,7 @@ import type { OutboundDelivery } from './channels/deliveryQueue'
 import type { DurableRecord } from './persistence/repositories'
 import { createSealedTestOperations } from './sealedTest'
 import { trajectoryHandlers } from './trajectory/store'
+import { usageBudgetHandlers } from './usageBudgets'
 export function register(api: PluginBackendApi): () => Promise<void> {
   const workflow = createWorkflowAdapter(api)
   initBackend(api)
@@ -260,6 +261,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     return { output: await runSkill(REALM_ROOT, parsed.data.runnable, parsed.data.args) }
   }))
   const offTrajectory = Object.entries(trajectoryHandlers(api.data, async id => (await readChat(REALM_ROOT, id))?.messages ?? [])).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
+  const offUsageBudgets = Object.entries(usageBudgetHandlers(REALM_ROOT, api)).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
   const ratingTarget = z.object({ conversationId: z.string().min(1).max(256) })
   const offRatings = [
     api.rpc.handle('ratings.read', input => accepted(() => readRatings(REALM_ROOT, ratingTarget.strict().parse(input).conversationId))),
@@ -291,6 +293,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     offRuntime.forEach(dispose => dispose())
     offProjectOperations.forEach(dispose => dispose())
     offTrajectory.forEach(dispose => dispose())
+    offUsageBudgets.forEach(dispose => dispose())
     offRatings.forEach(dispose => dispose())
     const processes = stopProjectProcesses()
     offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offToolbox(); offSkills(); offEmbeddings(); offEmbeddingsV2(); disposers.forEach(dispose => dispose())
