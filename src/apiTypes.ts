@@ -32,11 +32,6 @@ export interface AiPendingResult extends DriverResult {
   data?: { pending: PendingApprovalRecord[] }
 }
 
-/** `DriverResult` whose `data` carries a chat's persisted guard overrides (or null). */
-export interface AiGuardOverridesResult extends DriverResult {
-  data?: { overrides: GuardOverrides | null }
-}
-
 /** `DriverResult` whose `data` carries the started run's id. */
 export interface AiChatStartResult extends DriverResult {
   data?: { requestId: string }
@@ -160,10 +155,6 @@ export interface AiDriver {
   clearChat(id: string): Promise<DriverResult>
   /** Set the pinned flag on a conversation thread. */
   setChatPinned(id: string, pinned: boolean): Promise<DriverResult>
-  /** Read a chat's persisted guard overrides (remembered approval choices). */
-  readGuardOverrides(chatId: string): Promise<AiGuardOverridesResult>
-  /** Persist a chat's guard overrides (narrow-only; the resolver clamps them). */
-  saveGuardOverrides(chatId: string, overrides: GuardOverrides): Promise<DriverResult>
   /** List the assistant's personalities (profiles); the `default` sorts first. */
   listPersonalities(): Promise<AiPersonalitiesResult>
   /** Read one personality by id. */

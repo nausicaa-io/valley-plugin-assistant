@@ -418,14 +418,6 @@ const CSS = `
 .assistant-activity-output { margin-top:5px; padding:0; max-height:240px; overflow:auto; border:none; border-radius:0;
   background:transparent; color:var(--text-secondary); white-space:pre-wrap; word-break:break-word;
   font-size:0.78125rem; line-height:1.5; }
-.assistant-approval { align-self:stretch; background:var(--accent-tint-bg); border:1px solid var(--accent-color);
-  border-radius:var(--radius-sm); padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
-.assistant-approval-text { color:var(--text-color); font-size:0.8125rem; }
-.assistant-approval-target { color:var(--text-secondary); }
-.assistant-approval-args { margin:6px 0 0; padding:8px 10px; border-radius:var(--radius-sm); background:var(--container-color-alt);
-  font-family:var(--mono-font); font-size:var(--smaller-font-size); color:var(--text-secondary); white-space:pre-wrap; word-break:break-word; }
-.assistant-approval-actions { display:flex; flex-wrap:wrap; gap:8px; }
-.assistant-approval-details > summary { cursor:pointer; font-size:0.75rem; color:var(--text-secondary); }
 .assistant-btn-danger { background:var(--negative-color); color:var(--accent-button-text); }
 .assistant-btn-ghost.assistant-btn-danger { background:transparent; color:var(--negative-color); }
 /* Temporary permission bypass ("dangerous mode") — always-visible elevated state. */
@@ -687,10 +679,7 @@ const CSS = `
 .assistant-activity-body { padding:4px 0 8px 24px; }
 .assistant-activity-args, .assistant-activity-output { margin:5px 0 0; padding:0; border:none; border-radius:0; background:transparent; font-family:var(--mono-font); line-height:1.5; }
 .assistant-activity-meta { font-size:inherit; }
-.assistant-activity-body pre, .assistant-approval-args { max-height:220px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:calc(0.875rem - 1px); }
-.assistant-approval { background:var(--surface-color); border:1px solid var(--border-medium); border-radius:var(--radius); padding:12px; box-shadow:none; }
-.assistant-approval-actions { gap:6px; }
-.assistant-approval-actions button { font-size:var(--small-font-size); padding:5px 8px; }
+.assistant-activity-body pre { max-height:220px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:calc(0.875rem - 1px); }
 .assistant-error { display:flex; gap:8px; align-items:flex-start; color:var(--negative-color); }
 .assistant-error > svg { flex-shrink:0; margin-top:3px; }
 .assistant-error .assistant-markdown { min-width:0; overflow-wrap:anywhere; }
@@ -714,16 +703,6 @@ const CSS = `
 .assistant-utility-dot { width:6px; height:6px; border-radius:999px; flex:none; }
 .assistant-utility-dot.is-ok { background:var(--tint-green-text); }
 .assistant-utility-dot.is-warn { background:var(--tint-amber-text); }
-
-/* ── Streamlined Inline Allow / Disallow Approval Card ─────────────────────── */
-.assistant-approval { display:flex; flex-direction:column; gap:8px; }
-.assistant-approval-actions { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; }
-.assistant-approval-primary { display:inline-flex; align-items:center; gap:8px; }
-.assistant-approval-secondary { display:inline-flex; align-items:center; gap:6px; }
-.assistant-approval-link { appearance:none; background:transparent; border:none; padding:2px 4px; font:inherit; font-size:0.75rem; color:var(--text-secondary); cursor:pointer; }
-.assistant-approval-link:hover { color:var(--text-color); text-decoration:underline; }
-.assistant-approval-link--danger:hover { color:var(--tint-red-text); }
-.assistant-approval-sep { color:var(--text-secondary); font-size:0.75rem; }
 
 /* ── Empty-state onboarding & composer meta pills ──────────────────────────── */
 .assistant-onboard { margin-top:14px; display:flex; flex-direction:column; align-items:center; gap:10px; padding:14px 18px; border:1px solid var(--border-light); border-radius:var(--radius); background:var(--surface-color); max-width:340px; }

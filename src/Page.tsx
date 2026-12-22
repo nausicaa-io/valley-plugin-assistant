@@ -10,7 +10,6 @@ import { React, api } from './runtime'
 import type { FC } from 'react'
 import type { MainWorkspaceViewProps, UiMenuItem } from '@valley/plugin-sdk'
 import type { AiMessage, AiProviderId, AiToolCall, ReasoningEffort } from './types'
-import type { PermissionRequest } from '@valley/plugin-sdk/guard/types'
 import { assetUrlForRelPath } from '@valley/plugin-sdk/fileTypes'
 import { usePluginSetting, useAssistant, useChannels } from './hooks'
 import {
@@ -72,55 +71,6 @@ function fileToBase64(file: Blob): Promise<string> {
     reader.onerror = () => reject(reader.error)
     reader.readAsDataURL(file)
   })
-}
-
-type ApprovalAction = 'allow-once' | 'skip' | 'always-allow' | 'always-ask' | 'block'
-
-/** The Guard approval card — clean Allow / Disallow buttons (never biometrics or passwords). */
-const ApprovalCard: FC<{ request: PermissionRequest; onRespond: (a: ApprovalAction) => void }> = ({ request, onRespond }) => {
-  const targetLabel = request.target.path ?? request.target.id ?? request.actionLabel
-  let args = ''
-  try {
-    args = JSON.stringify(request.argsPreview, null, 2)
-  } catch {
-    args = String(request.argsPreview)
-  }
-  return (
-    <div className="assistant-approval">
-      <div className="assistant-approval-text">
-        {uiText('auto.3ad0e3698278')}{' '}<code>{request.actionLabel}</code>
-        {targetLabel !== request.actionLabel && <span className="assistant-approval-target"> · {targetLabel}</span>}?
-      </div>
-      {(args && args !== '{}' && args !== 'undefined') && (
-        <details className="assistant-approval-details">
-          <summary>{uiText('auto.dc3decbb9384')}</summary>
-          <pre className="assistant-approval-args">{args}</pre>
-          {request.diffPreview && <pre className="assistant-approval-args">{request.diffPreview}</pre>}
-        </details>
-      )}
-      <div className="assistant-approval-actions">
-        <div className="assistant-approval-primary">
-          <button type="button" className="assistant-btn" onClick={() => onRespond('allow-once')}>
-            <Check className="" /> {uiText('assistant.approval.allow')}
-          </button>
-          <button type="button" className="assistant-btn assistant-btn-ghost assistant-btn-danger" onClick={() => onRespond('skip')}>
-            <X className="" /> {uiText('assistant.approval.disallow')}
-          </button>
-        </div>
-        <div className="assistant-approval-secondary">
-          {request.canRememberApproval && (
-            <button type="button" className="assistant-approval-link" onClick={() => onRespond('always-allow')}>
-              {uiText('auto.611a1cce4ffe')}
-            </button>
-          )}
-          {request.canRememberApproval && <span className="assistant-approval-sep" aria-hidden="true">·</span>}
-          <button type="button" className="assistant-approval-link assistant-approval-link--danger" onClick={() => onRespond('block')}>
-            {uiText('auto.08991ac33209')}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
 }
 
 interface ActivityEntry {
@@ -1068,13 +1018,10 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
             </div>
           </div>
         )}
-        {snap.streaming && !snap.streamingText && !snap.pending && <ThinkingIndicator phase={snap.phase} />}
+        {snap.streaming && !snap.streamingText && snap.sessionState !== 'AWAITING_APPROVAL' && <ThinkingIndicator phase={snap.phase} />}
 
         {snap.stopped && !snap.activeBusy && stoppedWork < 0 && <div className="assistant-msg theirs" role="status"><div className="assistant-bubble assistant-stopped">{uiText('assistant.run.stopped')}</div></div>}
-        {snap.pending && <div className="assistant-run-status" role="status"><Hand />{uiText('assistant.run.approval')}</div>}
-        {snap.pending && (
-          <ApprovalCard request={snap.pending} onRespond={(a) => store.respond(snap.pending!.requestId, a)} />
-        )}
+        {snap.sessionState === 'AWAITING_APPROVAL' && <div className="assistant-run-status" role="status"><Hand />{uiText('assistant.run.approval')}</div>}
         {!readOnly && api.ui.GuardApproval && <api.ui.GuardApproval />}
 
         {!readOnly && snap.active?.quiz && (

@@ -10,7 +10,6 @@ import * as fs from './filesystem'
 import path from 'path-browserify'
 import { clampChatTitle } from '../types'
 import type { AiChatSummary, AiChatSource, AiChatThread, AiMessage, AiProviderId, CustomCommand } from '../types'
-import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
 import { atomicWriteFile } from './filesystem'
 import { chatDir, chorusChannelsDir, chorusChatsDir, chorusDir, isSafeName, safeSegment } from './paths'
 import { queuedWriteJson, runExclusive } from './fileQueue'
@@ -62,12 +61,10 @@ interface ChatMeta {
 
 const SETTINGS_FILE = 'settings.json'
 const THREAD_FILE = 'thread.jsonl'
-const GUARD_OVERRIDES_FILE = 'guard-overrides.json'
 const RATINGS_FILE = 'ratings.json'
 
 const settingsFile = (dir: string): string => path.join(dir, SETTINGS_FILE)
 const threadFile = (dir: string): string => path.join(dir, THREAD_FILE)
-const guardOverridesFile = (dir: string): string => path.join(dir, GUARD_OVERRIDES_FILE)
 const ratingsFile = (dir: string): string => path.join(dir, RATINGS_FILE)
 
 async function pathExists(file: string, api: OwnerApi = backendApi()): Promise<boolean> {
@@ -539,36 +536,6 @@ export async function rewriteChat(realmRoot: string, raw: unknown, api: OwnerApi
       else await runExclusive(file, () => atomicWriteFile(file, fs.base64Bytes(entry.base64 ?? ''), api), api)
     }
     await updateChatSearch(async () => { const thread = await readChat(realmRoot, snapshot.id, api); if (thread) await indexChat(thread, api); else await api.data.dataset('chat_search').delete({ id: snapshot.id }) }, api)
-  }, api)
-}
-
-// ── Per-chat guard overrides (guard-overrides.json, narrow-only) ──────────────
-// Remembered approval choices ("Always allow/ask/block here", in-app or remote channel)
-// persist beside the chat as a `GuardOverrides` (spec §4.4). They can only narrow
-// the global policy or pre-approve a globally pre-approvable `confirm`; the shared
-// resolver enforces that, and main re-enforces the global ceiling — so persisting
-// the raw choice is safe.
-
-/** Read a chat's persisted guard overrides (null when absent). */
-export async function readGuardOverrides(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<GuardOverrides | null> {
-  if (!isSafeName(id)) return null
-  const dir = await resolveChatDir(realmRoot, id, api)
-  if (!dir) return null
-  return readJson<GuardOverrides | null>(guardOverridesFile(dir), null, api)
-}
-
-/**
- * Persist a chat's guard overrides (atomic, queued, C16). The chat folder is taken
- * from `thread` when given (so a brand-new remote-channel chat resolves), else by id.
- */
-export async function saveGuardOverrides(realmRoot: string, ref: { id: string } | AiChatThread, overrides: GuardOverrides, api: OwnerApi = backendApi()): Promise<void> {
-  if (!isSafeName(ref.id)) throw new Error(t('assistant.backend.invalidChat', { value: ref.id }))
-  return runExclusive(`chat:${ref.id}`, async () => {
-  await assertChatWritable(ref.id, api)
-  const dir =
-    'messages' in ref ? chatDir(realmRoot, ref) : (await resolveChatDir(realmRoot, ref.id, api)) ?? path.join(chorusChatsDir(realmRoot), safeSegment(ref.id))
-  await fs.mkdir(dir, { recursive: true }, api)
-  await queuedWriteJson(guardOverridesFile(dir), overrides, api)
   }, api)
 }
 

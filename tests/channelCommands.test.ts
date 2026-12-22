@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { AiProviderStatus, CustomCommand } from '../src/types'
 import {
-  approvalButtons,
   expandCommand,
   isBuiltinCommand,
   modelPickerButtons,
-  parseCallbackData,
   parseCommand,
   parseModelArg,
   parseModelPickerCallback,
@@ -111,24 +109,6 @@ describe('custom command resolution', () => {
     expect(expandCommand(cmd('summarize', 'Summarize the habitat survey.'), 'extra detail')).toBe('Summarize the habitat survey.\n\nextra detail')
     expect(expandCommand(cmd('summarize', 'Summarize the habitat survey.'), '')).toBe('Summarize the habitat survey.')
     expect(expandCommand(cmd('blank', 'Fill {args} here.'), '')).toBe('Fill  here.')
-  })
-})
-
-describe('approval callback protocol (C9)', () => {
-  it('parses <action>:<requestId> and rejects junk', () => {
-    expect(parseCallbackData('allow:r123')).toEqual({ action: 'allow', requestId: 'r123' })
-    expect(parseCallbackData('block:r9')).toEqual({ action: 'block', requestId: 'r9' })
-    expect(parseCallbackData('yes')).toBeNull() // legacy/no colon
-    expect(parseCallbackData('frob:r1')).toBeNull() // unknown action
-    expect(parseCallbackData('allow:')).toBeNull() // empty id
-  })
-
-  it('builds buttons that stay under the 64-byte limit; remember only when allowed', () => {
-    const without = approvalButtons('r1234567890', false)
-    expect(without.map((b) => b.value)).toEqual(['allow:r1234567890', 'skip:r1234567890', 'aask:r1234567890', 'block:r1234567890'])
-    const withRemember = approvalButtons('r1234567890', true)
-    expect(withRemember.some((b) => b.value.startsWith('aallow:'))).toBe(true)
-    expect([...without, ...withRemember].every((b) => b.value.length <= 64)).toBe(true)
   })
 })
 

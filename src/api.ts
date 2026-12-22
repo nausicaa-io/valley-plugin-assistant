@@ -3,7 +3,7 @@ import type { HarnessEvent } from './harnessTypes'
 import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
 import type { DriverResult } from '@valley/plugin-sdk/types'
 import type { ChannelsInfo, AiStreamEvent, ChannelMessage } from './types'
-import type { AiDriver, ChannelDriver, AiBalanceResult, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardOverridesResult, AiGuardResult, AiHarnessPackageResult, AiHarnessRunResult, AiHarnessRunsResult, AiHarnessesResult, AiMemoryResult, AiModelsResult, AiOllamaStatusResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, AiUsageResult, ChannelsResult } from './apiTypes'
+import type { AiDriver, ChannelDriver, AiBalanceResult, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardResult, AiHarnessPackageResult, AiHarnessRunResult, AiHarnessRunsResult, AiHarnessesResult, AiMemoryResult, AiModelsResult, AiOllamaStatusResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, AiUsageResult, ChannelsResult } from './apiTypes'
 export interface AssistantMcpApi {
   request<T = unknown>(method: string, payload?: unknown): Promise<T>
 }
@@ -80,8 +80,6 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         deleteChat: (id) => driverCall('ai', 'deleteChat', { id }),
         clearChat: (id) => driverCall('ai', 'clearChat', { id }),
         setChatPinned: (id, pinned) => driverCall('ai', 'setChatPinned', { id, pinned }),
-        readGuardOverrides: (chatId) => driverCall('ai', 'readGuardOverrides', { chatId }) as Promise<AiGuardOverridesResult>,
-        saveGuardOverrides: (chatId, overrides) => driverCall('ai', 'saveGuardOverrides', { chatId, overrides }),
         listPersonalities: () => driverCall('ai', 'listPersonalities', {}) as Promise<AiPersonalitiesResult>,
         readPersonality: (id) => driverCall('ai', 'readPersonality', { id }) as Promise<AiPersonalityResult>,
         savePersonality: (personality) => driverCall('ai', 'savePersonality', { personality }),

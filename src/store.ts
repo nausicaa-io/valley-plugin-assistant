@@ -5,18 +5,15 @@ import { uiText } from './localization'
 import { transportValue } from './backend/transport'
 import { admitTurn } from './backend/engine/responsiveness'
 import type { ValleyPluginApi } from './api'
-import { AGENT_TOOL_PROVIDER_V1, redactSecrets, resolveGuard, type GuardRuntimeBridge } from '@valley/plugin-sdk'
+import { AGENT_TOOL_PROVIDER_V1, redactSecrets } from '@valley/plugin-sdk'
 import type { AiAttachment, AiChatSummary, AiChatThread, AiMemoryEntry, AiMessage, AiProviderId, AssistantConfig, ChannelMessage, InboundAttachment, RoutingConfig } from './types'
 import type {
   GuardAuditEntry,
   GuardDangerousMode,
-  GuardDecision,
   GuardLayers,
-  GuardOverrides,
-  GuardPolicy,
-  PermissionRequest
+  GuardPolicy
 } from '@valley/plugin-sdk/guard/types'
-import { isWriteFileOperation, PLATFORM_BLOCKED_PATHS } from '@valley/plugin-sdk/guard/types'
+import { PLATFORM_BLOCKED_PATHS } from '@valley/plugin-sdk/guard/types'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import { buildTools, type AgentTool, type InAppSurface } from './agent/tools'
 import { friendlyStreamError, runAgent } from './agent/loop'
@@ -30,7 +27,6 @@ import {
   helpText,
   isBuiltinCommand,
   modelPickerButtons,
-  parseCallbackData,
   parseCommand,
   parseModelArg,
   parseModelPickerCallback,
@@ -124,8 +120,6 @@ export interface AssistantSnapshot {
   /** Phase of the active-thread run, for the thinking-label. */
   phase: 'thinking' | 'working'
   lastModel: RouteResult | null
-  /** The in-app approval card for the active thread, if one is pending. */
-  pending: PermissionRequest | null
   /** Saved permission mode shared by UI and channels. */
   dangerous: GuardDangerousMode | null
   error: string | null
@@ -168,7 +162,6 @@ class AssistantStore {
   private snap: AssistantSnapshot
   private offProjects: (() => void) | null = null
   private offChannel: (() => void) | null = null
-  private offGuard: (() => void) | null = null
   private offToolProviders: (() => void) | null = null
   private offConfiguration: (() => void) | null = null
   /** One in-flight turn per chat thread id (per-chat serialization, cross-chat concurrency). */
@@ -206,10 +199,6 @@ class AssistantStore {
   private threadsRetry: ReturnType<typeof setTimeout> | undefined
   private approvals: ReturnType<typeof createApprovalOwner>
   private disposal: Promise<void> | undefined
-  /** Per-chat guard narrowing ("Always allow/ask/block here") — persisted to guard-overrides.json. */
-  private chatOverrides = new Map<string, GuardOverrides>()
-  /** Chat ids whose persisted overrides were already loaded this session (load-once). */
-  private loadedOverrides = new Set<string>()
   /** Inbound channel messages waiting for their chat's in-flight run to finish (per-chat FIFO). */
   private channelQueue: ChannelMessage[] = []
   private drainingQueue = false
@@ -225,21 +214,10 @@ class AssistantStore {
     error: null
   }
 
-  /** The live guard runtime the command bus consults (installed on `window`). */
-  private guardBridge: GuardRuntimeBridge = {
-    resolve: (req) => this.approvals.active() ? resolveGuard(req, this.policy(), {}, this.dangerousState(), Date.now())
-      : { decision: 'deny', reason: this.approvals.inactiveReason(), source: 'global-guard', canRememberApproval: false },
-    requestApproval: (draft) => this.approvals.command(draft),
-    consumeToken: (token, binding) => this.approvals.consumeToken(token, binding),
-    audit: (entry) => this.audit(entry)
-  }
-
   constructor(api: ValleyPluginApi) {
     this.api = api
     this.approvals = createApprovalOwner(api, {
-      active: () => this.state.ready && !this.preparing && !this.disposed, notify: () => this.notify(),
-      error: (error) => { this.state.error = error instanceof Error ? error.message : String(error); this.notify() },
-      remember: (request, decision) => this.rememberChoice(request, decision), audit: (entry) => this.audit(entry)
+      active: () => this.state.ready && !this.preparing && !this.disposed, audit: (entry) => this.audit(entry)
     })
     this.tools = buildTools(api, () => this.state.config?.guard.files ?? null)
     this.offToolProviders = api.interop.services.subscribe(AGENT_TOOL_PROVIDER_V1, () => {
@@ -375,10 +353,6 @@ class AssistantStore {
     const isSessionBusy = (value: SessionSnapshot) => !['IDLE','FAILED','INTERRUPTED','AWAITING_QUESTION','AWAITING_APPROVAL'].includes(value.state) && !(value.state === 'QUEUED' && value.queue.length > 0 && value.queue.every(turn => turn.admissionPending || turn.editing))
     const sessionBusy = session && isSessionBusy(session)
     const activeStreaming = Boolean(sessionBusy || Boolean(activeRun) && !activeRun!.awaitingApproval)
-    const pending =
-      activeId != null
-        ? this.approvals.activeRequest(activeId)
-        : null
     const threads = new Map(this.state.threads.map(thread => [thread.id, thread]))
     for (const value of this.sessions.values()) {
       const thread = value.thread
@@ -406,7 +380,6 @@ class AssistantStore {
       streamingText: activeStreaming ? session?.streamingText ?? activeRun?.streamingText ?? '' : '',
       phase: session?.state === 'EXECUTING_TOOLS' ? 'working' : activeRun?.phase ?? 'thinking',
       lastModel: this.state.lastModel,
-      pending,
       dangerous: this.state.config?.guard.dangerousMode ?? null,
       error: session?.error || this.conversationErrors.get(activeId ?? '') || this.deliveryErrors.get(activeId ?? '') || this.state.error || (!this.state.ready ? this.initializationError ?? null : null),
       canGoBack: this.chatHistoryIndex > 0,
@@ -540,8 +513,6 @@ class AssistantStore {
     if (this.disposed) return
     await this.approvals.recover()
     if (this.disposed) return
-    // Install the guard runtime so the command bus can gate autonomous dispatch.
-    this.offGuard = this.api.guard.registerRuntime(this.guardBridge)
     this.state.ready = true
     this.notify()
     // Auto-start enabled channels (e.g. Telegram) so inbound messages work at once.
@@ -777,17 +748,9 @@ class AssistantStore {
     }
   }
 
-  // ── Guard approvals ──────────────────────────────────────────────────────
-
-  /** The user's choice on an in-app approval card. */
-  respond(requestId: string, action: 'allow-once' | 'skip' | 'always-allow' | 'always-ask' | 'block'): void {
-    this.approvals.respond(requestId, action)
-  }
-
   /**
-   * Resolve a tapped inline button. The payload carries `<action>:<requestId>`
-   * and is looked up in the approval owner; an unknown or post-restart-dead
-   * request is reported expired rather than silently dropped (C8).
+   * Resolve a tapped inline button. Approvals are answered in Valley's window,
+   * so a button left from an older release is reported expired.
    */
   private async handleChannelButtonTap(msg: ChannelMessage): Promise<void> {
     // A tapped quiz answer (`qz:<letter>`) is the user's reply: turn it into a
@@ -796,8 +759,6 @@ class AssistantStore {
       await this.handleChannelMessage({ ...msg, text: msg.data.slice(3), data: undefined })
       return
     }
-    const tap = msg.data ? parseCallbackData(msg.data) : null
-    if (tap && this.approvals.channelChoice(tap.requestId, tap.action, msg)) return
     const modelTap = msg.data ? parseModelPickerCallback(msg.data) : null
     if (modelTap) {
       await this.handleModelPickerTap(msg, modelTap)
@@ -830,25 +791,6 @@ class AssistantStore {
     await reply(`Model set to ${model.provider}:${model.model}.`)
   }
 
-  /** Persist a session-scoped per-chat narrowing for a remembered choice. */
-  private async rememberChoice(req: PermissionRequest, decision: GuardDecision) {
-    const ov: GuardOverrides = { ...(this.chatOverrides.get(req.chatId) ?? {}) }
-    const { kind, id, path, fileOperation } = req.target
-    if (kind === 'tool' && id) ov.tools = { ...ov.tools, [id]: { decision } }
-    else if (kind === 'command' && id) ov.commands = { ...ov.commands, [id]: { decision } }
-    else if (kind === 'file' && path) {
-      if (isWriteFileOperation(fileOperation ?? 'write')) ov.fileWriteOverrides = { ...ov.fileWriteOverrides, [path]: { decision } }
-      else ov.fileReadOverrides = { ...ov.fileReadOverrides, [path]: { decision } }
-    }
-    // Persist beside the chat so the choice survives a reload/restart (spec §4.4).
-    const saved = await this.api.assistant.saveGuardOverrides(req.chatId, ov)
-    if (saved.ok && this.approvals.active()) {
-      this.chatOverrides.set(req.chatId, ov)
-      this.loadedOverrides.add(req.chatId)
-    }
-    return saved
-  }
-
   private audit(entry: GuardAuditEntry): void {
     void this.api.assistant.appendGuardAudit(entry).catch(() => {})
   }
@@ -874,7 +816,7 @@ class AssistantStore {
       run.controller.abort()
       if (run.requestId) void this.api.assistant.cancel(run.requestId)
     }
-    if (id) { this.stoppedChats.add(id); this.pausedMessages.add(id); this.approvals.cancelChat(id) }
+    if (id) { this.stoppedChats.add(id); this.pausedMessages.add(id) }
     this.notify()
   }
 
@@ -1226,7 +1168,7 @@ class AssistantStore {
         onRequestStart: (id) => {
           run.requestId = id
         },
-        requestApproval: (draft) => this.approvals.request(draft, origin, thread.id, run),
+        requestApproval: (draft) => Promise.reject(new Error(uiText('assistant.backend.guardCannotAsk', { value: draft.actionLabel }))),
         mintApprovalToken: () => this.approvals.mintToken(undefined, run.controller.signal),
         audit: (entry) => this.audit(entry),
         isCancelled: () => run.cancelled,
@@ -1292,18 +1234,10 @@ class AssistantStore {
    * global; here we feed the `channel` (connection default routing) and `profile`
    * (the thread's personality routing) layers — the explicit per-chat *model*
    * override is handled separately by the router. Guard layers add the channel's
-   * connection-level narrowing plus the per-chat remembered overrides (narrow-only;
-   * the resolver clamps them and main re-enforces the global ceiling).
+   * connection-level narrowing (narrow-only; the resolver clamps it and main
+   * re-enforces the global ceiling).
    */
   private async resolveLayers(thread: AiChatThread): Promise<{ routingLayers: RoutingLayers; guardLayers: GuardLayers; harness: import('./types').HarnessId }> {
-    // Hydrate this chat's persisted guard overrides once per session.
-    if (!this.loadedOverrides.has(thread.id)) {
-      this.loadedOverrides.add(thread.id)
-      if (!this.chatOverrides.has(thread.id)) {
-        const ov = (await this.api.assistant.readGuardOverrides(thread.id)).data?.overrides
-        if (ov) this.chatOverrides.set(thread.id, ov)
-      }
-    }
     const channel = thread.channelId ? await this.channelInfo(thread.channelId) : null
     let profileRouting: RoutingConfig | null = null
     const profileId = thread.profileId
@@ -1314,7 +1248,7 @@ class AssistantStore {
     return {
       harness: 'deepseek',
       routingLayers: { channel: channel?.defaultRouting ?? null, profile: profileRouting },
-      guardLayers: { channel: channel?.guard, chat: this.chatOverrides.get(thread.id) }
+      guardLayers: { channel: channel?.guard }
     }
   }
 
@@ -1367,9 +1301,6 @@ class AssistantStore {
       await this.handleChannelButtonTap(msg)
       return
     }
-    // A typed reply (yes/no) resolves this chat's pending confirmation — checked
-    // before commands so a "yes" isn't mistaken for a message or a command.
-    if (this.approvals.channelReply(msg, /^\s*(y|yes|ok|sure|do it|proceed)\b/i.test(msg.text))) return
     // Built-in slash-commands (/help, /clear, /model, /profile, /guard) are handled
     // here, instantly, and never forwarded to the model. A user-defined custom
     // command expands into a prompt and runs as a normal (queue-aware) turn; an
@@ -1501,7 +1432,7 @@ class AssistantStore {
         await this.setChannelProfile(msg, arg, reply)
         return
       case 'guard':
-        await reply(this.guardSummary(this.channelThreadId(msg.channelId, msg.chatRef)))
+        await reply(this.guardSummary())
         return
       default:
         await reply(`Unknown command /${cmd}. Send /help for the list.`)
@@ -1582,24 +1513,15 @@ class AssistantStore {
   }
 
   /** A concise `/guard` summary of the effective policy for one chat. */
-  private guardSummary(chatId: string): string {
+  private guardSummary(): string {
     const g = this.policy()
     const d = this.dangerousState()
-    const ov = this.chatOverrides.get(chatId)
-    const overrideCount = ov
-      ? Object.keys(ov.tools ?? {}).length +
-        Object.keys(ov.commands ?? {}).length +
-        Object.keys(ov.fileReadOverrides ?? {}).length +
-        Object.keys(ov.fileWriteOverrides ?? {}).length +
-        (ov.blocked?.length ?? 0)
-      : 0
     const danger = d.enabled ? 'on' : 'off'
     return [
       'Guard policy for this chat:',
       `- Writes: ${g.defaultWrite.decision}`,
       `- File access: ${g.files.visitMode === 'allow-listed-only' ? 'allow-listed only' : 'all except blocked'}`,
-      `- Dangerous mode: ${danger}`,
-      `- Per-chat overrides: ${overrideCount}`
+      `- Dangerous mode: ${danger}`
     ].join('\n')
   }
 
@@ -1634,8 +1556,6 @@ class AssistantStore {
     this.offProjects?.(); this.offProjects = null
     this.offChannel?.()
     this.offChannel = null
-    this.offGuard?.()
-    this.offGuard = null
     this.offToolProviders?.()
     this.offToolProviders = null
     this.offConfiguration?.(); this.offConfiguration = null

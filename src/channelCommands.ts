@@ -120,48 +120,9 @@ export function parseModelArg(arg: string, providers: AiProviderStatus[]): Model
   return { kind: 'ambiguous', candidates: unique }
 }
 
-// ── Inline approval callback protocol (Telegram, C9) ─────────────────────────
-// callback_data is hard-capped at 64 bytes, so it carries only `<action>:<id>`;
-// the request is looked up server-side (the store's pending map). The short
-// action codes + a ~13-char requestId stay well under the limit.
-
-/** The tappable choices on a channel approval prompt. */
-export type ChannelApprovalAction =
-  | 'allow' //   allow once
-  | 'skip' //    skip this once
-  | 'aallow' //  always allow here (remember allow)
-  | 'aask' //    always ask here (remember confirm)
-  | 'block' //   block here (remember deny)
-
-const APPROVAL_ACTIONS: readonly ChannelApprovalAction[] = ['allow', 'skip', 'aallow', 'aask', 'block']
-
-/** Parse an inline-button `callback_data` ("allow:r123") into its action + requestId. */
-export function parseCallbackData(data: string): { action: ChannelApprovalAction; requestId: string } | null {
-  const idx = data.indexOf(':')
-  if (idx === -1) return null
-  const action = data.slice(0, idx) as ChannelApprovalAction
-  const requestId = data.slice(idx + 1)
-  if (!requestId || !APPROVAL_ACTIONS.includes(action)) return null
-  return { action, requestId }
-}
-
-/** The approval buttons for one request; "Always allow" only when remembering is allowed. */
-export function approvalButtons(requestId: string, canRemember: boolean, text = uiText): { label: string; value: string }[] {
-  const buttons = [
-    { label: `✅ ${text('auto.c551e6cf17a5')}`, value: `allow:${requestId}` },
-    { label: `✋ ${text('auto.3da474537ac3')}`, value: `skip:${requestId}` }
-  ]
-  if (canRemember) buttons.push({ label: `♾️ ${text('auto.611a1cce4ffe')}`, value: `aallow:${requestId}` })
-  buttons.push({ label: `🔔 ${text('auto.065b047a8bc3')}`, value: `aask:${requestId}` })
-  buttons.push({ label: `⛔ ${text('auto.08991ac33209')}`, value: `block:${requestId}` })
-  return buttons
-}
-
 // ── /model inline-keyboard picker (Telegram, deepseek/kimi/ollama only) ─────
 // Two-step picker so each keyboard stays short: a provider tap (`mdlp:`) sends
-// back that provider's model buttons (`mdls:`). Distinct prefixes from the
-// approval protocol above (`allow`/`skip`/…) so `parseCallbackData` safely
-// returns null for these and the two protocols never collide.
+// back that provider's model buttons (`mdls:`).
 
 /** One button per allowed provider for the first picker step. */
 export function providerPickerButtons(providers: AiProviderStatus[]): { label: string; value: string }[] {

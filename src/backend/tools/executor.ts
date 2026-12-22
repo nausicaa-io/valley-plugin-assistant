@@ -4,6 +4,7 @@ import type { AiToolCall } from '../../types'
 import type { ToolExecutionContext, ToolResult } from '../../contracts/tools'
 import { AssistantRepository, record } from '../persistence/repositories'
 import type { ToolRegistry } from './registry'
+import { t } from '../runtime'
 
 interface Execution {
   id: string
@@ -47,7 +48,8 @@ export class ToolExecutor {
     let settlement: Promise<ToolResult> | undefined
     let interrupted = false
     if (decisions.some(decision => decision.decision === 'deny')) result = failure('GUARD_DENIED', decisions.find(decision => decision.decision === 'deny')!.reason)
-    else if (decisions.some(decision => decision.decision === 'confirm')) {
+    else if (decisions.some(decision => decision.decision === 'confirm') && !context.approve) result = failure('GUARD_CONFIRM_UNAVAILABLE', t('assistant.backend.guardCannotAsk', { value: call.name }))
+    else if (decisions.some(decision => decision.decision === 'confirm') && context.approve) {
       await context.state('AWAITING_APPROVAL')
       if (!await context.approve(targets, parsed.data)) result = failure('APPROVAL_REJECTED', 'The user declined this operation.')
       else {

@@ -95,6 +95,14 @@ describe('active backend turn responsiveness', () => {
     expect(channelFixture.infer).toHaveBeenCalledOnce()
     expect(test.runtime.coordinator.snapshot(chat.id)?.queue[0]).toMatchObject({ id: 'late-uncertain', admissionPending: true })
   })
+  it('sends only the channel Guard layer into the agent scope, never a per-chat layer from guard-overrides.json', async () => {
+    const test = createBackendChannelFixture(), chat = thread()
+    await test.runtime.submit({ id: 'layers', conversationId: chat.id, text: 'Open the calendar app', thread: chat })
+    await test.runtime.coordinator.waitForTurn(chat.id, 'layers')
+    const scope = vi.mocked(test.api.agent.begin).mock.lastCall![0] as { guardLayers?: { chat?: unknown; channel?: unknown } }
+    expect(scope.guardLayers).toBeDefined()
+    expect(scope.guardLayers).not.toHaveProperty('chat')
+  })
   it('passes only the captured opaque target from the admitted turn into its agent scope', async () => {
     const test = createBackendChannelFixture(), chat = thread()
     await test.runtime.submit({ id: 'targeted', conversationId: chat.id, text: 'Open the calendar app', thread: chat, targetReference: 'captured-document-reference' })

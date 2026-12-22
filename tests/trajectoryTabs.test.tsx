@@ -8,6 +8,7 @@ import { register } from '../src/index'
 import { getStore } from '../src/store'
 import { composerHint } from '../src/Page'
 import type { ConversationStatistics, TrajectoryRecord } from '../src/trajectory/types'
+import type { SessionSnapshot } from '../src/contracts/execution'
 
 let dispose: (() => unknown) | undefined
 afterEach(async () => { cleanup(); await dispose?.(); dispose = undefined })
@@ -70,6 +71,22 @@ it('switches between Chat and Trajectory, unmounting the message list and keepin
   fireEvent.keyDown(view.getByRole('tab', { name: 'Trajectory' }), { key: 'ArrowLeft' })
   expect(await view.findByText('Meadow grasses listed.')).toBeVisible()
   expect(view.container.querySelector('.assistant-trajectory')).toBeNull()
+})
+
+it('shows the waiting line while Valley\'s window asks for this chat, from the session state, and no approval card of its own', async () => {
+  const { store, Page } = await mount()
+  const view = render(<Page navigation={{ setController: vi.fn() }} />)
+  expect(await view.findByText('Meadow grasses listed.')).toBeVisible()
+  const accept = (state: SessionSnapshot['state'], revision: number) => act(() => (store as unknown as { acceptSession(session: SessionSnapshot): void })
+    .acceptSession({ conversationId: 'meadow', revision, state, runId: 'run-2', streamingText: '', queue: [], paused: false, error: null, context: null }))
+  const waiting = () => [...view.container.querySelectorAll('.assistant-run-status')].filter(line => line.textContent === 'Waiting for approval')
+  expect(waiting()).toHaveLength(0)
+  accept('AWAITING_APPROVAL', 1000)
+  await waitFor(() => expect(waiting()).toHaveLength(1))
+  expect(view.container.querySelector('.assistant-approval')).toBeNull()
+  expect(view.queryByRole('button', { name: /always allow/i })).toBeNull()
+  accept('IDLE', 1001)
+  await waitFor(() => expect(waiting()).toHaveLength(0))
 })
 
 it('rates the reply that ends a turn: up or down, exclusive, off on a second click, read back from the chat', async () => {

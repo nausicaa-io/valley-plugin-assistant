@@ -14,8 +14,7 @@ vi.mock('../src/backend/threads', () => ({
   saveChat: async (_root: string, thread: AiChatThread) => { if (fixtureHooks.deleted.has(thread.id)) throw new Error('Conversation deleted'); fixtureHooks.threads.set(thread.id, structuredClone(thread)) },
   clearChat: async (_root: string, id: string) => { fixtureHooks.threads.delete(id) },
   // The fixture has no search index, so restore repairs every chat file as it did before the restore check existed.
-  chatFileCurrent: async () => false,
-  readGuardOverrides: async () => null
+  chatFileCurrent: async () => false
 }))
 vi.mock('../src/backend/store', () => ({
   readConfig: async () => ({ routing: { auto: false, default: { provider: 'openai', model: 'test-model' }, rules: [] }, providers: [{ provider: 'openai', configured: true, models: [{ id: 'test-model', contextWindow: 32000 }] }], connections: [{ id: 'openai', provider: 'openai', configured: true, models: [{ id: 'test-model' }] }] }),

@@ -1,7 +1,7 @@
 import type { AiToolCall } from '../../types'
 
 // Calls the model cannot fix by changing its input: repeating them only burns the turn.
-const unsupported = new Set(['UNKNOWN_TOOL', 'PLAN_REQUIRES_APPROVAL', 'PLAN_MODE_DENIED', 'GUARD_DENIED', 'APPROVAL_REJECTED'])
+const unsupported = new Set(['UNKNOWN_TOOL', 'PLAN_REQUIRES_APPROVAL', 'PLAN_MODE_DENIED', 'GUARD_DENIED', 'GUARD_CONFIRM_UNAVAILABLE', 'APPROVAL_REJECTED'])
 const unsupportedMessage = /PLAN_MODE_DENIED|Command is unavailable|is unavailable in this|not supported/i
 export const callBudgetLimits = { unsupported: 3, identical: 3, corrections: 6 }
 

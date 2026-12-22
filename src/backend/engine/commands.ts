@@ -1,4 +1,4 @@
-import type { GuardOverrides, GuardPolicy } from '@valley/plugin-sdk/guard/types'
+import type { GuardPolicy } from '@valley/plugin-sdk/guard/types'
 import type { AiChatThread, AiPersonality, AssistantConfig, ChannelInfo, CustomCommand } from '../../types'
 import { expandCommand, helpText, isBuiltinCommand, parseCommand, parseModelPickerCallback, resolveCustomCommand } from '../../channelCommands'
 
@@ -6,7 +6,7 @@ export interface ConversationCommandPorts {
   config(): Promise<AssistantConfig>
   commands(): Promise<CustomCommand[]>
   profiles(): Promise<AiPersonality[]>
-  guard(): Promise<{ policy: GuardPolicy; overrides?: GuardOverrides | null }>
+  guard(): Promise<{ policy: GuardPolicy }>
   update(patch: Pick<Partial<AiChatThread>, 'model' | 'profileId'>): Promise<void>
   clear(): Promise<void>
   reply(text: string): Promise<void>
@@ -46,9 +46,8 @@ export async function dispatchConversationCommand(input: ConversationCommandInpu
       else { await ports.update({ profileId: selected.isDefault ? undefined : selected.id }); await ports.reply(`Personality set to ${selected.name}.`) }
     }
   } else if (cmd === 'guard') {
-    const { policy, overrides } = await ports.guard()
-    const count = Object.keys(overrides?.tools ?? {}).length + Object.keys(overrides?.commands ?? {}).length + Object.keys(overrides?.fileReadOverrides ?? {}).length + Object.keys(overrides?.fileWriteOverrides ?? {}).length + (overrides?.blocked?.length ?? 0)
-    await ports.reply(['Guard policy for this chat:', `- Writes: ${policy.defaultWrite.decision}`, `- File access: ${policy.files.visitMode === 'allow-listed-only' ? 'allow-listed only' : 'all except blocked'}`, `- Dangerous mode: ${policy.dangerousMode.enabled ? 'on' : 'off'}`, `- Per-chat overrides: ${count}`].join('\n'))
+    const { policy } = await ports.guard()
+    await ports.reply(['Guard policy for this chat:', `- Writes: ${policy.defaultWrite.decision}`, `- File access: ${policy.files.visitMode === 'allow-listed-only' ? 'allow-listed only' : 'all except blocked'}`, `- Dangerous mode: ${policy.dangerousMode.enabled ? 'on' : 'off'}`].join('\n'))
   } else if (cmd === 'model') {
     const config = await ports.config(), connections = config.connections.filter(connection => connection.configured)
     const models = connections.flatMap(connection => connection.models.map(model => ({ provider: connection.provider, connectionId: connection.id, model: model.id })))

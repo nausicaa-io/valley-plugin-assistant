@@ -14,7 +14,7 @@ import { dispatchTelegram } from '../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../src/backend/channels/adapters/whatsapp'
 import { activityRequest, appendActivity } from '../src/backend/activity'
 import { importAttachment, discardAttachment, resumeAttachmentCleanup, importTransferredAttachments } from '../src/backend/attachments'
-import { deleteChat, renameChat, saveGuardOverrides, listChats, clearChat, rebuildChatSearch, chatFileCurrent } from '../src/backend/threads'
+import { deleteChat, renameChat, listChats, clearChat, rebuildChatSearch, chatFileCurrent } from '../src/backend/threads'
 import { projectRequest, resumeProjectCleanup, executionContext, executionFile } from '../src/backend/projects'
 import { datasetFixture } from './backendDatasetFixture'
 import { encodePluginBackendOperationValue, decodePluginBackendOperationValue } from '@valley/plugin-sdk/pluginBackendOperations'
@@ -681,7 +681,6 @@ describe('Assistant package persistence', () => {
     await expect(saveChat('/realm', thread('first', []))).rejects.toThrow('deleted')
     await expect(renameChat('/realm', 'first', 'revived')).rejects.toThrow('deleted')
     await expect(appendMemory('/realm', { id: 'first' }, { id: 'late', summary: 'late memory', createdAt: 1 })).rejects.toThrow('deleted')
-    await expect(saveGuardOverrides('/realm', { id: 'first' }, {})).rejects.toThrow('deleted')
   })
   it('retries interrupted deletion and preserves changed attachments instead of guessing ownership', async () => {
     const attachment = await importAttachment({ fileName: 'flora.txt', kind: 'file', bytes: encoder.encode('original') })

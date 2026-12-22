@@ -16,7 +16,7 @@ import { ToolExecutor } from '../tools/executor'
 import { commandResult } from '../tools/commandResult'
 import { isSimpleLocalAction, runResponsiveTurn, type TurnProgress, type TurnAdmission } from './responsiveness'
 import { channelPresence, clarifyInstruction, modelMessages, openingFallback, replyShapeInstruction } from './replyShape'
-import { chatFileCurrent, readChat, saveChat, readGuardOverrides } from '../threads'
+import { chatFileCurrent, readChat, saveChat } from '../threads'
 import { dispatchConversationCommand } from './commands'
 import { registerQuizTools } from './quiz'
 import { registerAttachmentImport } from './attachmentTools'
@@ -131,7 +131,7 @@ export class AssistantRuntime {
     let part = 0
     return dispatchConversationCommand({ text, callbackData, thread, channel }, {
       config: () => readConfig(REALM_ROOT, api), commands: () => readCommands(REALM_ROOT, api), profiles: () => listPersonalities(REALM_ROOT, api),
-      guard: async () => ({ policy: await api.policy.read(), overrides: await readGuardOverrides(REALM_ROOT, thread.id, api) }),
+      guard: async () => ({ policy: await api.policy.read() }),
       update: async patch => { await update(value => { Object.assign(value, patch) }); Object.assign(thread, patch) },
       clear: async () => { await update(value => { value.messages = []; value.plan = undefined; value.quiz = null; value.mode = 'execute' }); await repository.data.transaction([{ dataset: 'quiz_sessions', operation: 'delete', key: { id: thread.id } }, ...await trajectoryDeletes(repository.data, thread.id)]) },
       buttons: channel && thread.channelId && thread.chatRef && thread.channelSenderId ? async (text, choices) => { await sendChannelChoices(repository, new ChannelBus(repository, async () => { throw new Error('Local delivery uses the conversation transcript') }, api), { id: `picker:${id}:${part++}`, destination: { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId!, chatRef: thread.chatRef!, topicId: thread.channelTopicId, chatType: thread.channelChatType }, senderId: thread.channelSenderId!, text, choices }) } : undefined,
@@ -306,7 +306,7 @@ export class AssistantRuntime {
     const chosen = route({ text: thread.messages.at(-1)?.content ?? '', override: thread.model, connections: config.connections, configured: config.providers.filter(value => value.configured).map(value => value.provider), modelFor: provider => config.providers.find(value => value.provider === provider)?.models[0]?.id }, resolveRouting(config.routing, { channel: channel?.defaultRouting, profile: personality?.routing }))
     const planId = thread.mode === 'plan' ? thread.plan?.id ?? crypto.randomUUID() : undefined
     const revision = thread.mode === 'plan' ? await plans.reserveRevision(thread, planId!) : undefined
-    const guardLayers = { channel: channel?.guard, chat: await readGuardOverrides(root, thread.id, api) ?? undefined }
+    const guardLayers = { channel: channel?.guard }
     progress.stage('authorizing the conversation')
     // Telegram and WhatsApp turns and backend-owned send-message turns have no window of their own; they act in the only open Valley window, like an in-app turn.
     const targetReference = (turn ?? session.currentTurn)?.targetReference, targetFallback = (turn ?? session.currentTurn)?.targetFallback
@@ -471,7 +471,7 @@ export class AssistantRuntime {
           repeatingCall = repeated
           if (repeated) progress.hold(`repeating ${call.name} with the same input`)
           else progress.stage(`running ${call.name}`, actionTimeoutMs)
-          const result = await executor.execute(call, { conversationId: thread.id, runId, planning: thread.mode === 'plan', operation, guardLayers, state: controls.state, approve: async () => false })
+          const result = await executor.execute(call, { conversationId: thread.id, runId, planning: thread.mode === 'plan', operation, guardLayers, state: controls.state })
           repeatingCall = false
           await events
           const failure = result.success ? undefined : `${result.error.code}:${result.error.message}`

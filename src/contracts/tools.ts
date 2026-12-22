@@ -13,7 +13,7 @@ export interface ToolExecutionContext {
   guardLayers?: GuardLayers
   operation: PluginBackendOperationContext
   state(state: SessionState, tool?: string): Promise<void>
-  approve(targets: GuardTarget[], args: unknown): Promise<boolean>
+  approve?(targets: GuardTarget[], args: unknown): Promise<boolean>
 }
 export interface AssistantTool<TInput = unknown, TOutput = unknown> {
   name: string

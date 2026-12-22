@@ -9,6 +9,7 @@ import { AssistantRepository } from '../src/backend/persistence/repositories'
 import { datasetFixture } from './backendDatasetFixture'
 import type { ToolEffect, ToolExecutionContext } from '../src/contracts/tools'
 import { commandResult } from '../src/backend/tools/commandResult'
+import en from '../locales/en.json'
 
 function fixture(effect: ToolEffect = 'retryable') {
   const policy: GuardPolicy = { defaultWrite: { decision: 'allow' }, tools: {}, commands: {}, files: { visitMode: 'allow-all-except-blocked', defaultRead: { decision: 'allow' }, defaultWrite: { decision: 'allow' }, allowedToVisit: ['**'], allowedToWrite: ['**'], blocked: [], readOverrides: {}, writeOverrides: {} }, dangerousMode: { enabled: false, scope: 'off' }, pluginPresets: {} }
@@ -52,6 +53,14 @@ describe('backend Guard layers', () => {
     test.context.guardLayers = { channel: { blocked: ['Notes/**'] }, chat: { fileWriteOverrides: { '**': { decision: 'allow' } } } }
     expect(await test.executor.execute(test.call, test.context)).toMatchObject({ success: false, error: { code: 'GUARD_DENIED' } })
     expect(test.execute).not.toHaveBeenCalled()
+  })
+  it('refuses a Guard on ask that this tool cannot ask for with that reason, never as a person declining', async () => {
+    const test = fixture(); test.policy.tools.write_note = { decision: 'confirm' }
+    const { approve: _approve, ...context } = test.context
+    const result = await test.executor.execute(test.call, context as ToolExecutionContext)
+    expect(result).toMatchObject({ success: false, error: { code: 'GUARD_CONFIRM_UNAVAILABLE', message: en['assistant.backend.guardCannotAsk'].replace('{{value}}', 'write_note') } })
+    expect(JSON.stringify(result)).not.toMatch(/declined/i)
+    expect(test.state).not.toHaveBeenCalledWith('AWAITING_APPROVAL'); expect(test.execute).not.toHaveBeenCalled()
   })
   it('rechecks policy after approval and rejects changed permission before executing', async () => {
     const test = fixture(); test.policy.tools.write_note = { decision: 'confirm' }

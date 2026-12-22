@@ -23,7 +23,7 @@ import { readDocument, writeDocument, writeDocuments, requireRevision, type Conf
 import { backendApi } from './runtime'
 
 export { normalizeCommands } from './commandConfig'
-export { listChats, readChat, saveChat, renameChat, setChatPinned, deleteChat, clearChat, readGuardOverrides, saveGuardOverrides } from './threads'
+export { listChats, readChat, saveChat, renameChat, setChatPinned, deleteChat, clearChat } from './threads'
 export { appendMemory, readMemory } from './memory'
 
 // ── Defaults ───────────────────────────────────────────────────────────────
