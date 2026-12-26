@@ -441,6 +441,28 @@ describe('the import of Assistant 2.x', () => {
     expect(await readChannelConfigurations('/realm', {})).toEqual({ other, [BOT]: { type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true, guard: { defaultWrite: 'deny' } } })
   })
 
+  it('imports a connection that had no Guard layers so that it runs, and none beside connections that lost theirs', async () => {
+    settings()
+    text(`${DATA}/config/channels.md`, formatMarkdown({ connections: [BOT] }, '# Connections'))
+    text(`${DATA}/config/channels/${BOT}.md`, formatMarkdown({ type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true, includes: [] }, '# Meadow bot'))
+    json(`${DATA}/runtime/configuration/channel-policies.json`, {})
+    const layers = `${DATA}/channels/policies.json`, index = `${DATA}/channels/index.md`
+    text(index, formatMarkdown({ connections: ['other'] }, '# Connections'))
+    expect((await import21())!.failed).toEqual({ 'config/channels': expect.stringContaining('Guard layers of the connections are missing') })
+    expect(files.has(layers)).toBe(false)
+    files.delete(index)
+    expect((await import21())!.failed).toEqual({})
+    expect(JSON.parse(read(layers))).toEqual({})
+    expect(await readChannelConfigurations('/realm', {})).toEqual({ [BOT]: { type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true } })
+  })
+
+  it('carries a setting it cannot read over as it is, so its stricter side holds', async () => {
+    text(`${DATA}/settings.md`, formatMarkdown({ schemaVersion: 1, showTelegram: false, automaticChatNaming: 'no', defaultProfileId: null }, '# Assistant settings'))
+    const ledger = (await import21())!
+    expect(ledger.log).toContain('settings.md: the value of automaticChatNaming is not valid here. It was copied as it is and has to be set again.')
+    expect(await effectiveSettings('/realm')).toMatchObject({ showTelegram: false, automaticChatNaming: false, refused: expect.arrayContaining(['automaticChatNaming', 'defaultProfileId']) })
+  })
+
   it('copies the rest when one part cannot be read, and only that part again', async () => {
     await oldRealm('2.2.0')
     const blocked = new Set([`${DATA}/settings.md`, `${DATA}/rules/tone.md`, `${DATA}/personalities/default/instructions.md`, `${DATA}/config/projects/${PROJECT}.md`, `${DATA}/config/channels/${BOT}.md`, `${DATA}/chats/${MOSS}/settings.json`])

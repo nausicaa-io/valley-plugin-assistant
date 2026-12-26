@@ -8,12 +8,12 @@ import type { QueuedTurn } from '../../contracts/execution'
 import type { AiChatThread, AiMessage, InboundAttachment } from '../../types'
 import { attachmentFileName } from '../attachments'
 import { channelConversationId } from '../channels/conversation'
-import { CHANNEL_INDEX, channelSchema } from '../configuration/channels'
+import { CHANNEL_INDEX, channelSchema, LAYERS_MISSING } from '../configuration/channels'
 import { projectSchema } from '../configuration/conversations'
 import { readDocument, writeDocument } from '../configuration/documents'
 import { isBuiltInInstructionNote } from '../configuration/instructions'
 import { configurationPath, formatMarkdown, NOTE_LIMIT, noteReference, parseMarkdown, relativeAssistantNote, utf8Size } from '../configuration/markdown'
-import { accepted, conversationSettingsSchema, routingSchema } from '../configuration/schemas'
+import { accepted, conversationSettingsSchema, routingSchema, withRefused } from '../configuration/schemas'
 import { savedSettingsSchema, SETTINGS_NOTE, settingsSeed } from '../configuration/settings'
 import * as fs from '../filesystem'
 import { isSafeName } from '../paths'
@@ -165,8 +165,9 @@ class Import {
     }
     const { schemaVersion: _version, ...values } = metadata
     const { value, dropped } = accepted(savedSettingsSchema, values)
-    for (const { path: key } of dropped) this.note(`settings.md: the value of ${key} is not valid here and was left at its default.`)
-    await this.replace('settings.md', SETTINGS_NOTE, formatMarkdown(value, body || '# Assistant settings'), settingsSeed(this.api))
+    // It stays refused in the new note, so its stricter side holds until the person sets it again (`settingsOf`).
+    for (const { path: key } of dropped) this.note(`settings.md: the value of ${key} is not valid here. It was copied as it is and has to be set again.`)
+    await this.replace('settings.md', SETTINGS_NOTE, formatMarkdown(withRefused(value, values, dropped), body || '# Assistant settings'), settingsSeed(this.api))
   }
 
   /** `rules/*.md` applied to every conversation; here such a note is a drop-in note in `instructions/`. */
@@ -251,7 +252,9 @@ class Import {
     const own = await readDocument(layersFile, this.api), listed = await readDocument(indexFile, this.api)
     const present = listed.content ? parseMarkdown(listed.content, listedConnections, CHANNEL_INDEX) : null
     const added = connections.filter(id => !present?.metadata.connections.includes(id)), limited = added.filter(id => policies[id] !== undefined)
-    if (limited.length) {
+    if (added.length && !own.content && present?.metadata.connections.length) throw new Error(LAYERS_MISSING)
+    // Written for connections without layers too: a list without this file counts as one that lost them.
+    if (limited.length || added.length && !own.content) {
       const merged = { ...(own.content ? z.record(z.unknown()).parse(JSON.parse(own.content)) : {}), ...Object.fromEntries(limited.map(id => [id, policies[id]])) }
       await writeDocument(layersFile, JSON.stringify(merged, null, 2) + '\n', own.revision, this.api)
     }

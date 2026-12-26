@@ -403,6 +403,44 @@ describe('canonical Markdown configuration', () => {
     await expect(writeChannelConfigurations(root, { x: { ...config.telegram, token: 'secret' } }, channelConfigurationRevisions(result))).rejects.toThrow()
   })
 
+  it('runs no connection whose file with the Guard layers is gone, not from the last valid copy either', async () => {
+    const config = { bot: { type: 'telegram', name: 'Bot', allowFrom: ['1'], enabled: true, guard: { defaultWrite: 'deny' } } }
+    await writeChannelConfigurations(root, config, channelConfigurationRevisions(await readChannelConfigurations(root, {})))
+    const read = await readChannelConfigurations(root, {})
+    expect(read).toEqual(config)
+    const layers = configurationPath(root, 'channels/policies.json'), saved = await fs.readFile(layers, 'utf8')
+    for (const lose of [() => fs.rm(layers), () => fs.writeFile(layers, '')]) {
+      await lose()
+      await expect(readChannelConfigurations(root, {})).rejects.toThrow('Guard layers of the connections are missing')
+      await expect(readChannelConfigurations(root, {}, backendApi())).rejects.toThrow('Guard layers of the connections are missing')
+      expect(configurationDiagnostics()).toContainEqual(expect.objectContaining({ retained: false, message: expect.stringContaining('policies.json') }))
+      // A save would make the loss permanent.
+      await expect(writeChannelConfigurations(root, config, channelConfigurationRevisions(read))).rejects.toThrow('Guard layers of the connections are missing')
+    }
+    // The list cannot be read either: no copy without layers takes its place.
+    const index = await fs.readFile(configurationPath(root, 'channels/index.md'), 'utf8')
+    await saveNote('channels/index.md', '---\nconnections: [\n---\n')
+    await expect(readChannelConfigurations(root, {})).rejects.toThrow()
+    await saveNote('channels/index.md', index)
+    await fs.writeFile(layers, saved)
+    expect(await readChannelConfigurations(root, {})).toEqual(config)
+  })
+
+  it('keeps the Guard layers of a connection taken out of the list by hand, and drops those of one that is removed', async () => {
+    const connection = (name: string) => ({ type: 'telegram', name, allowFrom: ['1'], enabled: true })
+    const bot = { ...connection('Bot'), guard: { defaultWrite: 'deny' } }, other = connection('Other')
+    const save = async (record: Record<string, object>) => writeChannelConfigurations(root, record, channelConfigurationRevisions(await readChannelConfigurations(root, {})))
+    const list = (...connections: string[]) => saveNote('channels/index.md', formatMarkdown({ connections }, '# Connections'))
+    await save({ bot, other })
+    await list('other')
+    await save({ other: { ...other, name: 'Renamed' } })
+    await list('other', 'bot')
+    expect(await readChannelConfigurations(root, {})).toEqual({ bot, other: { ...other, name: 'Renamed' } })
+    // Removed here, its layers go with it.
+    await save({ other })
+    expect(JSON.parse(await fs.readFile(configurationPath(root, 'channels/policies.json'), 'utf8'))).toEqual({})
+  })
+
   it('reads custom command text directly from Markdown edits', async () => {
     await saveCommands(root, [{ name: 'review', prompt: 'First prompt' }], (await readCommandsSnapshot(root)).configurationRevisions)
     await saveNote('commands/review.md', formatMarkdown({ name: 'review', includes: [] }, 'Updated Markdown prompt'))
