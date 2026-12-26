@@ -164,7 +164,7 @@ A conversation is read only when it is used: the chat list comes from the `chat.
 
 ### Coming from Assistant 2
 
-The first start after Assistant 2.1 or 2.2 copies its chats, attachments, waiting messages, settings, rules, personalities, projects and connections into the files above (`src/backend/persistence/import21.ts`), before anything else runs. The import only adds files: it changes and removes no file and no database row of Assistant 2, so going back is installing the older version again. The settings of this version are therefore a file of their own, `settings.v2.md`, beside the old `settings.md`.
+The first start after Assistant 2.1 or 2.2 copies its chats, attachments, waiting messages, settings, rules, personalities, projects and connections into the files above (`src/backend/persistence/import21.ts`), before anything else runs. The import only adds files: it changes and removes no file and no database row of Assistant 2, so going back is installing the older version again (what you change here afterwards can matter to it in two places, deleted chats and custom commands, see below). The settings of this version are therefore a file of their own, `settings.v2.md`, beside the old `settings.md`.
 
 - Deleting an imported chat here is your own act and removes that chat's folder `chats/<id>/`. A chat of the app has its Assistant 2 files in the same folder (`settings.json`, `settings.md`, `thread.jsonl`), so they go with it. The files of any other chat, the old folder of a Telegram or WhatsApp chat (`channels/<connection>/<chat>/`), attachments outside the folder and the database of Assistant 2 stay.
 - A Telegram or WhatsApp chat gets the id its next message looks for, so the conversation continues in it. When that id is taken, or an app chat's own is, the chat is imported beside the other one under a new id; the log names it.
@@ -172,6 +172,7 @@ The first start after Assistant 2.1 or 2.2 copies its chats, attachments, waitin
 - Waiting messages are kept in the queue and never sent by themselves. A plan that waited for approval is open for changes again; no approval is carried over.
 - Connections are taken over only together with their Guard layers: when the file with the layers cannot be read or is empty, no connection is.
 - What could not be read or written (a chat, a note, or a whole part such as the projects) stops nothing else. It is named under `failed` with the reason, the Assistant says so at every start until it is done, and only that is tried again. Content that is not valid is left out and named in the log. An attachment that cannot be opened at two starts is left out too.
+- Custom commands are the one kind of note both versions share (`commands/<name>.md`), so an edit here is an edit of the old note. After going back, Assistant 2 refuses its whole command list when a listed note has a hint text (`arguments`), which it does not know, or was deleted here: remove the hint, or the name from `commands.md`.
 - Not imported, and still in the old files: message ratings, evaluations, chat memory, trajectories (so usage and budgets start at zero) and the chat Guard overrides of 2.1.
 
 ## File tools

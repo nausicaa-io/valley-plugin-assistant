@@ -256,7 +256,8 @@ export async function saveCommands(realmRoot: string, commands: CustomCommand[],
       const expectedRevision = expectedRevisions?.[relative] ?? (!document.content ? document.revision : undefined)
       requireRevision(expectedRevision)
       const includes = document.content ? parseMarkdown(document.content, commandNoteSchema, file).metadata.includes : []
-      notes.push({ file, content: formatMarkdown({ description: command.description, arguments: command.argument, includes }, command.prompt), expectedRevision })
+      // Assistant 2.x reads the same notes and refuses one without its name.
+      notes.push({ file, content: formatMarkdown({ name: command.name, description: command.description, arguments: command.argument, includes }, command.prompt), expectedRevision })
     }
     for (const name of present.filter(name => !clean.some(command => command.name === name))) {
       const relative = `commands/${name}.md`, expectedRevision = expectedRevisions?.[relative]; requireRevision(expectedRevision)
