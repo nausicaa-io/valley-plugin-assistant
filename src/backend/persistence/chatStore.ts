@@ -260,18 +260,17 @@ export class ChatCache {
   readonly logs = new Map<string, { log: ChatLog; end: number; unterminated: boolean }>()
   readonly queue = new KeyedQueue()
   readonly reported = new Set<string>()
-  /** The last `chat.json` read or written per chat (a few dozen), so a commit compares instead of reading. */
-  readonly metas = new Map<string, string>()
+  /**
+   * The last `chat.json` read or written per chat with the revision of its file, so an unchanged one is never read again,
+   * and the time its folder had when it was listed, so a list of unchanged chats asks for no file at all.
+   */
+  readonly metas = new Map<string, { text: string; revision: string; folder?: number }>()
   /** The last run written per chat, so an unchanged run is not written again and the marker changes only with recovery. */
   readonly runs = new Map<string, { text: string; live: boolean }>()
   /** Parsed trajectories with the byte offset read so far, kept by the trajectory store (see trajectory/store.ts). */
   readonly trajectories = new Map<string, unknown>()
   /** The usage of each chat's model calls with the byte offset read so far, kept by usageBudgets.ts. */
   readonly usage = new Map<string, unknown>()
-  remember(id: string, text: string): void {
-    this.metas.delete(id); this.metas.set(id, text)
-    while (this.metas.size > 64) this.metas.delete(this.metas.keys().next().value!)
-  }
   touch(id: string): void {
     const entry = this.logs.get(id)
     if (!entry) return
@@ -300,6 +299,11 @@ const DRAFT_MS = 24 * 60 * 60 * 1000
 /** All this version writes into a chat's folder, the file that makes it a chat first. */
 const OWN_ENTRIES = ['chat.json', 'run.json', 'events.jsonl', 'trajectory.jsonl', 'tool-schemas.json', 'instructions.md', DRAFT_FILE, 'outputs', 'plans', 'attachments']
 
+/** A file's revision: another size or time means it was written, by this backend or from outside. */
+const revisionOf = (stat: { size: number; mtimeMs: number } | null): string => stat ? `${stat.size}:${stat.mtimeMs}` : ''
+/** A folder in `chats/` that may be a chat, with its own time as listed. */
+export interface ChatFolder { id: string; mtimeMs?: number }
+
 export class ChatStore {
   readonly base: string
   constructor(readonly files: StoreFiles, readonly root: string, readonly cache: ChatCache, private report: (message: string) => void = () => {}, private scope: (api: OwnerApi) => StoreFiles = hostFiles) {
@@ -323,12 +327,15 @@ export class ChatStore {
 
   async meta(id: string): Promise<ChatFile | null> {
     if (!isChatId(id)) return null
-    const text = this.cache.metas.get(id) ?? await this.files.read(this.file(id, 'chat.json'))
+    const file = this.file(id, 'chat.json'), revision = revisionOf(await this.files.stat(file)), cached = this.cache.metas.get(id)
+    if (revision && cached?.revision === revision) return JSON.parse(cached.text) as ChatFile
+    this.cache.metas.delete(id)
+    const text = revision ? await this.files.read(file) : null
     if (!text) return null
     try {
       const value = JSON.parse(text) as ChatFile
       if (!value || value.id !== id) return null
-      this.cache.remember(id, text)
+      this.cache.metas.set(id, { text, revision })
       return value
     } catch { this.warn(id, 'chat.json', 1); return null }
   }
@@ -336,11 +343,11 @@ export class ChatStore {
   writeMeta(id: string, meta: ChatFile): Promise<void> { return this.exclusive(id, () => this.saveMeta(id, meta)) }
   private async saveMeta(id: string, meta: ChatFile): Promise<void> {
     const text = JSON.stringify(meta, null, 2)
-    const known = this.cache.metas.get(id)
-    if (known === text) return
-    await this.files.write(this.file(id, 'chat.json'), text)
-    this.cache.remember(id, text)
-    if (known === undefined) await this.files.remove(this.draftFile(id))
+    const known = this.cache.metas.get(id), file = this.file(id, 'chat.json')
+    if (known?.text === text) return
+    await this.files.write(file, text)
+    this.cache.metas.set(id, { text, revision: revisionOf(await this.files.stat(file).catch(() => null)) })
+    if (!known) await this.files.remove(this.draftFile(id))
   }
 
   private draftFile(id: string): string { return `${this.dir(id)}/${DRAFT_FILE}` }
@@ -349,12 +356,30 @@ export class ChatStore {
     return this.exclusive(id, async () => { if (!await this.files.stat(this.dir(id))) await this.files.write(this.draftFile(id), JSON.stringify({ createdAt: Date.now() })) })
   }
 
-  /** Every saved chat's `chat.json`, read a few at a time. Folders without one (unsaved uploads, deletions) are skipped. */
+  /** Every folder that may be a chat. What is kept in memory of a `chat.json` whose folder is gone is dropped. */
+  async folders(): Promise<ChatFolder[]> {
+    const folders = (await this.files.list(this.chatsDir)).filter(entry => entry.kind === 'directory' && isChatId(entry.name)).map(entry => ({ id: entry.name, mtimeMs: entry.mtimeMs }))
+    const present = new Set(folders.map(folder => folder.id))
+    for (const id of [...this.cache.metas.keys()]) if (!present.has(id)) this.cache.metas.delete(id)
+    return folders
+  }
+  /**
+   * The `chat.json` of a listed folder, or null when it has none (unsaved uploads, deletions) or cannot be read. It is
+   * replaced by a rename, which changes the folder's time: with the time of the last list the file is not even looked at.
+   * A program that rewrites it in place is noticed when the chat is opened or saved.
+   */
+  async listed({ id, mtimeMs }: ChatFolder): Promise<ChatFile | null> {
+    const cached = this.cache.metas.get(id)
+    if (mtimeMs && cached?.folder === mtimeMs) return JSON.parse(cached.text) as ChatFile
+    const meta = await this.meta(id).catch(() => null), entry = this.cache.metas.get(id)
+    if (meta && entry) entry.folder = mtimeMs
+    return meta
+  }
+  /** Every saved chat's `chat.json`; those that changed are read, a few at a time. */
   async list(): Promise<ChatFile[]> {
-    const ids = (await this.files.list(this.chatsDir)).filter(entry => entry.kind === 'directory' && isChatId(entry.name)).map(entry => entry.name)
-    const chats: ChatFile[] = []
-    for (let start = 0; start < ids.length; start += 32) {
-      for (const meta of await Promise.all(ids.slice(start, start + 32).map(id => this.meta(id).catch(() => null)))) if (meta) chats.push(meta)
+    const folders = await this.folders(), chats: ChatFile[] = []
+    for (let start = 0; start < folders.length; start += 32) {
+      for (const meta of await Promise.all(folders.slice(start, start + 32).map(folder => this.listed(folder)))) if (meta) chats.push(meta)
     }
     return chats
   }

@@ -54,15 +54,15 @@ export const CHAT_PAGE_SIZE = 200
 /** One page of non-empty chat summaries in id order; `cursor` names the last chat read while more remain. */
 export async function listChatPage(realmRoot: string, page: { limit?: number; cursor?: string } = {}, api: OwnerApi = backendApi()): Promise<{ chats: AiChatSummary[]; cursor?: string }> {
   const store = chatStore(api, realmRoot)
-  const ids = (await store.files.list(store.chatsDir)).filter(entry => entry.kind === 'directory' && isChatId(entry.name)).map(entry => entry.name).sort()
+  const folders = (await store.folders()).sort((a, b) => a.id < b.id ? -1 : 1)
   const limit = page.limit ?? CHAT_PAGE_SIZE, chats: AiChatSummary[] = []
-  let index = page.cursor === undefined ? 0 : ids.findIndex(id => id > page.cursor!)
-  if (index < 0) index = ids.length
-  for (; index < ids.length && chats.length < limit; index++) {
-    const meta = await store.meta(ids[index]).catch(() => null)
+  let index = page.cursor === undefined ? 0 : folders.findIndex(folder => folder.id > page.cursor!)
+  if (index < 0) index = folders.length
+  for (; index < folders.length && chats.length < limit; index++) {
+    const meta = await store.listed(folders[index])
     if (meta && listed(meta, false)) chats.push(summaryOf(meta))
   }
-  return index < ids.length ? { chats, cursor: ids[index - 1] } : { chats }
+  return index < folders.length ? { chats, cursor: folders[index - 1].id } : { chats }
 }
 
 export async function readChat(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<AiChatThread | null> {

@@ -142,12 +142,12 @@ export async function stat(file: string, api: StorageApi = backendApi()) {
   return { ...result, mtime: new Date(result.mtimeMs), isFile: () => result.kind === 'file', isDirectory: () => result.kind === 'directory', isSymbolicLink: () => result.kind === 'symlink' }
 }
 export const lstat = stat
-export interface DirectoryEntry { name: string; isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }
+export interface DirectoryEntry { name: string; mtimeMs?: number; isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }
 export function readdir(file: string, options?: undefined, api?: StorageApi): Promise<string[]>
 export function readdir(file: string, options: { withFileTypes: true }, api?: StorageApi): Promise<DirectoryEntry[]>
 export async function readdir(file: string, options?: { withFileTypes: true }, api: StorageApi = backendApi()): Promise<string[] | DirectoryEntry[]> {
   const entries = await api.storage.list(await storageLocation(file, 'read', api))
-  return options?.withFileTypes ? entries.map((entry) => ({ name: entry.name, isFile: () => entry.kind === 'file', isDirectory: () => entry.kind === 'directory', isSymbolicLink: () => entry.kind === 'symlink' })) : entries.map((entry) => entry.name)
+  return options?.withFileTypes ? entries.map((entry) => ({ name: entry.name, mtimeMs: entry.mtimeMs, isFile: () => entry.kind === 'file', isDirectory: () => entry.kind === 'directory', isSymbolicLink: () => entry.kind === 'symlink' })) : entries.map((entry) => entry.name)
 }
 export function queueFileWrite<T>(file: string, run: () => Promise<T>, _api: StorageApi = backendApi()): Promise<T> {
   const backend = backendApi()

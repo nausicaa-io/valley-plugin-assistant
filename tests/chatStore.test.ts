@@ -152,6 +152,42 @@ describe('per-chat folder store', () => {
     expect(store.memory.tree(store.dir('older'))).toEqual(['settings.json', 'thread.jsonl'])
   })
 
+  it('reads each chat.json once: a second list asks for no file, a changed chat is the only one read again', async () => {
+    const store = memoryStore()
+    for (let index = 0; index < 200; index++) await store.files.write(store.file(`chat-${index}`, 'chat.json'), JSON.stringify(meta(`chat-${index}`, index)))
+    const read = vi.spyOn(store.memory, 'read'), stat = vi.spyOn(store.memory, 'stat')
+    expect(await store.list()).toHaveLength(200)
+    expect(read).toHaveBeenCalledTimes(200)
+    read.mockClear(); stat.mockClear()
+    expect(await store.list()).toHaveLength(200)
+    expect(read).not.toHaveBeenCalled()
+    expect(stat).not.toHaveBeenCalled()
+    // Written from outside, for example by a sync of the realm.
+    await store.files.write(store.file('chat-7', 'chat.json'), JSON.stringify({ ...meta('chat-7', 7), title: 'Fern survey' }))
+    expect((await store.list()).find(chat => chat.id === 'chat-7')?.title).toBe('Fern survey')
+    expect(read.mock.calls).toEqual([[store.file('chat-7', 'chat.json')]])
+    // Saved here: what was written is known.
+    read.mockClear()
+    await store.writeMeta('chat-8', { ...meta('chat-8', 8), title: 'Lichen survey' })
+    expect((await store.list()).find(chat => chat.id === 'chat-8')?.title).toBe('Lichen survey')
+    expect(read).not.toHaveBeenCalled()
+    await store.files.remove(store.dir('chat-9'))
+    expect(await store.list()).toHaveLength(199)
+    expect(store.cache.metas.size).toBe(199)
+  })
+
+  it('sees a chat.json that was changed or removed from outside before it saves the chat', async () => {
+    const store = memoryStore()
+    await store.commit('moss', { meta: meta('moss'), messages: [{ role: 'user', content: 'Count moss' }] })
+    await store.files.write(store.file('moss', 'chat.json'), JSON.stringify({ ...meta('moss'), title: 'Renamed elsewhere', titleOrigin: 'manual', titleRevision: 1, colour: 'green' }))
+    expect(await store.meta('moss')).toMatchObject({ title: 'Renamed elsewhere' })
+    await store.files.write(store.file('moss', 'chat.json'), JSON.stringify({ ...meta('moss'), title: 'Renamed again', titleOrigin: 'manual', titleRevision: 2, colour: 'green' }))
+    await store.commit('moss', { meta: { ...meta('moss'), updatedAt: 9 } })
+    expect(JSON.parse(store.memory.text(store.file('moss', 'chat.json'))!)).toMatchObject({ title: 'Renamed again', colour: 'green', updatedAt: 9 })
+    await store.files.remove(store.file('moss', 'chat.json'))
+    expect(await store.meta('moss')).toBeNull()
+  })
+
   it('lists 1,000 chats from their chat.json files and opens one with 5,000 events', async () => {
     const store = memoryStore()
     for (let index = 0; index < 1000; index++) await store.files.write(store.file(`chat-${index}`, 'chat.json'), JSON.stringify(meta(`chat-${index}`, index)))
