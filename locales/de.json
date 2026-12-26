@@ -352,6 +352,7 @@
   "assistant.backend.unknownChannel": "Unbekannter Kanal: {{value}}",
   "assistant.backend.unknownChannelType": "Unbekannter Kanaltyp: {{value}}",
   "assistant.backend.unknownConnection": "Unbekannte Verbindung",
+  "assistant.backend.importIncomplete": "Einige Chats oder Einstellungen von Assistant 2 konnten nicht kopiert werden ({{value}}). Deine alten Dateien sind unverändert, und der Assistent versucht es beim nächsten Start erneut. Die Gründe stehen in {{file}}.",
   "assistant.backend.invalidRule": "Ungültiger Regelname: {{value}}",
   "assistant.backend.invalidPersonality": "Ungültige Persönlichkeits-ID: {{value}}",
   "assistant.backend.startupFailed": "Der Assistent konnte beim Schritt „{{step}}“ nicht starten ({{value}}). Starte die App neu; wenn das wieder passiert, schick Claude diese Meldung.",

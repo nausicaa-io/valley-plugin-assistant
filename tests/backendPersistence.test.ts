@@ -577,6 +577,20 @@ describe('Assistant package persistence', () => {
 
 
 
+  it('starts and says so once when something of Assistant 2 could not be copied', async () => {
+    const data = '.valley/plugins/data/assistant'
+    files.set(`${data}/settings.md`, encoder.encode('---\nschemaVersion: 1\n---\n\n# Assistant settings\n'))
+    files.set(`${data}/chats/fern/settings.json`, encoder.encode('{"id":"fe'))
+    const dispose = register(api as unknown as PluginBackendApi)
+    try {
+      const listChats = rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]
+      await listChats({})
+      const messages = rpc.emit.mock.calls.filter(([name]) => name === 'backendError').map(([, value]) => value)
+      expect(messages).toEqual([`Some chats or settings of Assistant 2 could not be copied (1). Your old files are unchanged, and the Assistant tries again at the next start. The reasons are in ${data}/state/import-2x.json.`])
+      expect(JSON.parse(decoder.decode(files.get(`${data}/state/import-2x.json`))).failed).toEqual({ 'chats/fern': 'settings.json cannot be read' })
+    } finally { await dispose() }
+  })
+
   it('seeds only its own Markdown metadata and opens no realm-wide grant at startup', async () => {
     const dispose = register(api as unknown as PluginBackendApi)
     try {

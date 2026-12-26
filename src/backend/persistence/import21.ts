@@ -8,18 +8,18 @@ import type { QueuedTurn } from '../../contracts/execution'
 import type { AiChatThread, AiMessage, InboundAttachment } from '../../types'
 import { attachmentFileName } from '../attachments'
 import { channelConversationId } from '../channels/conversation'
-import { channelSchema } from '../configuration/channels'
+import { CHANNEL_INDEX, channelSchema } from '../configuration/channels'
 import { projectSchema } from '../configuration/conversations'
 import { readDocument, writeDocument } from '../configuration/documents'
 import { isBuiltInInstructionNote } from '../configuration/instructions'
 import { configurationPath, formatMarkdown, NOTE_LIMIT, noteReference, parseMarkdown, relativeAssistantNote, utf8Size } from '../configuration/markdown'
 import { conversationSettingsSchema, routingSchema } from '../configuration/schemas'
-import { savedSettingsSchema, SETTINGS_NOTE } from '../configuration/settings'
+import { savedSettingsSchema, SETTINGS_NOTE, settingsSeed } from '../configuration/settings'
 import * as fs from '../filesystem'
 import { isSafeName } from '../paths'
 import { backendApi, REALM_ROOT } from '../runtime'
 import { boundedQuery } from '../searchQuery'
-import { DEFAULT_PROFILE_ID, DEFAULT_ROUTING } from '../store'
+import { DEFAULT_PROFILE_ID, DEFAULT_ROUTING, defaultPersonalityNote } from '../store'
 import { settingsRevision } from '../threads'
 import { channelStore, type InboundReceipt } from './channelStore'
 import { ASSISTANT_DATA, CHAT_SETTING_KEYS, chatFileOf, chatInstructionsNote, chatStore, isChatId, messageFingerprint, type ChatAttachment, type ChatFile, type ChatStore } from './chatStore'
@@ -54,12 +54,15 @@ export interface ImportLedger {
   sessions: number
   /** Every imported chat by its 2.x folder: the id it had and the id it has now. */
   chats: Record<string, { id: string; chat: string }>
-  /** Chats that could not be imported, with the reason; they are tried again at the next start. */
+  /** Chats, notes and whole parts that could not be read or written, with the reason; they are tried again at the next start. */
   failed: Record<string, string>
+  /** What a person may want to know: content that was not valid, copies that differed, names that changed. */
   log: string[]
 }
 
-const LEDGER = 'state/import-2x.json'
+/** Where the ledger is, below the data folder. */
+export const LEDGER = 'state/import-2x.json'
+const emptyLedger = (): ImportLedger => ({ schemaVersion: 1, importedAt: Date.now(), sessions: 0, chats: {}, failed: {}, log: [] })
 /** Any of these in the data folder means Assistant 2.x ran here; this version writes none of them. */
 const TRACES = new Set(['settings.md', 'config', 'runtime', 'rules'])
 const RECEIPT_MS = 7 * 86_400_000
@@ -69,6 +72,7 @@ const UNREADABLE = 'An attachment cannot be opened: '
 const PLACEHOLDER = /^# Conversation instructions\s+Add instructions for this conversation here, or use includes to link a Markdown note\. [^\n]*$/
 const loose = z.object({}).passthrough()
 const included = z.object({ includes: z.array(z.string()).optional() }).passthrough()
+const listedConnections = z.object({ connections: z.array(z.string()).default([]) }).passthrough()
 const oldChatSettings = conversationSettingsSchema.passthrough()
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
@@ -108,18 +112,20 @@ class Import {
   readonly ledger: ImportLedger
   private readonly references = new Map<string, OldAttachment[]>()
   private readonly attachments = new Map<string, OldAttachment>()
-  /** Telegram and WhatsApp conversations whose newest chat failed: no older one may take their id meanwhile. */
+  /** Telegram and WhatsApp conversations with a chat that failed: no older one may take their id meanwhile. */
   private readonly held = new Set<string>()
 
   constructor(private readonly api: OwnerApi, private readonly root: string, private readonly store: ChatStore, private readonly prior: ImportLedger | null) {
     this.files = store.files; this.base = store.base
-    this.ledger = { ...(prior ? structuredClone(prior) : { schemaVersion: 1 as const, importedAt: Date.now(), sessions: 0, chats: {}, log: [] }), failed: {} }
+    this.ledger = { ...(prior ? structuredClone(prior) : emptyLedger()), failed: {} }
   }
 
   async run(sessions: number): Promise<ImportLedger> {
-    if (!this.prior) await this.configuration()
-    await this.chats()
-    await this.receipts()
+    const configuration: Array<[string, () => Promise<void>]> = [['settings.md', () => this.settings()], ['rules', () => this.rules()], ['personalities', () => this.personalities()],
+      ['projects', () => this.projects()], ['config/channels', () => this.connections()], ['commands.md', () => this.commands()]]
+    for (const [name, work] of configuration) if (!this.prior || Object.keys(this.prior.failed).some(key => key === name || key.startsWith(`${name}/`))) await this.part(name, work)
+    await this.part('chats', () => this.chats())
+    await this.part('inbound_receipts', () => this.receipts())
     this.ledger.sessions = sessions
     if (JSON.stringify(this.ledger) !== JSON.stringify(this.prior)) await this.files.write(`${this.base}/${LEDGER}`, JSON.stringify(this.ledger, null, 2))
     return this.ledger
@@ -127,10 +133,14 @@ class Import {
 
   private note(message: string): void { if (!this.ledger.log.includes(message)) this.ledger.log.push(message) }
   private read(name: string): Promise<string | null> { return this.files.read(`${this.base}/${name}`) }
-  /** Writes a configuration note of this version when there is none yet. */
-  private async place(name: string, content: string): Promise<boolean> {
+  /** Runs one part of the import. What cannot be read or written stops nothing else: it is named in `failed` and tried again. */
+  private async part(name: string, work: () => Promise<void>): Promise<void> { try { await work() } catch (error) { this.ledger.failed[name] = reason(error) } }
+  /** Whether a later start still has to copy this entry of a configuration folder: one that was copied and then deleted here stays deleted. */
+  private wanted(folder: string, entry: string): boolean { return !this.prior || folder in this.prior.failed || `${folder}/${entry}` in this.prior.failed }
+  /** Writes a configuration note of this version when there is none yet, or only the untouched one a start wrote (`seed`). */
+  private async place(name: string, content: string, seed?: string): Promise<boolean> {
     const file = configurationPath(this.root, name), current = await readDocument(file, this.api)
-    if (current.content) return false
+    if (current.content && current.content !== seed) return false
     await writeDocument(file, content, current.revision, this.api)
     return true
   }
@@ -147,15 +157,6 @@ class Import {
 
   // ── Configuration ───────────────────────────────────────────────────────────
 
-  private async configuration(): Promise<void> {
-    await this.settings()
-    await this.rules()
-    await this.personalities()
-    await this.projects()
-    await this.connections()
-    await this.commands()
-  }
-
   private async settings(): Promise<void> {
     const source = await this.read('settings.md')
     let metadata: Record<string, unknown> | undefined, body = ''
@@ -169,50 +170,56 @@ class Import {
     const { schemaVersion: _version, ...values } = metadata
     const { value, dropped } = accepted(savedSettingsSchema, values)
     for (const key of dropped) this.note(`settings.md: the value of ${key} is not valid here and was left at its default.`)
-    await this.place(SETTINGS_NOTE, formatMarkdown(value, body || '# Assistant settings'))
+    const content = formatMarkdown(value, body || '# Assistant settings')
+    if (!await this.place(SETTINGS_NOTE, content, settingsSeed(this.api)) && await this.read(SETTINGS_NOTE) !== content) this.note(`settings.md was not taken over: ${SETTINGS_NOTE} was already changed here.`)
   }
 
   /** `rules/*.md` applied to every conversation; here such a note is a drop-in note in `instructions/`. */
   private async rules(): Promise<void> {
     for (const entry of await this.files.list(`${this.base}/rules`)) {
-      if (entry.kind !== 'file' || !entry.name.endsWith('.md') || entry.name.startsWith('.')) continue
-      const source = await this.read(`rules/${entry.name}`)
-      if (!source?.trim()) continue
-      let content = relocated(source, relativeAssistantNote(`rules/${entry.name}`))
-      try { parseMarkdown(content, included, entry.name) } catch { content = formatMarkdown({ includes: [] }, source) }
-      if (!isBuiltInInstructionNote(entry.name) && (await this.place(`instructions/${entry.name}`, content) || await this.read(`instructions/${entry.name}`) === content)) continue
-      if (!await this.place(`instructions/rule-${entry.name}`, content)) this.note(`rules/${entry.name} was not copied: instructions/ already has notes of that name.`)
+      if (entry.kind !== 'file' || !entry.name.endsWith('.md') || entry.name.startsWith('.') || !this.wanted('rules', entry.name)) continue
+      await this.part(`rules/${entry.name}`, async () => {
+        const source = await this.read(`rules/${entry.name}`)
+        if (!source?.trim()) return
+        let content = relocated(source, relativeAssistantNote(`rules/${entry.name}`))
+        try { parseMarkdown(content, included, entry.name) } catch { content = formatMarkdown({ includes: [] }, source) }
+        if (!isBuiltInInstructionNote(entry.name) && (await this.place(`instructions/${entry.name}`, content) || await this.read(`instructions/${entry.name}`) === content)) return
+        if (!await this.place(`instructions/rule-${entry.name}`, content)) this.note(`rules/${entry.name} was not copied: instructions/ already has notes of that name.`)
+      })
     }
   }
 
   private async personalities(): Promise<void> {
     for (const entry of await this.files.list(`${this.base}/personalities`)) {
       const id = entry.name, folder = `personalities/${id}`
-      if (entry.kind !== 'directory' || !isSafeName(id)) continue
-      const source = await this.read(`${folder}/instructions.md`), profile = parseJson(await this.read(`${folder}/profile.json`)) as { name?: string; isDefault?: boolean } | null
-      if (!source?.trim() && !profile) continue
-      let content = relocated(source ?? '', relativeAssistantNote(`${folder}/instructions.md`))
-      if (!content.replace(/^\uFEFF/, '').startsWith('---')) {
-        const routing = routingSchema.safeParse(parseJson(await this.read(`${folder}/routing.json`)))
-        content = formatMarkdown({ schemaVersion: 1, id, name: profile?.name || (id === DEFAULT_PROFILE_ID ? 'Default' : id), isDefault: profile?.isDefault ?? id === DEFAULT_PROFILE_ID, routing: routing.success ? routing.data : DEFAULT_ROUTING, includes: [] }, content)
-      }
-      await this.place(`${folder}.md`, content)
+      if (entry.kind !== 'directory' || !isSafeName(id) || !this.wanted('personalities', id)) continue
+      await this.part(folder, async () => {
+        const source = await this.read(`${folder}/instructions.md`), profile = parseJson(await this.read(`${folder}/profile.json`)) as { name?: string; isDefault?: boolean } | null
+        if (!source?.trim() && !profile) return
+        let content = relocated(source ?? '', relativeAssistantNote(`${folder}/instructions.md`))
+        if (!content.replace(/^\uFEFF/, '').startsWith('---')) {
+          const routing = routingSchema.safeParse(parseJson(await this.read(`${folder}/routing.json`)))
+          content = formatMarkdown({ schemaVersion: 1, id, name: profile?.name || (id === DEFAULT_PROFILE_ID ? 'Default' : id), isDefault: profile?.isDefault ?? id === DEFAULT_PROFILE_ID, routing: routing.success ? routing.data : DEFAULT_ROUTING, includes: [] }, content)
+        }
+        await this.place(`${folder}.md`, content, id === DEFAULT_PROFILE_ID ? defaultPersonalityNote() : undefined)
+      })
     }
   }
 
   private async projects(): Promise<void> {
     for (const row of await this.rows<DatasetRecord & { id: string; name: string; instructions: string; folders: unknown; createdAt: number; updatedAt: number; deleting?: boolean }>('projects')) {
-      if (row.deleting) continue
-      const file = `config/projects/${row.id}.md`
-      let name = row.name, body = row.instructions ?? '', includes: string[] = []
-      try {
-        const source = await this.read(file)
-        if (source) { const note = parseMarkdown(relocated(source, relativeAssistantNote(file)), included, file); name = String(note.metadata.name ?? name); body = note.body; includes = note.metadata.includes ?? [] }
-      } catch (error) { this.note(`${file} could not be read (${reason(error)}); the project keeps the values of the database.`) }
-      try {
+      if (row.deleting || !this.wanted('projects', row.id)) continue
+      await this.part(`projects/${row.id}`, async () => {
+        const file = `config/projects/${row.id}.md`, source = await this.read(file)
+        let name = row.name, body = row.instructions ?? '', includes: string[] = []
+        try {
+          if (source) { const note = parseMarkdown(relocated(source, relativeAssistantNote(file)), included, file); name = String(note.metadata.name ?? name); body = note.body; includes = note.metadata.includes ?? [] }
+        } catch (error) { this.note(`${file} is not valid (${reason(error)}); the project keeps the values of the database.`) }
         const folders = (Array.isArray(row.folders) ? row.folders : []).filter(folder => z.string().uuid().safeParse(folder).success)
-        await this.place(`projects/${row.id}.md`, formatMarkdown(projectSchema.parse({ id: row.id, name, folders, createdAt: row.createdAt, updatedAt: row.updatedAt, includes }), body))
-      } catch (error) { this.note(`Project ${row.id} was not imported (${reason(error)}).`) }
+        const project = projectSchema.safeParse({ id: row.id, name, folders, createdAt: row.createdAt, updatedAt: row.updatedAt, includes })
+        if (project.success) await this.place(`projects/${row.id}.md`, formatMarkdown(project.data, body))
+        else this.note(`Project ${row.id} was not imported (${reason(project.error)}).`)
+      })
     }
   }
 
@@ -223,52 +230,69 @@ class Import {
   private async connections(): Promise<void> {
     const index = await this.read('config/channels.md')
     if (!index) return
+    const note = parseMarkdown(index, listedConnections, 'config/channels.md'), layers = await this.read('runtime/configuration/channel-policies.json')
+    // A file 2.x wrote is never empty: an empty one lost its layers, so it is no "without limits".
+    const policies = layers === null ? {} : parseJson(layers) as Record<string, unknown> | null
+    if (!policies || typeof policies !== 'object' || Array.isArray(policies)) throw new Error('The Guard layers of the connections cannot be read')
     const connections: string[] = []
-    let body = ''
-    try {
-      const note = parseMarkdown(index, z.object({ connections: z.array(z.string()).default([]) }).passthrough(), 'config/channels.md')
-      body = note.body
-      const layers = await this.read('runtime/configuration/channel-policies.json'), policies = layers?.trim() ? JSON.parse(layers) as unknown : {}
-      if (!policies || typeof policies !== 'object' || Array.isArray(policies)) throw new Error('The Guard layers of the connections cannot be read')
-      for (const id of note.metadata.connections) {
-        const file = `config/channels/${id}.md`
+    for (const id of note.metadata.connections) {
+      if (!this.wanted('config/channels', id)) continue
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) { this.note(`Connection ${id} was not imported (invalid name).`); continue }
+      await this.part(`config/channels/${id}`, async () => {
+        const file = `config/channels/${id}.md`, source = await this.read(file)
+        let content: string, allowFrom: string[]
         try {
-          if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) throw new Error('invalid name')
-          const source = await this.read(file)
           if (!source) throw new Error('its note is missing')
-          const content = relocated(source, relativeAssistantNote(file)), { allowFrom } = parseMarkdown(content, channelSchema, file).metadata
-          await this.place(`channels/${id}/channel.md`, content)
-          connections.push(id)
-          for (const group of allowFrom.filter(isGroup)) this.note(`Connection ${id}: only members listed by their own ID can use the Assistant in the group ${group}. Add their IDs under Allowed senders.`)
-        } catch (error) { this.note(`Connection ${id} was not imported (${reason(error)}).`) }
-      }
-      if (Object.keys(policies).length) await this.place('channels/policies.json', JSON.stringify(policies, null, 2) + '\n')
-      await this.place('channels/index.md', formatMarkdown({ connections }, body || '# Connections'))
-    } catch (error) { this.note(`The connections were not imported (${reason(error)}).`) }
+          content = relocated(source, relativeAssistantNote(file)); ({ allowFrom } = parseMarkdown(content, channelSchema, file).metadata)
+        } catch (error) { this.note(`Connection ${id} was not imported (${reason(error)}).`); return }
+        await this.place(`channels/${id}/channel.md`, content)
+        connections.push(id)
+        for (const group of allowFrom.filter(isGroup)) this.note(`Connection ${id}: only members listed by their own ID can use the Assistant in the group ${group}. Add their IDs under Allowed senders.`)
+      })
+    }
+    // Beside the connections this version may have by now, and their layers before the index: listing is what lets one run.
+    const layersFile = configurationPath(this.root, 'channels/policies.json'), indexFile = configurationPath(this.root, CHANNEL_INDEX)
+    const own = await readDocument(layersFile, this.api), listed = await readDocument(indexFile, this.api)
+    const present = listed.content ? parseMarkdown(listed.content, listedConnections, CHANNEL_INDEX) : null
+    const added = connections.filter(id => !present?.metadata.connections.includes(id)), limited = added.filter(id => policies[id] !== undefined)
+    if (limited.length) {
+      const merged = { ...(own.content ? z.record(z.unknown()).parse(JSON.parse(own.content)) : {}), ...Object.fromEntries(limited.map(id => [id, policies[id]])) }
+      await writeDocument(layersFile, JSON.stringify(merged, null, 2) + '\n', own.revision, this.api)
+    }
+    if (added.length || !present) await writeDocument(indexFile, formatMarkdown({ connections: [...present?.metadata.connections ?? [], ...added] }, present?.body || note.body || '# Connections'), listed.revision, this.api)
   }
 
   /** The notes in `commands/` are this version's too, but every one of them is a command: there is no list beside them. */
   private async commands(): Promise<void> {
     const source = await this.read('commands.md')
     if (!source) return
-    try {
-      const listed = new Set(parseMarkdown(source, z.object({ commands: z.array(z.string()).default([]) }).passthrough(), 'commands.md').metadata.commands)
-      for (const entry of await this.files.list(`${this.base}/commands`)) if (entry.kind === 'file' && entry.name.endsWith('.md') && !listed.has(entry.name.slice(0, -3))) this.note(`The command /${entry.name.slice(0, -3)} was removed in Assistant 2.x and is active again, because its note is still there.`)
-    } catch (error) { this.note(`commands.md could not be read (${reason(error)}).`) }
+    let listed: Set<string>
+    try { listed = new Set(parseMarkdown(source, z.object({ commands: z.array(z.string()).default([]) }).passthrough(), 'commands.md').metadata.commands) }
+    catch (error) { this.note(`commands.md is not valid (${reason(error)}).`); return }
+    for (const entry of await this.files.list(`${this.base}/commands`)) if (entry.kind === 'file' && entry.name.endsWith('.md') && !listed.has(entry.name.slice(0, -3))) this.note(`The command /${entry.name.slice(0, -3)} was removed in Assistant 2.x and is active again, because its note is still there.`)
   }
 
   // ── Chats ───────────────────────────────────────────────────────────────────
 
   private async chats(): Promise<void> {
-    const { sources, broken } = await this.folders()
+    const { sources, broken, unread } = await this.folders()
     const removed = new Set((await this.rows<DatasetRecord & { id: string }>('chat_cleanup')).map(row => String(row.id)))
     const cleared = new Set((await this.rows<Row>('conversation_deletions', {}, ['id', 'conversationId'])).map(row => String(row.conversationId ?? row.id)))
     const known = new Set([...Object.values(this.ledger.chats).map(value => value.id), ...sources.map(source => source.meta.id)])
     // A chat the database holds and no folder: 2.x writes the folder after the database, and again at its next start.
     for (const { id } of await this.rows<Row>('sessions', {}, ['id'])) {
       if (known.has(id) || removed.has(id) || cleared.has(id)) continue
-      const thread = (await this.session(id))?.thread, key = [...broken.keys()].find(folder => folder === `chats/${safeSegment(id)}`)
+      let thread: OldSession['thread']
+      try { thread = (await this.session(id))?.thread } catch (error) { this.ledger.failed[`sessions/${id}`] = reason(error); continue }
       if (!thread) continue
+      const homes = [`chats/${safeSegment(id)}`, ...thread.channelId ? [`channels/${safeSegment(thread.channelId)}/${safeSegment(id)}`] : []]
+      // Its folder is there but could not be read just now: it is tried again as a whole, not taken from the database.
+      if ([...unread].some(folder => homes.some(home => home === folder || home.startsWith(`${folder}/`)))) {
+        const conversation = conversationOf({ ...thread, id })
+        if (conversation) this.held.add(conversation)
+        continue
+      }
+      const key = homes.find(home => broken.has(home))
       if (key) broken.delete(key)
       sources.push({ key: key ?? `sessions/${id}`, folder: Boolean(key), meta: { ...thread, id } })
       this.note(`${key ?? `Chat ${id}`} was taken from the database, because its settings.json ${key ? 'cannot be read' : 'does not exist'}.`)
@@ -292,21 +316,21 @@ class Import {
     }
   }
 
-  /** The chat folders of 2.x that were not imported yet, and those whose `settings.json` cannot be read. */
-  private async folders(): Promise<{ sources: Source[]; broken: Map<string, string> }> {
-    const keys: string[] = [], sources: Source[] = [], broken = new Map<string, string>()
+  /** The chat folders of 2.x that were not imported yet, those whose `settings.json` is not valid, and those that cannot be opened now. */
+  private async folders(): Promise<{ sources: Source[]; broken: Map<string, string>; unread: Set<string> }> {
+    const keys: string[] = [], sources: Source[] = [], broken = new Map<string, string>(), unread = new Set<string>()
+    const open = async (folder: string, work: () => Promise<void>) => { try { await work() } catch (error) { this.ledger.failed[folder] = reason(error); unread.add(folder) } }
     const inside = async (folder: string) => { for (const entry of await this.files.list(`${this.base}/${folder}`)) if (entry.kind === 'directory' && !entry.name.startsWith('.')) keys.push(`${folder}/${entry.name}`) }
     await inside('chats')
-    for (const entry of await this.files.list(`${this.base}/channels`)) if (entry.kind === 'directory') await inside(`channels/${entry.name}`)
-    for (const key of keys) {
-      if (this.ledger.chats[key]) continue
+    for (const entry of await this.files.list(`${this.base}/channels`)) if (entry.kind === 'directory') await open(`channels/${entry.name}`, () => inside(`channels/${entry.name}`))
+    for (const key of keys) if (!this.ledger.chats[key]) await open(key, async () => {
       const text = await this.read(`${key}/settings.json`)
-      if (text === null) continue
+      if (text === null) return
       const meta = parseJson(text) as OldMeta | null
       if (typeof meta?.id === 'string' && meta.id) sources.push({ key, folder: true, meta })
       else broken.set(key, 'settings.json cannot be read')
-    }
-    return { sources, broken }
+    })
+    return { sources, broken, unread }
   }
 
   private async session(id: string): Promise<OldSession | null> {
@@ -520,12 +544,20 @@ function stableId(value: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
-/** Imports what Assistant 2.x left in this realm. A realm it never ran in, or one already imported, costs two reads. */
+/**
+ * Imports what Assistant 2.x left in this realm. A realm it never ran in, or one already imported, costs two reads. It
+ * never rejects: what went wrong is in `failed`, the Assistant starts without it and the next start tries again.
+ */
 export async function import21(api: OwnerApi = backendApi(), root = REALM_ROOT): Promise<ImportLedger | null> {
-  const store = chatStore(api, root)
-  const prior = parseJson(await store.files.read(`${store.base}/${LEDGER}`)) as ImportLedger | null
-  if (!prior && !(await store.files.list(store.base)).some(entry => TRACES.has(entry.name))) return null
-  const { revision = 0 } = await api.data.dataset('sessions').query({ select: ['id'], limit: 1 })
-  if (prior && prior.sessions === revision && !Object.keys(prior.failed).length) return prior
-  return new Import(api, root, store, prior).run(revision)
+  let prior: ImportLedger | null = null
+  try {
+    const store = chatStore(api, root)
+    prior = parseJson(await store.files.read(`${store.base}/${LEDGER}`)) as ImportLedger | null
+    if (!prior && !(await store.files.list(store.base)).some(entry => TRACES.has(entry.name))) return null
+    const { revision = 0 } = await api.data.dataset('sessions').query({ select: ['id'], limit: 1 })
+    if (prior && prior.sessions === revision && !Object.keys(prior.failed).length) return prior
+    return await new Import(api, root, store, prior).run(revision)
+  } catch (error) {
+    return { ...(prior ?? emptyLedger()), failed: { ...prior?.failed, [LEDGER]: reason(error) } }
+  }
 }

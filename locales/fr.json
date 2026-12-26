@@ -352,6 +352,7 @@
   "assistant.backend.unknownChannel": "Canal inconnu : {{value}}",
   "assistant.backend.unknownChannelType": "Type de canal inconnu : {{value}}",
   "assistant.backend.unknownConnection": "Connexion inconnue",
+  "assistant.backend.importIncomplete": "Certaines conversations ou certains réglages d’Assistant 2 n’ont pas pu être copiés ({{value}}). Vos anciens fichiers sont inchangés et l’assistant réessaiera au prochain démarrage. Les raisons se trouvent dans {{file}}.",
   "assistant.backend.invalidRule": "Nom de règle invalide : {{value}}",
   "assistant.backend.invalidPersonality": "Identifiant de personnalité invalide : {{value}}",
   "assistant.backend.startupFailed": "L’assistant n’a pas pu démarrer à l’étape « {{step}} » ({{value}}). Redémarrez l’application ; si cela se reproduit, envoyez ce message à Claude.",

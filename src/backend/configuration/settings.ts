@@ -64,13 +64,14 @@ export async function ensureMarkdownConfiguration(root: string, api: Configurati
       if (await readOptional(file, api) === null) await trySeed(file, source, api)
     }
     const file = configurationPath(root, SETTINGS_NOTE)
-    if (await readOptional(file, api) === null) {
-      const legacy = api.settings.get()
-      const allowed = Object.fromEntries(Object.keys(settingsSchema.shape).filter(key => key in legacy).map(key => [key, legacy[key]]))
-      const settings = settingsSchema.parse(allowed)
-      await trySeed(file, formatMarkdown(settings, '# Assistant settings\n\nEdit these values in Markdown. Linked instructions are compiled and validated before each turn. Credentials and permission grants are managed by core.'), api)
-    }
+    if (await readOptional(file, api) === null) await trySeed(file, settingsSeed(api), api)
   })
+}
+/** The settings note a start writes when there is none. */
+export function settingsSeed(api: ConfigurationApi): string {
+  const legacy = api.settings.get()
+  const allowed = Object.fromEntries(Object.keys(settingsSchema.shape).filter(key => key in legacy).map(key => [key, legacy[key]]))
+  return formatMarkdown(settingsSchema.parse(allowed), '# Assistant settings\n\nEdit these values in Markdown. Linked instructions are compiled and validated before each turn. Credentials and permission grants are managed by core.')
 }
 
 export async function effectiveSettings(root: string, api: ConfigurationApi = backendApi()): Promise<MarkdownSettings> {

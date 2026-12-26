@@ -39,12 +39,15 @@ const DEFAULT_INSTRUCTIONS = defaultPersonalitySeed
 
 // ── Low-level read/write ─────────────────────────────────────────────────────
 
+/** The note of the built-in `default` personality before anybody edits it. */
+export const defaultPersonalityNote = (): string => formatMarkdown({ schemaVersion: 1, id: DEFAULT_PROFILE_ID, name: 'Default', isDefault: true, routing: DEFAULT_ROUTING, includes: [] }, DEFAULT_INSTRUCTIONS)
+
 /** Writes the built-in `default` personality note when it is missing, also after it was removed: it cannot be deleted. */
 export async function ensureDefaultPersonality(realmRoot: string, api?: ConfigurationApi): Promise<void> {
   const file = profileInstructionsPath(realmRoot, DEFAULT_PROFILE_ID), document = await readDocument(file, api)
   if (document.content) return
   try {
-    await writeDocument(file, formatMarkdown({ schemaVersion: 1, id: DEFAULT_PROFILE_ID, name: 'Default', isDefault: true, routing: DEFAULT_ROUTING, includes: [] }, DEFAULT_INSTRUCTIONS), document.revision, api)
+    await writeDocument(file, defaultPersonalityNote(), document.revision, api)
   } catch (error) {
     if ((error as { code?: string }).code !== 'REVISION_CONFLICT' || !(await readDocument(file, api)).content) throw error
   }

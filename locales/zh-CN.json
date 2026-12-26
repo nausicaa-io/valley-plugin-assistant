@@ -352,6 +352,7 @@
   "assistant.backend.unknownChannel": "未知频道：{{value}}",
   "assistant.backend.unknownChannelType": "未知频道类型：{{value}}",
   "assistant.backend.unknownConnection": "未知连接",
+  "assistant.backend.importIncomplete": "Assistant 2 的部分聊天或设置未能复制（{{value}}）。旧文件保持不变，助手会在下次启动时重试。原因见 {{file}}。",
   "assistant.backend.invalidRule": "无效的规则名称：{{value}}",
   "assistant.backend.invalidPersonality": "无效的人格标识：{{value}}",
   "assistant.backend.startupFailed": "助手在“{{step}}”步骤中无法启动（{{value}}）。请重新启动应用；如果再次出现，请将此消息发送给 Claude。",

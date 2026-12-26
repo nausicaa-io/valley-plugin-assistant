@@ -5,7 +5,7 @@ import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { initBackend } from '../src/backend/runtime'
 import { channelConversationId } from '../src/backend/channels/conversation'
 import { ChannelReplyService } from '../src/backend/channels/replies'
-import { readChannelConfigurations } from '../src/backend/configuration/channels'
+import { channelConfigurationRevisions, readChannelConfigurations, writeChannelConfigurations } from '../src/backend/configuration/channels'
 import { readProject } from '../src/backend/configuration/conversations'
 import { dropInInstructionNotes } from '../src/backend/configuration/instructions'
 import { formatMarkdown } from '../src/backend/configuration/markdown'
@@ -15,7 +15,7 @@ import { SessionCoordinator } from '../src/backend/engine/coordinator'
 import { channelStore } from '../src/backend/persistence/channelStore'
 import { chatStore, type ChatFile } from '../src/backend/persistence/chatStore'
 import { import21, type ImportMark } from '../src/backend/persistence/import21'
-import { readPersonality } from '../src/backend/store'
+import { ensureScaffold, readPersonality } from '../src/backend/store'
 import { deleteChat, listChats, readChat, renameChat, saveChat } from '../src/backend/threads'
 import { datasetFixture } from './backendDatasetFixture'
 
@@ -375,10 +375,65 @@ describe('the import of Assistant 2.x', () => {
     settings()
     text(`${DATA}/config/channels.md`, formatMarkdown({ connections: [BOT] }, '# Connections'))
     text(`${DATA}/config/channels/${BOT}.md`, formatMarkdown({ type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true, includes: [] }, '# Meadow bot'))
-    text(`${DATA}/runtime/configuration/channel-policies.json`, '{"telegram-meadow":{"defaultWr')
-    const ledger = (await import21())!
-    expect(await readChannelConfigurations('/realm', {})).toEqual({})
-    expect(ledger.log.some(line => line.startsWith('The connections were not imported'))).toBe(true)
+    const layers = `${DATA}/runtime/configuration/channel-policies.json`
+    for (const damaged of ['{"telegram-meadow":{"defaultWr', '']) {
+      text(layers, damaged)
+      expect((await import21())!.failed).toEqual({ 'config/channels': 'The Guard layers of the connections cannot be read' })
+      expect(files.has(`${DATA}/channels/index.md`)).toBe(false)
+    }
+    // Meanwhile this version starts and gets a connection of its own; the repaired file then adds the old one beside it, with its layers.
+    await readChannelConfigurations('/realm', {})
+    const own = await readChannelConfigurations('/realm', {}, api as never), other = { type: 'telegram', name: 'Other bot', allowFrom: ['1'], enabled: true, guard: { defaultWrite: 'ask' } }
+    await writeChannelConfigurations('/realm', { other }, channelConfigurationRevisions(own))
+    json(layers, { [BOT]: { defaultWrite: 'deny' } })
+    expect((await import21())!.failed).toEqual({})
+    expect(await readChannelConfigurations('/realm', {})).toEqual({ other, [BOT]: { type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true, guard: { defaultWrite: 'deny' } } })
+  })
+
+  it('copies the rest when one part cannot be read, and only that part again', async () => {
+    await oldRealm('2.2.0')
+    const blocked = new Set([`${DATA}/settings.md`, `${DATA}/rules/tone.md`, `${DATA}/personalities/default/instructions.md`, `${DATA}/config/projects/${PROJECT}.md`, `${DATA}/config/channels/${BOT}.md`, `${DATA}/chats/${MOSS}/settings.json`])
+    const stat = storage.stat
+    storage.stat = async location => { if (blocked.has(locate(location))) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return stat(location) }
+    try {
+      const first = (await import21())!
+      expect(Object.keys(first.failed).sort()).toEqual([`chats/${MOSS}`, `config/channels/${BOT}`, 'personalities/default', `projects/${PROJECT}`, 'rules/tone.md', 'settings.md'].sort())
+      // Not taken from the database either: the folder is there.
+      expect((await listChats('/realm', true)).map(chat => chat.id)).not.toContain(MOSS)
+      expect(await listChats('/realm', true)).toHaveLength(3)
+      expect(await readChannelConfigurations('/realm', {})).toEqual({})
+      // The Assistant starts: it writes its own settings and default personality.
+      await ensureScaffold('/realm')
+      expect((await readSettingsDocument('/realm')).values.showTelegram).toBe(true)
+      // What was copied and then removed here stays removed.
+      files.delete(`${DATA}/personalities/naturalist.md`); files.delete(`${DATA}/instructions/rule-global.md`)
+
+      blocked.clear()
+      const second = (await import21())!
+      expect(second.failed).toEqual({})
+      expect((await readSettingsDocument('/realm')).values).toMatchObject({ showTelegram: false, defaultProfileId: 'naturalist' })
+      expect(files.has(`${DATA}/instructions/tone.md`)).toBe(true)
+      expect(await readPersonality('/realm', 'default')).toMatchObject({ isDefault: false, instructions: 'Be clear.' })
+      expect(await readProject('/realm', PROJECT)).toMatchObject({ name: 'Fern survey' })
+      expect(await readChannelConfigurations('/realm', {})).toMatchObject({ [BOT]: { guard: { defaultWrite: 'deny' } } })
+      expect((await readChat('/realm', MOSS))!.messages).toHaveLength(2)
+      expect(files.has(`${DATA}/personalities/naturalist.md`)).toBe(false)
+      expect(files.has(`${DATA}/instructions/rule-global.md`)).toBe(false)
+    } finally { storage.stat = stat }
+  })
+
+  it('names the failure instead of stopping the start when the database cannot be read', async () => {
+    settings()
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'One')])
+    const data = api.data, broken = (name: string) => ({ ...data, dataset: (dataset: string) => { if (dataset === name) throw new Error('The database is locked'); return data.dataset(dataset) } }) as typeof data
+    Object.assign(api, { data: broken('sessions') })
+    expect((await import21())!.failed).toEqual({ 'state/import-2x.json': 'The database is locked' })
+    Object.assign(api, { data: broken('attachments') })
+    expect((await import21())!.failed).toEqual({ chats: 'The database is locked' })
+    expect(await readChat('/realm', MOSS)).toBeNull()
+    Object.assign(api, { data })
+    expect((await import21())!.failed).toEqual({})
+    expect((await readChat('/realm', MOSS))!.messages).toHaveLength(1)
   })
 
   it('does not bring back a chat deleted here, and imports one made after going back to 2.x', async () => {
