@@ -14,7 +14,7 @@ import { channelStore } from '../src/backend/persistence/channelStore'
 import { chatStore, type ChatFile } from '../src/backend/persistence/chatStore'
 import { import21, type ImportMark } from '../src/backend/persistence/import21'
 import { readPersonality } from '../src/backend/store'
-import { deleteChat, listChats, readChat, renameChat } from '../src/backend/threads'
+import { deleteChat, listChats, readChat, renameChat, saveChat } from '../src/backend/threads'
 import { datasetFixture } from './backendDatasetFixture'
 
 // ── A realm in memory ─────────────────────────────────────────────────────────
@@ -284,6 +284,47 @@ describe('the import of Assistant 2.x', () => {
     expect(run.queue).toEqual([{ id: TURN, conversationId: MOSS, text: `Turn ${TURN}`, attachments: [], createdAt: 1, priority: 0, editing: true }])
     expect(await chatStore().running()).toEqual([MOSS])
     expect((await readChat('/realm', MOSS))!.plan!.status).toBe('changes')
+  })
+
+  it('keeps a chat usable whose attachment is gone', async () => {
+    settings()
+    const gone = `meadow/media/${MOSS}/gone.png`, root = 'fern.png', kept = `${DATA}/attachment/${MOSS}/kept.txt`
+    text(kept, 'kept'); text(root, 'at the top of the realm')
+    const row = (id: string, path: string) => ({ id, path, fileName: path.split('/').at(-1)!, mime: 'text/plain', kind: 'file', owned: true, sha256: '', state: 'ready', createdAt: 1 })
+    await put('attachments', row(PICTURE, gone), row(GRANT, root), row(BLOB, kept))
+    const file = (id: string, path: string) => ({ id, path, fileName: path.split('/').at(-1)!, kind: 'file' })
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [{ ...said('a', 'One'), attachmentIds: [PICTURE, GRANT, BLOB, 'no-row'], attachmentFiles: [file(PICTURE, gone), file(GRANT, root), file(BLOB, kept)] }],
+      { queue: [{ id: TURN, conversationId: MOSS, text: 'Later', attachments: [file(PICTURE, gone), file(BLOB, kept)], createdAt: 1, priority: 0, editing: false }] })
+    const ledger = (await import21())!
+    expect(ledger.failed).toEqual({})
+    const thread = (await readChat('/realm', MOSS))!, copy = `${DATA}/chats/${MOSS}/attachments/kept.txt`
+    expect(thread.messages[0].attachmentIds).toEqual([BLOB])
+    expect(thread.messages[0].attachmentFiles!.map(value => value.path)).toEqual([gone, root, copy])
+    expect((await chatStore().run(MOSS))!.queue[0].attachments).toEqual([{ path: gone, fileName: 'gone.png', kind: 'file' }, { id: BLOB, path: copy, fileName: 'kept.txt', kind: 'file' }])
+    expect(ledger.log).toEqual(expect.arrayContaining([`chats/${MOSS}: the attachment ${gone} is missing.`, `chats/${MOSS}: the attachment no-row is missing.`]))
+    // The save that follows a turn or any other change goes through.
+    thread.messages.push({ id: 'b', role: 'assistant', content: 'Two', ts: 2 })
+    await saveChat('/realm', thread)
+    expect((await readChat('/realm', MOSS))!.messages).toHaveLength(2)
+  })
+
+  it('tries a chat again whose attachment could not be opened, and then takes it without the file', async () => {
+    settings()
+    const paths = ['fern.txt', 'moss.txt'].map(name => `${DATA}/attachment/${MOSS}/${name}`)
+    for (const path of paths) text(path, 'content')
+    await put('attachments', ...paths.map((path, index) => ({ id: [PICTURE, BLOB][index], path, fileName: path.split('/').at(-1)!, mime: 'text/plain', kind: 'file', owned: true, sha256: '', state: 'ready', createdAt: index })))
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [{ ...said('a', 'One'), attachmentIds: [PICTURE, BLOB] }])
+    const busy = new Set(paths), stat = storage.stat
+    api.storage.stat = (async (location: { handle: string; path: string }) => { if (busy.has(locate(location))) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return stat(location) }) as never
+    try {
+      expect((await import21())!.failed).toEqual({ [`chats/${MOSS}`]: `An attachment cannot be opened: ${paths[0]} (EBUSY)` })
+      expect(await readChat('/realm', MOSS)).toBeNull()
+      busy.delete(paths[0])
+      const second = (await import21())!
+      expect(second.failed).toEqual({})
+      expect(second.log).toContain(`chats/${MOSS}: ${paths[1]} could not be opened at two starts (EBUSY); the chat was imported without it.`)
+      expect((await readChat('/realm', MOSS))!.messages[0].attachmentIds).toEqual([PICTURE])
+    } finally { storage.stat = stat }
   })
 
   it('starts no connection whose Guard layers cannot be read', async () => {

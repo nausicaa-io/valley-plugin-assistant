@@ -63,6 +63,8 @@ const LEDGER = 'state/import-2x.json'
 /** Any of these in the data folder means Assistant 2.x ran here; this version writes none of them. */
 const TRACES = new Set(['settings.md', 'config', 'runtime', 'rules'])
 const RECEIPT_MS = 7 * 86_400_000
+/** How the reason starts when a chat failed over an attachment that is there but cannot be opened. */
+const UNREADABLE = 'An attachment cannot be opened: '
 /** The text 2.x puts into every chat's `settings.md`: it is no instruction. */
 const PLACEHOLDER = /^# Conversation instructions\s+Add instructions for this conversation here, or use includes to link a Markdown note\. [^\n]*$/
 const loose = z.object({}).passthrough()
@@ -372,6 +374,13 @@ class Import {
     const queue = this.queue(source, id, session, pendingMessages)
     const { events, moved } = await this.copyAttachments(source, id, [...messages.flatMap(message => message.attachmentFiles ?? []), ...queue.flatMap(turn => turn.attachments)] as InboundAttachment[], messages.flatMap(message => message.attachmentIds ?? []))
     for (const file of [...messages.flatMap(message => message.attachmentFiles ?? []), ...queue.flatMap(turn => turn.attachments)]) file.path = moved.get(file.path) ?? file.path
+    // Every id a message names must be a file of the chat, or no later save of the chat goes through; `attachmentFiles` still says what was there.
+    const copied = new Set(events.map(event => event.attachment.id))
+    for (const message of messages) if (message.attachmentIds) message.attachmentIds = message.attachmentIds.filter(value => {
+      if (!copied.has(value) && !this.attachments.has(value)) this.note(`${key}: the attachment ${value} is missing.`)
+      return copied.has(value)
+    })
+    for (const file of queue.flatMap(turn => turn.attachments)) if (file.id && !copied.has(file.id)) delete file.id
 
     const file = chatFileOf({ ...meta, id, title: meta.title ?? '', createdAt: meta.createdAt ?? meta.updatedAt ?? 0, updatedAt: meta.updatedAt ?? meta.createdAt ?? 0, messages } as AiChatThread)
     const imported: ImportMark = { from: key, id: source.meta.id, version: '2.x' }
@@ -414,8 +423,8 @@ class Import {
       wanted.set(known.id, known); paths.add(known.path)
     }
     for (const record of [...wanted.values()].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || (a.id < b.id ? -1 : 1))) {
-      const from = path.join(this.root, record.path), found = await this.locate(record.path)
-      if (!found) { this.note(`${key}: the attachment ${record.path} is missing.`); continue }
+      const from = path.join(this.root, record.path), found = await this.locate(key, record.path)
+      if (!found) continue
       const name = attachmentFileName(record.fileName || path.basename(record.path)), ext = path.extname(name)
       let free = name
       for (let n = 2; names.has(free.toLocaleLowerCase()); n++) free = `${name.slice(0, name.length - ext.length)} (${n})${ext}`
@@ -430,11 +439,24 @@ class Import {
     return { events, moved }
   }
 
-  private async locate(relative: string): Promise<{ size: number } | null> {
+  /**
+   * An attachment's file; null when it is gone or lies where no attachment can. Any other error may pass (a busy file, a
+   * drive that is not connected), so it fails the chat once; if the next start meets one again, the chat comes without the file.
+   */
+  private async locate(key: string, relative: string): Promise<{ size: number } | null> {
+    if (!relative.startsWith(`${ASSISTANT_DATA}/`)) {
+      const blobs = relative.lastIndexOf('/blobs/')
+      try { fs.bindAttachmentFolder(blobs >= 0 ? relative.slice(0, blobs) : path.dirname(path.dirname(relative))) } catch { this.note(`${key}: the attachment ${relative} lies outside the folders this version reads.`); return null }
+    }
     try {
-      if (!relative.startsWith(`${ASSISTANT_DATA}/`)) { const blobs = relative.lastIndexOf('/blobs/'); fs.bindAttachmentFolder(blobs >= 0 ? relative.slice(0, blobs) : path.dirname(path.dirname(relative))) }
-      return await this.files.stat(path.join(this.root, relative))
-    } catch (error) { this.note(`${relative} cannot be opened (${reason(error)}).`); return null }
+      const found = await this.files.stat(path.join(this.root, relative))
+      if (!found) this.note(`${key}: the attachment ${relative} is missing.`)
+      return found
+    } catch (error) {
+      if (!this.prior?.failed[key]?.startsWith(UNREADABLE)) throw new Error(`${UNREADABLE}${relative} (${reason(error)})`)
+      this.note(`${key}: ${relative} could not be opened at two starts (${reason(error)}); the chat was imported without it.`)
+      return null
+    }
   }
 
   private async hash(file: string): Promise<string> {
