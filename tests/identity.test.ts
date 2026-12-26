@@ -17,9 +17,8 @@ describe('the plugin id and its data folder', () => {
   })
 
   it('are written down once in the source', () => {
-    // src/Page.tsx: one constant that only a test reads.
     const written = sources('src').filter(file => /['"`/]plugins\/data\/[a-z]/.test(readFileSync(file, 'utf8').replace(/^\s*(?:\/\/|\/?\*).*$/gm, ''))).map(file => file.replaceAll('\\', '/'))
-    expect(written).toEqual(['src/Page.tsx', 'src/identity.ts'])
+    expect(written).toEqual(['src/identity.ts'])
   })
 
   it('reads a reference to the folder of the former id in the present one, and no other plugin’s', () => {
