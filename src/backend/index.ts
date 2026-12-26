@@ -233,7 +233,9 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     })),
     api.rpc.handle('skills.setEnabled', input => accepted(async () => {
       const value = z.object({ name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64), enabled: z.boolean() }).strict().parse(input)
-      const document = await readSettingsDocument(REALM_ROOT, api), disabled = new Set(document.values.disabledSkills)
+      const document = await readSettingsDocument(REALM_ROOT, api), { skills } = await listSkills(REALM_ROOT, (await effectiveSettings(REALM_ROOT, api)).disabledSkills, api)
+      // Written as the page shows it, so a list that could not be read turns no other skill on.
+      const disabled = new Set([...document.values.disabledSkills, ...skills.filter(skill => !skill.enabled).map(skill => skill.name)])
       if (value.enabled) disabled.delete(value.name); else disabled.add(value.name)
       await saveSettings(REALM_ROOT, { disabledSkills: [...disabled].sort() }, document.revision, api)
       void channelManager.syncCommandMenus?.(REALM_ROOT).catch(() => undefined)

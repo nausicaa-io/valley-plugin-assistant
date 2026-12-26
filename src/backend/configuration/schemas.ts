@@ -18,7 +18,10 @@ export const conversationSettingsSchema = z.object({
 /** Keys of a saved note this version does not know (an older or newer version's): never read, kept by every save. */
 export const foreignKeys = (schema: z.AnyZodObject, metadata: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(metadata).filter(([key]) => !Object.hasOwn(schema.shape, key)))
 
-/** A value a schema refused: `key`, or `key.nested` for one value of a group or one entry of a list. */
+/** In `disabledSkills` of the applied settings: every skill is off, because the list of the skills that are cannot be read. No note can hold it. */
+export const EVERY_SKILL = '*'
+
+/** A value a schema refused:`key`, or `key.nested` for one value of a group or one entry of a list. */
 export interface RefusedValue { path: string; message: string }
 /** The values a schema accepts; a value it refuses is left out (and so gets its default) and named in `dropped`. */
 export function accepted<S extends z.ZodTypeAny>(schema: S, input: Record<string, unknown>): { value: z.output<S>; dropped: RefusedValue[] } {
@@ -32,5 +35,14 @@ export function accepted<S extends z.ZodTypeAny>(schema: S, input: Record<string
     else if (nested !== undefined && inner && typeof inner === 'object' && !Array.isArray(inner) && nested in inner) { delete (inner as Record<string, unknown>)[nested]; dropped.push({ path: `${key}.${nested}`, message }) }
     else { delete value[key]; dropped.push({ path: String(key), message }) }
   }
+}
+/** What a save writes back: the refused values as `input` has them, since they stay in a note until a change names them. */
+export function withRefused(value: Record<string, unknown>, input: Record<string, unknown>, dropped: RefusedValue[]): Record<string, unknown> {
+  const next = { ...value }
+  for (const [key, nested] of dropped.map(({ path }) => path.split('.'))) {
+    const kept = input[key]
+    next[key] = nested === undefined || Array.isArray(kept) ? kept : { ...next[key] as object, [nested]: (kept as Record<string, unknown>)[nested] }
+  }
+  return next
 }
 

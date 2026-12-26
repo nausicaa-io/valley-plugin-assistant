@@ -4,7 +4,7 @@ import { backendApi } from '../runtime'
 import type { ConfigurationApi } from './documents'
 import { writeSnapshot, checkInstructionAccess, configurationPath, contentHash, noteReference, parseMarkdown, readInstructionNote, readOptional, relativeAssistantNote, utf8Size } from './markdown'
 import { lastValidCopy } from './snapshots'
-import { clearConfigurationError, configurationDiagnostics, effectiveSettings, reportConfigurationError, type MarkdownSettings } from './settings'
+import { clearConfigurationError, configurationDiagnostics, defaultProfileOf, effectiveSettings, instructionLink, reportConfigurationError, type MarkdownSettings } from './settings'
 import { instructionSeeds } from './seeds'
 
 /**
@@ -86,9 +86,9 @@ async function noteExists(root: string, reference: string, api: ConfigurationApi
  */
 export async function compileInstructions(root: string, input: InstructionScope, api: ConfigurationApi = backendApi()): Promise<InstructionBundle> {
   const scope = scopeSchema.parse(input), settings = await effectiveSettings(root, api)
-  const roots = [settings.instructions.global]
+  const roots = [instructionLink(settings, 'global')]
   roots.push(...await dropInInstructionNotes(root, settings, api))
-  const profileId = scope.profileId || settings.defaultProfileId || 'default'
+  const profileId = scope.profileId || defaultProfileOf(settings)
   if (!/^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(profileId) || profileId.includes('..')) throw new Error('Invalid personality reference')
   if (!scope.channelReplacesPersonality) {
     const { DEFAULT_PROFILE_ID, ensureDefaultPersonality, readPersonality } = await import('../store')
@@ -96,14 +96,14 @@ export async function compileInstructions(root: string, input: InstructionScope,
     if (!await readPersonality(root, profileId, api)) throw new Error(`Personality not found: ${profileId}`)
     roots.push(relativeAssistantNote(`personalities/${profileId}.md`))
   }
-  if (scope.source) roots.push(settings.instructions[scope.source])
+  if (scope.source) roots.push(instructionLink(settings, scope.source))
   if (scope.channelInstruction) roots.push(scope.channelInstruction)
   if (scope.projectInstruction) roots.push(scope.projectInstruction)
   if (scope.conversationInstruction && await noteExists(root, scope.conversationInstruction, api)) roots.push(scope.conversationInstruction)
-  roots.push(settings.instructions.tools)
-  if (scope.context !== 'EXTERNAL') roots.push(settings.instructions.realm)
-  if (scope.context !== 'REALM') roots.push(settings.instructions.external)
-  if (scope.mode === 'plan') roots.push(settings.instructions.plan)
+  roots.push(instructionLink(settings, 'tools'))
+  if (scope.context !== 'EXTERNAL') roots.push(instructionLink(settings, 'realm'))
+  if (scope.context !== 'REALM') roots.push(instructionLink(settings, 'external'))
+  if (scope.mode === 'plan') roots.push(instructionLink(settings, 'plan'))
   const key = contentHash(JSON.stringify({ root, ...scope, roots }))
   const read = new Map<string, string>()
   try {

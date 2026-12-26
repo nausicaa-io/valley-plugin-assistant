@@ -1,6 +1,6 @@
 import { t } from './runtime'
 import { z } from 'zod'
-import { ensureMarkdownConfiguration, defaultMarkdownSettings, effectiveSettings, SETTINGS_NOTE, settingsOf } from './configuration/settings'
+import { ensureMarkdownConfiguration, defaultMarkdownSettings, defaultProfileOf, effectiveSettings, SETTINGS_NOTE, settingsOf } from './configuration/settings'
 import { formatMarkdown, parseMarkdown, readInstructionNote, relativeAssistantNote, configurationPath } from './configuration/markdown'
 import { defaultPersonalitySeed } from './configuration/seeds'
 import { isBuiltInInstructionNote } from './configuration/instructions'
@@ -128,12 +128,22 @@ const personalityKeys = z.object({
   schemaVersion: z.number().int().min(1).default(1), id: z.string(), name: z.string().min(1), isDefault: z.boolean(), routing: savedRoutingSchema, includes: includesSchema
 })
 export const personalitySchema = personalityKeys.passthrough()
-/** The routing a save writes: the note's own text while the choice is the same, so what another version keeps in it stays. */
+/**
+ * The routing a save writes. Every part whose known values are the same (the default model, the fast one, each rule) stays as
+ * the note has it, so what another version keeps in it stays; a part that was chosen anew is only what was chosen.
+ */
 function routingToSave(routing: RoutingConfig, source: string): unknown {
   const saved = source.startsWith('---') ? parseMarkdown(source, z.object({ routing: z.unknown() }).passthrough()).metadata.routing : undefined
-  const chosen = routingSchema.parse(routing), before = savedRoutingSchema.safeParse(saved)
+  const chosen = savedRoutingSchema.parse(routingSchema.parse(routing)), before = savedRoutingSchema.safeParse(saved)
   if (!before.success) return chosen
-  return JSON.stringify(savedRoutingSchema.parse(chosen)) === JSON.stringify(before.data) ? saved : { ...chosen, ...foreignKeys(savedRoutingSchema, saved as Record<string, unknown>) }
+  const text = saved as Record<string, unknown> & { rules: unknown[] }, same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const left = before.data.rules.map((rule, index) => ({ rule, text: text.rules[index] }))
+  const rules = chosen.rules.map(rule => { const index = left.findIndex(entry => same(entry.rule, rule)); return index < 0 ? rule : left.splice(index, 1)[0].text })
+  return {
+    ...chosen, ...foreignKeys(savedRoutingSchema, text), rules,
+    default: same(chosen.default, before.data.default) ? text.default : chosen.default,
+    ...(chosen.fast ? { fast: same(chosen.fast, before.data.fast) ? text.fast : chosen.fast } : {})
+  }
 }
 
 export async function readPersonality(realmRoot: string, id: string, api?: ConfigurationApi): Promise<AiPersonality | null> {
@@ -289,8 +299,8 @@ export async function saveCommands(realmRoot: string, commands: CustomCommand[],
 
 export async function readConfig(realmRoot: string, api?: ConfigurationApi): Promise<AssistantConfig> {
   if (!api) await ensureScaffold(realmRoot)
-  const settings = api ? await readDocument(configurationPath(realmRoot, SETTINGS_NOTE), api).then(document => document.content ? settingsOf(realmRoot, document.content, api).then(note => note.values) : defaultMarkdownSettings) : await effectiveSettings(realmRoot)
-  const profile = await readPersonality(realmRoot, settings.defaultProfileId || DEFAULT_PROFILE_ID, api)
+  const settings = api ? await readDocument(configurationPath(realmRoot, SETTINGS_NOTE), api).then(document => document.content ? settingsOf(realmRoot, document.content, api).then(note => ({ ...note.values, refused: note.refused })) : defaultMarkdownSettings) : await effectiveSettings(realmRoot)
+  const profile = await readPersonality(realmRoot, defaultProfileOf(settings), api)
   const [instructions, rules, routing, guard, connections] = await Promise.all([
     Promise.resolve(profile?.instructions ?? DEFAULT_INSTRUCTIONS),
     readRules(realmRoot, api),
@@ -305,7 +315,6 @@ export async function readConfig(realmRoot: string, api?: ConfigurationApi): Pro
 
 export async function saveInstructions(realmRoot: string, content: string, expectedRevision: number, api?: ConfigurationApi): Promise<void> {
   requireRevision(expectedRevision)
-  const settings = await effectiveSettings(realmRoot, api)
-  const profile = await readPersonality(realmRoot, settings.defaultProfileId || DEFAULT_PROFILE_ID, api)
+  const profile = await readPersonality(realmRoot, defaultProfileOf(await effectiveSettings(realmRoot, api)), api)
   if (profile) await savePersonality(realmRoot, { ...profile, instructions: content, configurationRevision: expectedRevision }, api)
 }

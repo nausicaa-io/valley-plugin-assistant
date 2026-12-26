@@ -5,6 +5,7 @@ import { z } from 'zod'
 import * as fs from './filesystem'
 import { backendApi } from './runtime'
 import { configurationPath, relativeAssistantNote } from './configuration/markdown'
+import { EVERY_SKILL } from './configuration/schemas'
 import type { ConfigurationApi } from './configuration/documents'
 import type { SkillEntry } from '../commands/registry'
 import realmNotes from '../skills/realm-notes/SKILL.md?raw'
@@ -110,7 +111,7 @@ export async function listSkills(root: string, disabled: readonly string[] = [],
     } catch (error) { issues.push({ path: `${relative}/SKILL.md`, message: error instanceof Error ? error.message : String(error) }) }
   }
   const off = new Set(disabled)
-  return { skills: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)).map(skill => ({ ...skill, enabled: !off.has(skill.name) })), issues }
+  return { skills: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)).map(skill => ({ ...skill, enabled: !off.has(EVERY_SKILL) && !off.has(skill.name) })), issues }
 }
 
 /** What a conversation has that skills may require. */

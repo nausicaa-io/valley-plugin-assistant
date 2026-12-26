@@ -117,6 +117,18 @@ describe('Assistant package persistence', () => {
     } finally { await dispose(); rpc.emit.mockReset() }
   })
 
+  it('switches one skill on and no other when the list of switched-off skills cannot be read', async () => {
+    files.set('.valley/plugins/data/assistant/settings.v2.md', encoder.encode('---\nschemaVersion: 2\ndisabledSkills: [review, Research]\n---\n'))
+    const dispose = register(api as unknown as PluginBackendApi)
+    try {
+      const call = (method: string, input: unknown = {}) => (rpc.handle.mock.calls.find(([name]) => name === method)![1] as (input: unknown) => Promise<unknown>)(input)
+      const on = async () => ((await call('skills.list')) as { skills: Array<{ name: string; enabled: boolean }> }).skills.filter(skill => skill.enabled).map(skill => skill.name)
+      expect(await on()).toEqual([])
+      await call('skills.setEnabled', { name: 'summarize', enabled: true })
+      expect(await on()).toEqual(['summarize'])
+    } finally { await dispose(); rpc.emit.mockReset() }
+  })
+
   it('times out while backend initialization is stalled and fences the late scoped submission', async () => {
     vi.useFakeTimers()
     let release!: () => void

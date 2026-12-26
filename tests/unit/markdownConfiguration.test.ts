@@ -14,6 +14,7 @@ import { configurationDiagnostics, effectiveSettings, readSettingsDocument, save
 import { readChannelConfigurations, writeChannelConfigurations, channelConfigurationRevisions } from '../../src/backend/configuration/channels'
 import { meaningfulNamingContent, generateChatName, normalizeGeneratedTitle } from '../../src/backend/chatNaming'
 import { configurationHandlers } from '../../src/backend/configuration'
+import { listSkills } from '../../src/backend/skills'
 import { defaultPersonalitySeed, instructionSeeds } from '../../src/backend/configuration/seeds'
 import { backendApi } from '../../src/backend/runtime'
 import type { AiChatThread } from '../../src/types'
@@ -144,7 +145,7 @@ describe('canonical Markdown configuration', () => {
       await fs.mkdir(configurationPath(root, ''), { recursive: true })
       await saveNote('settings.v2.md', formatMarkdown(newer, '# Assistant settings'))
       await expect(readConfig(root)).resolves.toMatchObject({ routing: { auto: true } })
-      expect(await effectiveSettings(root)).toMatchObject({ schemaVersion: 3, showTelegram: false, commandReporting: 'context', disabledSkills: ['moss-survey'], instructions: { global: '.valley/plugins/data/assistant/instructions/global.md' } })
+      expect(await effectiveSettings(root)).toMatchObject({ schemaVersion: 3, showTelegram: false, commandReporting: 'context' })
       expect(configurationDiagnostics()).toEqual([expect.objectContaining({ retained: false, message: expect.stringMatching(/commandReporting: .*disabledSkills\.1: .*instructions\.global: /) })])
       // The value is refused, so it is no last valid copy.
       await expect(fs.access(configurationPath(root, 'state/settings.last-valid.json'))).rejects.toThrow()
@@ -174,19 +175,83 @@ describe('canonical Markdown configuration', () => {
       expect(configurationDiagnostics()).toEqual([expect.objectContaining({ retained: true })])
     })
 
-    it('keeps unknown keys of a personality, also in its routing while that is not changed', async () => {
+    it('refuses a turn instead of taking another personality, model or instruction note than the one it cannot read', async () => {
+      await fs.mkdir(configurationPath(root, ''), { recursive: true })
+      const scope = { conversationId: 'chat-1', mode: 'execute' as const, context: 'REALM' as const }
+      for (const key of ['defaultProfileId', 'defaultModel']) {
+        await saveNote('settings.v2.md', `---\nschemaVersion: 2\n${key}:\n---\n`)
+        await expect(readConfig(root)).rejects.toThrow(key)
+        await expect(readConfig(root, backendApi())).rejects.toThrow(key)
+        await expect(compileInstructions(root, scope)).rejects.toThrow(key)
+      }
+      await saveCurrentSettings({ defaultModel: '' })
+      await expect(readConfig(root)).resolves.toMatchObject({ routing: { auto: true } })
+      await fs.rm(configurationPath(root, 'state/settings.last-valid.json'), { force: true })
+      await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, instructions: { global: 7 } }, ''))
+      await expect(compileInstructions(root, scope)).rejects.toThrow('instructions.global')
+      await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, instructions: { plan: 7 } }, ''))
+      await expect(compileInstructions(root, scope)).resolves.toMatchObject({ retained: false })
+      await expect(compileInstructions(root, { ...scope, mode: 'plan' })).rejects.toThrow('instructions.plan')
+    })
+
+    it('takes the stricter side of a switch or limit it cannot read and has no last valid value for', async () => {
+      await fs.mkdir(configurationPath(root, ''), { recursive: true })
+      await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, automaticChatNaming: 'no', sendOnEnter: 'no', importMaxBytes: 'small', disabledSkills: 'research' }, ''))
+      const settings = await effectiveSettings(root)
+      expect(settings).toMatchObject({ automaticChatNaming: false, sendOnEnter: false, importMaxBytes: 1024 })
+      expect((await listSkills(root, settings.disabledSkills)).skills.filter(skill => skill.enabled)).toEqual([])
+      // One entry that cannot be read may be any skill.
+      await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, disabledSkills: ['review', 'Research'] }, ''))
+      expect((await listSkills(root, (await effectiveSettings(root)).disabledSkills)).skills.filter(skill => skill.enabled)).toEqual([])
+      assertCommandOutput('command.settings.read', {}, await readSettingsDocument(root))
+    })
+
+    it('keeps a skill off whose entry became unreadable', async () => {
+      await effectiveSettings(root)
+      await saveCurrentSettings({ disabledSkills: ['research'] })
+      await effectiveSettings(root)
+      await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, disabledSkills: ['review', 'Research'] }, ''))
+      expect((await effectiveSettings(root)).disabledSkills).toEqual(['review', 'research'])
+      expect((await readSettingsDocument(root)).values.disabledSkills).toEqual(['review', 'research'])
+    })
+
+    it('keeps the last valid copy up to date while another value is refused', async () => {
+      await effectiveSettings(root)
+      await saveCurrentSettings({ commandReporting: 'concise', importMaxBytes: 2048 })
+      await effectiveSettings(root)
+      await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, commandReporting: 'silent', importMaxBytes: 4096, automaticChatNaming: false }, ''))
+      expect(await effectiveSettings(root)).toMatchObject({ commandReporting: 'concise', importMaxBytes: 4096 })
+      await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, commandReporting: 'silent', importMaxBytes: 'small', automaticChatNaming: 'no' }, ''))
+      expect(await effectiveSettings(root)).toMatchObject({ commandReporting: 'concise', importMaxBytes: 4096, automaticChatNaming: false })
+    })
+
+    it('keeps the links that applied when the whole group cannot be read and one is set', async () => {
+      const own = '.valley/plugins/data/assistant/instructions/external.md', tools = '.valley/plugins/data/assistant/instructions/plan.md'
+      await effectiveSettings(root)
+      await saveCurrentSettings({ instructions: { global: own } })
+      await effectiveSettings(root)
+      await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, instructions: 'later' }, ''))
+      await saveCurrentSettings({ instructions: { tools } })
+      expect((await readSettingsDocument(root)).values.instructions).toMatchObject({ global: own, tools })
+    })
+
+    it('keeps unknown keys of a personality, also inside its routing in every part that was not chosen anew', async () => {
       await ensureScaffold(root)
       const file = configurationPath(root, 'personalities/default.md'), note = async () => parseMarkdown(await fs.readFile(file, 'utf8'), z.object({}).passthrough()).metadata
-      const routing = { auto: false, default: { provider: 'anthropic', model: 'claude-opus-4-8', effort: 'high' }, rules: [], budget: 5 }
+      const routing = { auto: false, default: { provider: 'anthropic', model: 'claude-opus-4-8', effort: 'high' }, fast: { provider: 'anthropic', model: 'claude-haiku-4-5', effort: 'low' }, rules: [{ kind: 'image', provider: 'openai', model: 'gpt-5', until: 'dusk' }, { match: ['moss'], provider: 'anthropic', model: 'claude-opus-4-8', since: 'dawn' }], budget: 5 }
       await saveNote('personalities/default.md', formatMarkdown({ schemaVersion: 2, id: 'default', name: 'Default', isDefault: true, routing, includes: [], tone: 'calm' }, 'Name the plant.'))
       const personality = (await readPersonality(root, 'default'))!
-      expect(personality).toMatchObject({ instructions: 'Name the plant.', routing: { auto: false, default: { provider: 'anthropic', model: 'claude-opus-4-8' }, rules: [] } })
-      expect(JSON.stringify(personality)).not.toMatch(/tone|effort|budget/)
+      expect(personality).toMatchObject({ instructions: 'Name the plant.', routing: { auto: false, default: { provider: 'anthropic', model: 'claude-opus-4-8' }, rules: [{ kind: 'image' }, { match: ['moss'] }] } })
+      expect(JSON.stringify(personality)).not.toMatch(/tone|effort|budget|until|since/)
       await savePersonality(root, { ...personality, instructions: 'Name the plant and its family.' })
       expect(await note()).toMatchObject({ schemaVersion: 2, tone: 'calm', routing })
       const changed = (await readPersonality(root, 'default'))!
       await savePersonality(root, { ...changed, routing: { ...changed.routing, auto: true } })
-      expect(await note()).toMatchObject({ tone: 'calm', routing: { auto: true, budget: 5 } })
+      expect((await note()).routing).toEqual({ ...routing, auto: true })
+      // Another fast model and one rule less, the other rule moved up: only the new choice is without the old one's keys.
+      const again = (await readPersonality(root, 'default'))!, fast = { provider: 'anthropic', model: 'claude-sonnet-5' }
+      await savePersonality(root, { ...again, routing: { ...again.routing, fast, rules: again.routing.rules.slice(1) } })
+      expect((await note()).routing).toEqual({ ...routing, auto: true, fast, rules: [routing.rules[1]] })
     })
 
     it('makes a personality the default although the settings hold a value it refuses', async () => {
