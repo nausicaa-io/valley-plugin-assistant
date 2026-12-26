@@ -128,6 +128,11 @@ export async function appendFile(file: string, content: string, _encoding: 'utf8
 }
 export async function mkdir(file: string, _options?: { recursive?: boolean }, api: StorageApi = backendApi()): Promise<void> { await api.storage.mkdir(await storageLocation(file, 'write', api)) }
 export async function rename(from: string, to: string, api: StorageApi = backendApi()): Promise<void> { await api.storage.move(await storageLocation(from, 'write', api), await storageLocation(to, 'write', api)) }
+/** Copies a file through the host (never through this backend's memory), replacing an earlier copy. */
+export async function copyFile(from: string, to: string, api: StorageApi = backendApi()): Promise<void> {
+  await mkdir(path.dirname(to), { recursive: true }, api)
+  await api.storage.copy(await storageLocation(from, 'read', api), await storageLocation(to, 'write', api))
+}
 export async function rm(file: string, options?: { recursive?: boolean; force?: boolean }, api: StorageApi = backendApi()): Promise<void> { await api.storage.remove(await storageLocation(file, 'write', api), { recursive: options?.recursive, missingOk: options?.force }) }
 export async function unlink(file: string, api: StorageApi = backendApi()): Promise<void> { await rm(file, undefined, api) }
 export async function access(file: string, api: StorageApi = backendApi()): Promise<void> { if (!await api.storage.stat(await storageLocation(file, 'read', api))) throw missing(file) }

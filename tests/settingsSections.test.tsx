@@ -25,7 +25,7 @@ function createMockValleyApi(options: Parameters<typeof createBaseMock>[0] = {})
       const scope = input as { scope?: string; id?: string }
       const notes = scope.scope === 'conversation' ? [{ id: 'conversation', group: 'instructions', path: `${root}/chats/${scope.id}/settings.md` }]
         : scope.scope === 'channel' ? [{ id: 'channel', group: 'instructions', path: `${root}/channels/${scope.id}/channel.md` }]
-        : scope.scope === 'chat' ? [{ id: 'defaults', group: 'files', path: `${root}/settings.md` }, { id: 'chatNaming', group: 'instructions', key: 'chatNaming', path: `${root}/instructions/chat-naming.md` }]
+        : scope.scope === 'chat' ? [{ id: 'defaults', group: 'files', path: `${root}/settings.v2.md` }, { id: 'chatNaming', group: 'instructions', key: 'chatNaming', path: `${root}/instructions/chat-naming.md` }]
         : [{ id: 'global', group: 'instructions', key: 'global', path: `${root}/instructions/global.md` }]
       return { notes, diagnostics: [], settingsRevision: 0 }
     }
@@ -268,6 +268,15 @@ describe('assistant settings — channel list page', () => {
     expect(mock.driverCalls).toContainEqual(expect.objectContaining({ method: 'setConfig', payload: expect.objectContaining({ channelId: 'telegram', config: expect.objectContaining({ allowFrom: ['fern', 'moss'] }) }) }))
   })
 
+  it('says that the members of a listed Telegram group need their own entry', async () => {
+    await mountSection('telegram', { channels: [channel('telegram', 'Field bot', { allowFrom: ['9001'] })] })
+    fireEvent.click(await screen.findByText('Field bot'))
+    const senders = await screen.findByRole('textbox', { name: 'Allowed senders' })
+    expect(screen.queryByText(/This list names a group/)).toBeNull()
+    fireEvent.change(senders, { target: { value: '9001, -700' } })
+    expect(screen.getByText(/This list names a group/)).toBeVisible()
+  })
+
   it('reaches a connection detail with the keyboard', async () => {
     const { container } = await mountSection('telegram', { channels: [channel('telegram', 'Field bot')] })
     await waitFor(() => expect(container.querySelectorAll('.settings-list-row').length).toBe(1))
@@ -435,7 +444,7 @@ describe('assistant settings — chat pane', () => {
     initRuntime(mock.api)
     render(<Settings section="chat" />)
     const field = await screen.findByRole('textbox', { name: 'Attachment folder' })
-    await act(async () => { await mock.api.settings.set('attachmentFolder', 'meadow/images'); changed.forEach(listener => listener('settings.md')) })
+    await act(async () => { await mock.api.settings.set('attachmentFolder', 'meadow/images'); changed.forEach(listener => listener('settings.v2.md')) })
     expect(field).toHaveValue('meadow/images')
   })
 

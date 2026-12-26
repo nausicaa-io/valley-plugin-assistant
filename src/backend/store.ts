@@ -1,6 +1,6 @@
 import { t } from './runtime'
 import { z } from 'zod'
-import { ensureMarkdownConfiguration, effectiveSettings, settingsSchema } from './configuration/settings'
+import { ensureMarkdownConfiguration, effectiveSettings, savedSettingsSchema, SETTINGS_NOTE, settingsSchema } from './configuration/settings'
 import { formatMarkdown, parseMarkdown, readInstructionNote, relativeAssistantNote, configurationPath } from './configuration/markdown'
 import { defaultPersonalitySeed } from './configuration/seeds'
 import { isBuiltInInstructionNote } from './configuration/instructions'
@@ -158,9 +158,9 @@ export async function listPersonalities(realmRoot: string, api?: ConfigurationAp
     const p = await readPersonality(realmRoot, name, api)
     if (p) out.push(p)
   }
-  const settingsRevision = (await readDocument(configurationPath(realmRoot, 'settings.md'), api)).revision
+  const settingsRevision = (await readDocument(configurationPath(realmRoot, SETTINGS_NOTE), api)).revision
   const revisions = Object.fromEntries(out.map(profile => [profile.id, profile.configurationRevision!]))
-  for (const profile of out) profile.configurationRevisions = { ...revisions, 'settings.md': settingsRevision }
+  for (const profile of out) profile.configurationRevisions = { ...revisions, [SETTINGS_NOTE]: settingsRevision }
   // The default profile sorts first; everything else alphabetically.
   return out.sort((a, b) => (a.isDefault === b.isDefault ? a.name.localeCompare(b.name) : a.isDefault ? -1 : 1))
 }
@@ -179,9 +179,9 @@ export async function savePersonality(realmRoot: string, p: AiPersonality, api?:
     return { file, content: formatMarkdown(personalitySchema.parse({ schemaVersion: 1, id: profile.id, name: profile.name, isDefault: profile.isDefault, routing: profile.routing, includes }), profile.instructions), expectedRevision: profile.configurationRevision }
   }))
   if (promoting) {
-    const expectedRevision = p.configurationRevisions?.['settings.md']; requireRevision(expectedRevision)
-    const file = configurationPath(realmRoot, 'settings.md'), document = await readDocument(file, api)
-    const note = document.content ? parseMarkdown(document.content, settingsSchema, file) : { metadata: settingsSchema.parse({}), body: '# Assistant settings' }
+    const expectedRevision = p.configurationRevisions?.[SETTINGS_NOTE]; requireRevision(expectedRevision)
+    const file = configurationPath(realmRoot, SETTINGS_NOTE), document = await readDocument(file, api)
+    const note = document.content ? parseMarkdown(document.content, savedSettingsSchema, file) : { metadata: savedSettingsSchema.parse({}), body: '# Assistant settings' }
     notes.push({ file, content: formatMarkdown({ ...note.metadata, defaultProfileId: p.id }, note.body), expectedRevision })
   }
   await writeDocuments(notes, api)
@@ -199,7 +199,7 @@ export async function deletePersonality(realmRoot: string, id: string, expectedR
 // command lists at dispatch time.
 
 const COMMAND_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
-export const commandNoteSchema = z.object({ name: z.string().optional(), description: z.string().max(280).optional(), arguments: z.string().max(80).optional(), includes: includesSchema }).strict()
+export const commandNoteSchema = z.object({ name: z.string().optional(), description: z.string().optional(), arguments: z.string().max(80).optional(), includes: includesSchema }).strict()
 
 async function commandNames(realmRoot: string, api?: ConfigurationApi): Promise<string[]> {
   try {
@@ -267,7 +267,7 @@ export async function saveCommands(realmRoot: string, commands: CustomCommand[],
 
 export async function readConfig(realmRoot: string, api?: ConfigurationApi): Promise<AssistantConfig> {
   if (!api) await ensureScaffold(realmRoot)
-  const settings = api ? await readDocument(configurationPath(realmRoot, 'settings.md'), api).then(document => document.content ? parseMarkdown(document.content, settingsSchema, 'settings.md').metadata : settingsSchema.parse({})) : await effectiveSettings(realmRoot)
+  const settings = api ? await readDocument(configurationPath(realmRoot, SETTINGS_NOTE), api).then(document => document.content ? parseMarkdown(document.content, settingsSchema, SETTINGS_NOTE).metadata : settingsSchema.parse({})) : await effectiveSettings(realmRoot)
   const profile = await readPersonality(realmRoot, settings.defaultProfileId || DEFAULT_PROFILE_ID, api)
   const [instructions, rules, routing, guard, connections] = await Promise.all([
     Promise.resolve(profile?.instructions ?? DEFAULT_INSTRUCTIONS),

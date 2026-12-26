@@ -15,10 +15,12 @@ const instructionLinks = z.object({
   telegram: link.default(relativeAssistantNote('instructions/telegram.md')),
   whatsapp: link.default(relativeAssistantNote('instructions/whatsapp.md')),
   chatNaming: link.default(relativeAssistantNote('instructions/chat-naming.md')),
-}).strict()
+})
 
+/** This version's settings note. Assistant 2.x keeps `settings.md`, which is only read once, by the importer. */
+export const SETTINGS_NOTE = 'settings.v2.md'
 export const settingsSchema = z.object({
-  schemaVersion: z.literal(1).default(1),
+  schemaVersion: z.number().int().min(2).default(2),
   showTelegram: z.boolean().default(true), showWhatsApp: z.boolean().default(true),
   sidebarChronological: z.boolean().default(false),
   telegramChronological: z.boolean().default(false), whatsappChronological: z.boolean().default(false),
@@ -34,7 +36,9 @@ export const settingsSchema = z.object({
   /** Skills switched off in Settings → Assistant → Skills: listed there, never offered to the model or in the slash menu. */
   disabledSkills: z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64)).max(200).default([]),
   instructions: instructionLinks.default({}),
-}).strict()
+})
+/** The note as it is written back: keys this version does not know (an older or newer version's) stay in it. */
+export const savedSettingsSchema = settingsSchema.extend({ instructions: instructionLinks.passthrough().default({}) }).passthrough()
 export type MarkdownSettings = z.infer<typeof settingsSchema>
 export interface SettingsDocument { revision: number; values: MarkdownSettings }
 export const defaultMarkdownSettings = settingsSchema.parse({})
@@ -59,7 +63,7 @@ export async function ensureMarkdownConfiguration(root: string, api: Configurati
       const file = configurationPath(root, relative)
       if (await readOptional(file, api) === null) await trySeed(file, source, api)
     }
-    const file = configurationPath(root, 'settings.md')
+    const file = configurationPath(root, SETTINGS_NOTE)
     if (await readOptional(file, api) === null) {
       const legacy = api.settings.get()
       const allowed = Object.fromEntries(Object.keys(settingsSchema.shape).filter(key => key in legacy).map(key => [key, legacy[key]]))
@@ -71,12 +75,12 @@ export async function ensureMarkdownConfiguration(root: string, api: Configurati
 
 export async function effectiveSettings(root: string, api: ConfigurationApi = backendApi()): Promise<MarkdownSettings> {
   await ensureMarkdownConfiguration(root, api)
-  const file = configurationPath(root, 'settings.md'), cache = configurationPath(root, 'state/settings.last-valid.json')
+  const file = configurationPath(root, SETTINGS_NOTE), cache = configurationPath(root, 'state/settings.last-valid.json')
   try {
     const stored = await readOptional(file, api)
     const legacy = api.settings.get()
     const source = stored ?? formatMarkdown(settingsSchema.parse(Object.fromEntries(Object.keys(settingsSchema.shape).filter(key => key in legacy).map(key => [key, legacy[key]]))), '')
-    const { metadata } = parseMarkdown(source, settingsSchema, relativeAssistantNote('settings.md'))
+    const { metadata } = parseMarkdown(source, settingsSchema, relativeAssistantNote(SETTINGS_NOTE))
     await writeSnapshot(cache, { hash: contentHash(source), settings: metadata }, api)
     if (stored !== null) clearConfigurationError(file)
     return metadata
@@ -94,7 +98,7 @@ export async function effectiveSettings(root: string, api: ConfigurationApi = ba
 
 export async function readSettingsDocument(root: string, api: ConfigurationApi = backendApi()): Promise<SettingsDocument> {
   await ensureMarkdownConfiguration(root, api)
-  const file = configurationPath(root, 'settings.md'), document = await readDocument(file, api)
+  const file = configurationPath(root, SETTINGS_NOTE), document = await readDocument(file, api)
   if (!document.content) throw new Error('Assistant settings note is missing')
   return { revision: document.revision, values: parseMarkdown(document.content, settingsSchema, file).metadata }
 }
@@ -102,15 +106,15 @@ export async function readSettingsDocument(root: string, api: ConfigurationApi =
 export async function saveSettings(root: string, patch: Record<string, unknown>, expectedRevision: number, api: ConfigurationApi = backendApi()): Promise<MarkdownSettings> {
   requireRevision(expectedRevision)
   await ensureMarkdownConfiguration(root, api)
-  const file = configurationPath(root, 'settings.md')
+  const file = configurationPath(root, SETTINGS_NOTE)
   const settings = await runExclusive(file, async () => {
     const document = await readDocument(file, api)
     if (!document.content) throw new Error('Assistant settings note is missing')
     if (document.revision !== expectedRevision) throw Object.assign(new Error('Assistant settings changed; reload before patching'), { code: 'REVISION_CONFLICT', outcome: 'not-applied', currentRevision: document.revision })
-    const note = parseMarkdown(document.content, settingsSchema, file)
-    const next = settingsSchema.parse({ ...note.metadata, ...patch })
+    const note = parseMarkdown(document.content, savedSettingsSchema, file)
+    const next = savedSettingsSchema.parse({ ...note.metadata, ...patch, instructions: { ...note.metadata.instructions, ...patch.instructions as object | undefined } })
     await writeDocument(file, formatMarkdown(next, note.body), expectedRevision, api)
-    return next
+    return settingsSchema.parse(next)
   })
   api.rpc.emit('configuration.changed', { settings })
   return settings

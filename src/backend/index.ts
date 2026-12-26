@@ -32,6 +32,7 @@ import type { OutboundDelivery } from './channels/deliveryQueue'
 import { trajectoryHandlers } from './trajectory/store'
 import { usageBudgetHandlers } from './usageBudgets'
 import { channelStore } from './persistence/channelStore'
+import { import21 } from './persistence/import21'
 import { QUESTION_LIMITS } from '../questions'
 export function register(api: PluginBackendApi): () => Promise<void> {
   const workflow = createWorkflowAdapter(api)
@@ -61,8 +62,9 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   }
   const PENDING_LIMIT = 64, TURN_RESERVE = 8
   // A failed start names its step and reaches the user as one plain message (the host drops backend logs); every request then gets the same message.
-  let step = 'resuming cleanup'
-  const ready = Promise.all([resumeAttachmentCleanup(), resumeProjectCleanup()]).then(() => { step = 'indexing chats'; return rebuildChatSearch(REALM_ROOT) }).then(() => { step = 'reading settings'; return readConfig(REALM_ROOT) }).then(() => { step = 'restoring conversations'; return runtime.restore() })
+  // What Assistant 2.x left is copied before anything here cleans up, seeds a note or lists a chat.
+  let step = 'importing the chats of Assistant 2'
+  const ready = import21(api).then(() => { step = 'resuming cleanup'; return Promise.all([resumeAttachmentCleanup(), resumeProjectCleanup()]) }).then(() => { step = 'indexing chats'; return rebuildChatSearch(REALM_ROOT) }).then(() => { step = 'reading settings'; return readConfig(REALM_ROOT) }).then(() => { step = 'restoring conversations'; return runtime.restore() })
     .catch(error => { throw Object.assign(new Error(t('assistant.backend.startupFailed', { step, value: error instanceof Error ? error.message : String(error) })), { code: 'ASSISTANT_NOT_STARTED', outcome: 'not-applied', retryable: false }) })
   void ready.catch(error => api.rpc.emit('backendError', error.message))
   const accepted = <T>(operation: () => Promise<T>, turn = false): Promise<T> => {

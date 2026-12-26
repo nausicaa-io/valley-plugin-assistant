@@ -5,7 +5,7 @@ import { chatSettingsOf } from '../persistence/chatStore'
 import { CHANNEL_INDEX, channelConfigurationNote } from './channels'
 import { projectConfigurationNote, projectSchema, readProject } from './conversations'
 import { configurationPath, contentHash, formatMarkdown, noteReference, parseMarkdown, readInstructionDocument, writeInstructionDocument, readInstructionNote, relativeAssistantNote } from './markdown'
-import { configurationDiagnostics, effectiveSettings, readSettingsDocument, saveInstructionLink, saveSettings } from './settings'
+import { configurationDiagnostics, effectiveSettings, readSettingsDocument, saveInstructionLink, saveSettings, SETTINGS_NOTE } from './settings'
 import { includesSchema, conversationSettingsSchema } from './schemas'
 import { compileInstructionRoots, dropInInstructionNotes, isBuiltInInstructionNote } from './instructions'
 import { runExclusive } from '../fileQueue'
@@ -41,7 +41,7 @@ export async function configurationStatus(root: string, input: unknown = {}, api
       ...Object.entries(settings.instructions).map(([key, value]) => ({ id: key, group: 'instructions' as const, key, path: noteReference(value) })),
       ...(await dropInInstructionNotes(root, settings, api)).map(path => ({ id: `extra:${path.slice(path.lastIndexOf('/') + 1)}`, group: 'instructions' as const, path }))
     ] : request.scope === 'chat' ? [
-      { id: 'defaults', group: 'files', path: relativeAssistantNote('settings.md') },
+      { id: 'defaults', group: 'files', path: relativeAssistantNote(SETTINGS_NOTE) },
       { id: 'chatNaming', group: 'instructions', key: 'chatNaming', path: noteReference(settings.instructions.chatNaming) },
     ] : [
       ...Object.entries(settings.instructions).filter(([key]) => key !== 'chatNaming').map(([key, value]) => ({ id: key, group: 'instructions' as const, key, path: noteReference(value) })),

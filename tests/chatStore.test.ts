@@ -88,6 +88,13 @@ describe('per-chat folder store', () => {
     expect(changed.reasoningEffort).toBeUndefined()
   })
 
+  it('keeps keys of chat.json it does not know through every save, and never shows them as part of the thread', async () => {
+    const { mergeChatFile, threadOf } = await import('../src/backend/persistence/chatStore')
+    const saved = { ...meta('moss'), harness: 'deepseek', imported: { from: 'chats/moss' }, configurationRevision: 1 }
+    expect(threadOf(saved, [])).not.toHaveProperty('harness')
+    expect(mergeChatFile(saved, { ...meta('moss'), configurationRevision: 2 })).toMatchObject({ harness: 'deepseek', imported: { from: 'chats/moss' }, configurationRevision: 2 })
+  })
+
   it('removes a chat by renaming its folder away first, so a removal cut short is found again and never lists', async () => {
     const store = memoryStore()
     await store.commit('moss', { meta: meta('moss'), messages: [{ role: 'user', content: 'Moss' }], run: { ...idle(), state: 'QUEUED', queue: [{ id: 't', conversationId: 'moss', text: 'Moss', attachments: [], createdAt: 1, priority: 0, editing: false }] } })

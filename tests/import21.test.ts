@@ -1,0 +1,306 @@
+// @vitest-environment node
+import { createHash } from 'node:crypto'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { PluginBackendApi } from '@valley/plugin-sdk'
+import { initBackend } from '../src/backend/runtime'
+import { channelConversationId } from '../src/backend/channels/conversation'
+import { readChannelConfigurations } from '../src/backend/configuration/channels'
+import { readProject } from '../src/backend/configuration/conversations'
+import { dropInInstructionNotes } from '../src/backend/configuration/instructions'
+import { formatMarkdown } from '../src/backend/configuration/markdown'
+import { effectiveSettings, readSettingsDocument, saveSettings } from '../src/backend/configuration/settings'
+import { resumeAttachmentCleanup } from '../src/backend/attachments'
+import { channelStore } from '../src/backend/persistence/channelStore'
+import { chatStore, type ChatFile } from '../src/backend/persistence/chatStore'
+import { import21, type ImportMark } from '../src/backend/persistence/import21'
+import { readPersonality } from '../src/backend/store'
+import { deleteChat, listChats, readChat, renameChat } from '../src/backend/threads'
+import { datasetFixture } from './backendDatasetFixture'
+
+// ── A realm in memory ─────────────────────────────────────────────────────────
+
+const DATA = '.valley/plugins/data/assistant'
+const files = new Map<string, Uint8Array>(), grants = new Map<string, string>(), revisions = new Map<string, { content: string | null; revision: number }>()
+const encoder = new TextEncoder(), decoder = new TextDecoder()
+const locate = (location: { handle: string; path: string }) => `${grants.get(location.handle)}/${location.path}`.replace(/\/$/, '')
+const snapshot = (path: string) => {
+  const content = files.has(path) ? decoder.decode(files.get(path)) : null, previous = revisions.get(path)
+  const value = { content, revision: previous ? previous.revision + Number(previous.content !== content) : content === null ? 0 : 1 }
+  revisions.set(path, value)
+  return value
+}
+const join = (path: string, value: Uint8Array, append?: boolean) => { const previous = append ? files.get(path) ?? new Uint8Array() : new Uint8Array(), next = new Uint8Array(previous.length + value.length); next.set(previous); next.set(value, previous.length); files.set(path, next) }
+const below = (path: string) => [...files.keys()].filter(file => file.startsWith(`${path}/`))
+const storage = {
+  open: async ({ area, path, mode }: { area: string; path: string; mode: string }) => { const handle = crypto.randomUUID(); grants.set(handle, area === 'metadata' ? `.valley/${path}` : path); return { handle, path, kind: 'directory', mode } },
+  close: async (handle: string) => { grants.delete(handle) },
+  readDocument: async (location: { handle: string; path: string }) => { const value = snapshot(locate(location)); return { content: value.content ?? '', revision: value.revision } },
+  writeDocument: async (location: { handle: string; path: string }, input: { content: string | null; expectedRevision: number }) => ({ revision: (await storage.writeDocuments([{ location, ...input }])).revisions[0] }),
+  writeDocuments: async (entries: Array<{ location: { handle: string; path: string }; content: string | null; expectedRevision: number }>) => {
+    for (const entry of entries) if (snapshot(locate(entry.location)).revision !== entry.expectedRevision) throw Object.assign(new Error('Revision conflict'), { code: 'REVISION_CONFLICT' })
+    return { revisions: entries.map(entry => { const path = locate(entry.location); if (entry.content === null) files.delete(path); else files.set(path, encoder.encode(entry.content)); return snapshot(path).revision }) }
+  },
+  stat: async (location: { handle: string; path: string }) => { const path = locate(location), value = files.get(path); return value ? { name: path.split('/').at(-1)!, kind: 'file', size: value.length, mtimeMs: 1 } : below(path).length ? { name: path.split('/').at(-1)!, kind: 'directory', size: 0, mtimeMs: 1 } : null },
+  list: async (location: { handle: string; path: string }) => { const path = locate(location); return [...new Set(below(path).map(file => file.slice(path.length + 1).split('/')[0]))].map(name => ({ name, kind: files.has(`${path}/${name}`) ? 'file' : 'directory', size: 0, mtimeMs: 1 })) },
+  readBytes: async (location: { handle: string; path: string }, { offset = 0, maxBytes = 1024 } = {}) => { const value = files.get(locate(location)); if (!value) throw new Error('missing'); const bytes = value.subarray(offset, offset + maxBytes); return { base64: Buffer.from(bytes).toString('base64'), nextOffset: offset + bytes.length, done: offset + bytes.length >= value.length } },
+  write: async (location: { handle: string; path: string }, text: string, append?: boolean) => join(locate(location), encoder.encode(text), append),
+  writeBytes: async (location: { handle: string; path: string }, base64: string, append?: boolean) => join(locate(location), Buffer.from(base64, 'base64'), append),
+  mkdir: async () => {},
+  copy: vi.fn(async (from: { handle: string; path: string }, to: { handle: string; path: string }) => { const value = files.get(locate(from)); if (!value) throw new Error('missing'); files.set(locate(to), value.slice()) }),
+  move: async (from: { handle: string; path: string }, to: { handle: string; path: string }) => {
+    const source = locate(from), target = locate(to), inside = files.has(source) ? [source] : below(source)
+    if (!inside.length) throw new Error('missing')
+    for (const file of inside) { files.set(target + file.slice(source.length), files.get(file)!); files.delete(file) }
+  },
+  remove: async (location: { handle: string; path: string }) => { const path = locate(location); for (const file of [path, ...below(path)]) files.delete(file) }
+}
+let api: PluginBackendApi
+beforeEach(() => {
+  files.clear(); grants.clear(); revisions.clear(); storage.copy.mockClear()
+  api = { storage, data: datasetFixture(), settings: { get: () => ({}) }, policy: { checkFile: async () => {} }, rpc: { emit: vi.fn() }, cache: { clear: async () => ({ deleted: 0 }), delete: async () => false, keys: async () => ({ keys: [], more: false }), get: async () => undefined, set: async () => {} } } as unknown as PluginBackendApi
+  initBackend(api)
+})
+
+// ── What Assistant 2.1.9 and 2.2.0 wrote (invented content) ───────────────────
+
+const MOSS = '11111111-1111-4111-8111-111111111111', EMPTY = '22222222-2222-4222-8222-222222222222', PROJECT = '33333333-3333-4333-8333-333333333333'
+const PICTURE = '44444444-4444-4444-8444-444444444444', BLOB = '55555555-5555-4555-8555-555555555555', GRANT = '66666666-6666-4666-8666-666666666666', TURN = '77777777-7777-4777-8777-777777777777'
+const BOT = 'telegram-meadow', OLD_CHANNEL = `tg-${BOT}-9001`, HASHED = channelConversationId(BOT, '-700', '5')
+const model = { provider: 'anthropic', model: 'claude-haiku-4-5' }
+const routing = { auto: false, default: model, rules: [] }
+const PLACEHOLDER = '# Conversation instructions\n\nAdd instructions for this conversation here, or use includes to link a Markdown note. Model, personality, parser and custom commands are configured in frontmatter. Chat identity, history and approval state are managed separately.'
+type Message = Record<string, unknown>
+type Meta = Record<string, unknown> & { id: string }
+const text = (path: string, value: string) => files.set(path, encoder.encode(value))
+const json = (path: string, value: unknown) => text(path, JSON.stringify(value, null, 2))
+const read = (path: string) => decoder.decode(files.get(path))
+const put = (dataset: string, ...rows: Array<Record<string, unknown>>) => api.data.transaction(rows.map(values => ({ dataset, operation: 'upsert' as const, values: values as never })))
+const durable = (id: string, conversationId: string, state: string, payload: unknown) => ({ id, conversationId, state, revision: 1, payload, updatedAt: 1 })
+
+/** A chat as `saveChat` and the session commit of 2.x left it. */
+async function oldChat(folder: string, meta: Meta, messages: Message[], options: { note?: string; stored?: Message[]; queue?: unknown[]; file?: boolean } = {}) {
+  const full = { createdAt: 10, updatedAt: 20, model: null, title: 'Untitled', preview: '', messageCount: messages.length, configurationRevision: 1, configurationHash: 'old', instructionsPath: `${DATA}/${folder}/settings.md`, ...meta }
+  if (options.file !== false) {
+    json(`${DATA}/${folder}/settings.json`, full)
+    text(`${DATA}/${folder}/settings.md`, options.note ?? formatMarkdown({ schemaVersion: 1, ...(full.model ? { model: full.model } : {}), includes: [] }, PLACEHOLDER))
+    text(`${DATA}/${folder}/thread.jsonl`, messages.map(message => JSON.stringify(message)).join('\n') + (messages.length ? '\n' : ''))
+  }
+  const stored = options.stored ?? messages
+  await put('sessions', durable(meta.id, meta.id, 'IDLE', { conversationId: meta.id, revision: 1, state: 'IDLE', runId: null, streamingText: '', queue: options.queue ?? [], paused: false, error: null, context: null, thread: { ...full, messages: [] }, messageRows: stored.length }))
+  if (stored.length) await put('session_messages', ...stored.map((payload, position) => ({ ...durable(`${meta.id}:${position}`, meta.id, 'STORED', payload), position })))
+}
+
+async function oldRealm(version: '2.1.9' | '2.2.0') {
+  // Configuration
+  text(`${DATA}/README.md`, '# Assistant home\n')
+  text(`${DATA}/settings.md`, formatMarkdown({ schemaVersion: 1, showTelegram: false, defaultProfileId: 'naturalist', attachmentParser: 'markitdown', attachmentFolder: 'meadow/media', importMaxBytes: 33554432, commandReporting: 'concise',
+    instructions: { global: `${DATA}/instructions/global.md`, voice: `${DATA}/instructions/voice.md` } }, '# Assistant settings\n\nMy own remark.'))
+  for (const name of ['global', 'realm', 'external', 'tools', 'plan', 'telegram', 'whatsapp', 'chat-naming', 'voice']) text(`${DATA}/instructions/${name}.md`, formatMarkdown({ includes: [] }, `# ${name}\n\nThe ${name} note.`))
+  text(`${DATA}/instructions/vault.md`, formatMarkdown({ includes: [] }, 'The note of an earlier version.'))
+  text(`${DATA}/rules/tone.md`, '# Tone\n\nBe concise.\n')
+  text(`${DATA}/rules/global.md`, 'A rule that shares a built-in name.\n')
+  text(`${DATA}/personalities/default/instructions.md`, formatMarkdown({ schemaVersion: 1, id: 'default', name: 'Default', isDefault: false, routing, includes: [] }, 'Be clear.'))
+  text(`${DATA}/personalities/naturalist/instructions.md`, formatMarkdown({ schemaVersion: 1, id: 'naturalist', name: 'Naturalist', isDefault: true, routing, includes: ['../../rules/tone.md'] }, 'Describe tree species.'))
+  text(`${DATA}/commands.md`, formatMarkdown({ commands: ['count'] }, '# Custom commands'))
+  text(`${DATA}/commands/count.md`, formatMarkdown({ name: 'count', description: 'Counts ferns. '.repeat(30).trim(), includes: [] }, 'Count the ferns.'))
+  text(`${DATA}/commands/retired.md`, formatMarkdown({ name: 'retired', includes: [] }, 'No longer listed.'))
+  text(`${DATA}/config/projects/${PROJECT}.md`, formatMarkdown({ id: PROJECT, name: 'Fern survey', includes: [] }, 'Use Latin names.'))
+  await put('projects', { id: PROJECT, name: 'Older name', instructions: '', folders: [GRANT], createdAt: 5, updatedAt: 6, deleting: false })
+  text(`${DATA}/config/channels.md`, formatMarkdown({ connections: [BOT] }, '# Connections'))
+  text(`${DATA}/config/channels/${BOT}.md`, formatMarkdown({ type: 'telegram', name: 'Meadow bot', allowFrom: ['9001', '-700'], enabled: true, defaultHarness: 'deepseek', attachmentParser: 'markitdown', includes: [] }, '# Meadow bot'))
+  json(`${DATA}/runtime/configuration/channel-policies.json`, { [BOT]: { defaultWrite: 'deny' } })
+  json(`${DATA}/runtime/configuration/settings.last-valid.json`, { hash: 'x', settings: { showTelegram: false } })
+  if (version === '2.2.0') json(`${DATA}/budgets.json`, { schemaVersion: 1, budgets: [] })
+
+  // An app chat with a picture in its own folder, one in the shared store and one that is gone
+  const picture = `meadow/media/${MOSS}/moss.png`, blob = `${DATA}/attachment/blobs/ab/abcdef`
+  files.set(picture, new Uint8Array([137, 80, 78, 71, 1, 2, 3])); files.set(blob, encoder.encode('a list of lichens'))
+  await put('attachments', { id: PICTURE, path: picture, fileName: 'moss.png', mime: 'image/png', kind: 'image', owned: true, sha256: 'picture-hash', state: 'ready', createdAt: 11 },
+    { id: BLOB, path: blob, fileName: 'moss.png', mime: 'text/plain', kind: 'file', owned: true, sha256: '', state: 'ready', createdAt: 12 })
+  await put('attachment_refs', { attachmentId: PICTURE, chatId: MOSS }, { attachmentId: BLOB, chatId: MOSS })
+  await oldChat(`chats/${MOSS}`, { id: MOSS, title: 'Moss survey', titleOrigin: 'manual', updatedAt: 40, pinned: true, projectId: PROJECT, harness: 'deepseek', model: { provider: 'anthropic', model: 'stale' } }, [
+    { id: 'm1', role: 'user', content: 'Count the moss', ts: 11, attachmentIds: [PICTURE, BLOB], attachmentFiles: [{ fileName: 'moss.png', path: picture, kind: 'image' }, { fileName: 'moss.png', path: blob, kind: 'file' }, { fileName: 'gone.txt', path: `${DATA}/attachment/${MOSS}/gone.txt`, kind: 'file' }] },
+    { id: 'm2', role: 'assistant', content: 'Twelve cushions – größer als gestern.', ts: 12 }
+  ], { note: formatMarkdown({ schemaVersion: 1, model, reasoningEffort: 'high', attachmentParser: 'markitdown', includes: ['./notes.md'] }, 'Answer with a table.') })
+  text(`${DATA}/chats/${MOSS}/notes.md`, 'Included text.\n')
+  json(`${DATA}/chats/${MOSS}/ratings.json`, { m2: 'up' })
+  if (version === '2.1.9') json(`${DATA}/chats/${MOSS}/guard-overrides.json`, { defaultWrite: 'deny' })
+  await oldChat(`chats/${EMPTY}`, { id: EMPTY, title: 'Nothing yet' }, [])
+
+  // Two Telegram chats: one under a legacy id, one in a forum topic under the id both versions compute
+  await oldChat(`channels/${BOT}/${OLD_CHANNEL}`, { id: OLD_CHANNEL, title: 'Field notes', updatedAt: 60, source: 'telegram', channelId: BOT, chatRef: '9001', channelName: 'Meadow bot' }, [{ id: 'inbound:1', role: 'user', content: 'Is it raining?', ts: 50 }, { id: 'a1', role: 'assistant', content: 'Not yet.', ts: 51 }])
+  await oldChat(`channels/${BOT}/${HASHED}`, { id: HASHED, title: 'Topic five', updatedAt: 70, source: 'telegram', channelId: BOT, chatRef: '-700', channelTopicId: '5', channelName: 'Meadow bot' }, [{ id: 'inbound:2', role: 'user', content: 'Hello group', ts: 60 }])
+  await put('inbound_receipts', durable(`inbound:${BOT}:81`, OLD_CHANNEL, 'ACCEPTED', { id: `inbound:${BOT}:81`, conversationId: OLD_CHANNEL, channelId: BOT, chatRef: '9001', senderId: '9001', providerMessageId: '4', receivedAt: Date.now() - 3_600_000 }),
+    durable(`inbound:${BOT}:3`, OLD_CHANNEL, 'ACCEPTED', { id: `inbound:${BOT}:3`, conversationId: OLD_CHANNEL, channelId: BOT, chatRef: '9001', receivedAt: 1 }))
+}
+
+const hashes = () => new Map([...files].map(([path, value]) => [path, createHash('sha256').update(value).digest('hex')]))
+const oldDatasets = ['attachments', 'attachment_refs', 'chat_cleanup', 'projects', 'sessions', 'session_messages', 'conversation_deletions', 'inbound_receipts']
+const rows = async () => JSON.stringify(await Promise.all(oldDatasets.map(name => api.data.dataset(name).query({ limit: 500 }))))
+const saved = async (id: string) => await chatStore().meta(id) as ChatFile & { imported: ImportMark; harness?: string; attachmentParser?: string }
+
+describe.each(['2.1.9', '2.2.0'] as const)('a realm Assistant %s wrote', version => {
+  beforeEach(() => oldRealm(version))
+
+  it('is imported whole, leaves every old file and row as it was, and a second run changes nothing', async () => {
+    const before = hashes(), data = await rows()
+    const ledger = (await import21())!
+    expect(ledger.failed).toEqual({})
+    expect(Object.keys(ledger.chats).sort()).toEqual([`channels/${BOT}/${HASHED}`, `channels/${BOT}/${OLD_CHANNEL}`, `chats/${EMPTY}`, `chats/${MOSS}`].sort())
+    const chats = await listChats('/realm', true)
+    expect(chats).toHaveLength(4)
+    const threads = await Promise.all(chats.map(chat => readChat('/realm', chat.id)))
+    expect(threads.reduce((sum, thread) => sum + thread!.messages.length, 0)).toBe(5)
+
+    const after = hashes()
+    for (const [path, hash] of before) expect([path, after.get(path)]).toEqual([path, hash])
+    expect(await rows()).toBe(data)
+
+    expect(await import21()).toEqual(ledger)
+    expect(hashes()).toEqual(after)
+    // Also when the sessions changed without a new chat, and after this version's own start-up cleanup.
+    await put('sessions', (await api.data.dataset('sessions').get({ id: EMPTY })) as Record<string, unknown>)
+    await import21()
+    await resumeAttachmentCleanup(api as never, Date.now() + 40 * 86_400_000)
+    const later = hashes()
+    for (const [path, hash] of after) if (!path.endsWith('import-2x.json')) expect([path, later.get(path)]).toEqual([path, hash])
+  })
+
+  it('keeps settings, instructions, messages and files of a chat', async () => {
+    const ledger = (await import21())!
+    const thread = (await readChat('/realm', MOSS))!, meta = await saved(MOSS)
+    // `settings.md` of the chat was the truth of 2.x for the model, not `settings.json`.
+    expect(thread).toMatchObject({ title: 'Moss survey', titleOrigin: 'manual', pinned: true, projectId: PROJECT, model, reasoningEffort: 'high', updatedAt: 40 })
+    expect(meta).toMatchObject({ messageCount: 2, preview: 'Twelve cushions – größer als gestern.', harness: 'deepseek', attachmentParser: 'markitdown', imported: { from: `chats/${MOSS}`, id: MOSS, version: '2.x' } })
+    expect(thread).not.toHaveProperty('harness')
+    expect(thread).not.toHaveProperty('imported')
+    expect(read(`${DATA}/chats/${MOSS}/instructions.md`)).toBe(formatMarkdown({ includes: [`${DATA}/chats/${MOSS}/notes.md`] }, 'Answer with a table.'))
+    expect(files.has(`${DATA}/chats/${EMPTY}/instructions.md`)).toBe(false)
+
+    const folder = `${DATA}/chats/${MOSS}/attachments`
+    expect(thread.messages[0].attachmentFiles!.map(file => file.path)).toEqual([`${folder}/moss.png`, `${folder}/moss (2).png`, `${DATA}/attachment/${MOSS}/gone.txt`])
+    expect(files.get(`${folder}/moss.png`)).toEqual(files.get(`meadow/media/${MOSS}/moss.png`))
+    expect(read(`${folder}/moss (2).png`)).toBe('a list of lichens')
+    const records = (await chatStore().log(MOSS)).attachments
+    expect(records.get(PICTURE)).toMatchObject({ path: `${folder}/moss.png`, sha256: 'picture-hash', state: 'ready' })
+    expect(records.get(BLOB)).toMatchObject({ path: `${folder}/moss (2).png`, sha256: createHash('sha256').update('a list of lichens').digest('hex') })
+    expect(ledger.log).toContain(`chats/${MOSS}: the attachment ${DATA}/attachment/${MOSS}/gone.txt is missing.`)
+
+    // A save of this version keeps what it does not know.
+    await renameChat('/realm', MOSS, 'Moss census')
+    expect(await saved(MOSS)).toMatchObject({ title: 'Moss census', harness: 'deepseek', imported: { from: `chats/${MOSS}` } })
+  })
+
+  it('gives a Telegram chat with an old id the id its next message looks for', async () => {
+    await import21()
+    const id = channelConversationId(BOT, '9001')
+    expect((await listChats('/realm', true)).map(chat => chat.id)).not.toContain(OLD_CHANNEL)
+    expect(await readChat('/realm', id)).toMatchObject({ id, title: 'Field notes', channelId: BOT, chatRef: '9001', messages: [{ id: 'inbound:1' }, { id: 'a1' }] })
+    expect(await readChat('/realm', HASHED)).toMatchObject({ title: 'Topic five', channelTopicId: '5' })
+    // An event 2.x answered an hour ago is not answered again; one of last year is not kept.
+    expect(await channelStore().all(BOT, 'receipt')).toEqual([expect.objectContaining({ id: `inbound:${BOT}:81`, conversationId: id })])
+  })
+
+  it('takes over settings, rules, personalities, projects and connections with their Guard layers', async () => {
+    const ledger = (await import21())!
+    expect((await readSettingsDocument('/realm')).values).toMatchObject({ schemaVersion: 2, showTelegram: false, defaultProfileId: 'naturalist', attachmentFolder: 'meadow/media', commandReporting: 'concise' })
+    await saveSettings('/realm', { showTimestamps: false }, (await readSettingsDocument('/realm')).revision)
+    expect(read(`${DATA}/settings.v2.md`)).toContain('attachmentParser: markitdown')
+    expect(read(`${DATA}/settings.v2.md`)).toContain('voice: ')
+    expect(read(`${DATA}/settings.v2.md`)).toContain('My own remark.')
+
+    // Rules apply to every conversation; the retired voice note and the earlier realm note do not.
+    expect(await dropInInstructionNotes('/realm', await effectiveSettings('/realm'))).toEqual([`${DATA}/instructions/rule-global.md`, `${DATA}/instructions/tone.md`])
+    expect(await readPersonality('/realm', 'naturalist')).toMatchObject({ name: 'Naturalist', isDefault: true, routing, instructions: 'Describe tree species.', includes: [`${DATA}/rules/tone.md`] })
+    expect(await readProject('/realm', PROJECT)).toMatchObject({ name: 'Fern survey', instructions: 'Use Latin names.', folders: [GRANT], createdAt: 5 })
+    expect(await readChannelConfigurations('/realm', {})).toEqual({ [BOT]: { type: 'telegram', name: 'Meadow bot', allowFrom: ['9001', '-700'], enabled: true, guard: { defaultWrite: 'deny' } } })
+    expect(read(`${DATA}/channels/${BOT}/channel.md`)).toContain('defaultHarness: deepseek')
+    expect(ledger.log).toContain(`Connection ${BOT}: only members listed by their own ID can use the Assistant in the group -700. Add their IDs under Allowed senders.`)
+    expect(ledger.log.some(line => line.includes('/retired was removed'))).toBe(true)
+  })
+})
+
+describe('the import of Assistant 2.x', () => {
+  const settings = () => text(`${DATA}/settings.md`, formatMarkdown({ schemaVersion: 1 }, '# Assistant settings'))
+  const said = (id: string, content: string): Message => ({ id, role: 'user', content, ts: 1 })
+
+  it('does nothing in a realm Assistant 2.x never ran in', async () => {
+    text(`${DATA}/settings.v2.md`, formatMarkdown({ schemaVersion: 2 }, '# Assistant settings'))
+    const before = hashes()
+    expect(await import21()).toBeNull()
+    expect(hashes()).toEqual(before)
+  })
+
+  it('takes the file where it and the database differ, and says so', async () => {
+    settings()
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'One'), said('b', 'Two')], { stored: [said('a', 'One'), said('b', 'Other'), said('c', 'Three')] })
+    const ledger = (await import21())!
+    expect((await readChat('/realm', MOSS))!.messages.map(message => message.content)).toEqual(['One', 'Two'])
+    expect(ledger.log).toContain(`chats/${MOSS}: the file (2 messages) and the database (3) differ from message 2 on; the file was taken.`)
+  })
+
+  it('takes the database for a damaged file, and for a chat without a folder unless it was removed', async () => {
+    settings()
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'One'), said('b', 'Two')])
+    text(`${DATA}/chats/${MOSS}/thread.jsonl`, `${JSON.stringify(said('a', 'One'))}\n{"id":"b","role":"us`)
+    await oldChat('', { id: 'fern', title: 'Only stored' }, [said('f', 'Fern')], { file: false })
+    await oldChat('', { id: 'gone', title: 'Removed' }, [said('g', 'Gone')], { file: false })
+    await put('conversation_deletions', durable('gone', 'gone', 'DELETED', {}))
+    await import21()
+    expect((await readChat('/realm', MOSS))!.messages).toHaveLength(2)
+    expect(await readChat('/realm', 'fern')).toMatchObject({ title: 'Only stored', messages: [{ content: 'Fern' }] })
+    expect(await readChat('/realm', 'gone')).toBeNull()
+  })
+
+  it('keeps waiting messages without sending them and carries no approval over', async () => {
+    settings()
+    const turn = (id: string, value: Record<string, unknown> = {}) => ({ id, conversationId: MOSS, text: `Turn ${id}`, attachments: [], createdAt: 1, priority: 0, editing: false, ...value })
+    await oldChat(`chats/${MOSS}`, { id: MOSS, mode: 'plan', plan: { id: PROJECT, text: 'Plan', status: 'review', revision: 1, artifactHash: 'x', instructionSnapshotId: 'y' } }, [said('a', 'One')],
+      { queue: [turn(TURN, { questionId: 'q', callbackData: 'plan:approve', targetReference: 'window' }), turn(`approval:${PROJECT}:1`), turn('late', { admissionPending: true })] })
+    await import21()
+    const run = (await chatStore().run(MOSS))!
+    expect(run).toMatchObject({ state: 'INTERRUPTED', paused: true })
+    expect(run.queue).toEqual([{ id: TURN, conversationId: MOSS, text: `Turn ${TURN}`, attachments: [], createdAt: 1, priority: 0, editing: true }])
+    expect(await chatStore().running()).toEqual([MOSS])
+    expect((await readChat('/realm', MOSS))!.plan!.status).toBe('changes')
+  })
+
+  it('starts no connection whose Guard layers cannot be read', async () => {
+    settings()
+    text(`${DATA}/config/channels.md`, formatMarkdown({ connections: [BOT] }, '# Connections'))
+    text(`${DATA}/config/channels/${BOT}.md`, formatMarkdown({ type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true, includes: [] }, '# Meadow bot'))
+    text(`${DATA}/runtime/configuration/channel-policies.json`, '{"telegram-meadow":{"defaultWr')
+    const ledger = (await import21())!
+    expect(await readChannelConfigurations('/realm', {})).toEqual({})
+    expect(ledger.log.some(line => line.startsWith('The connections were not imported'))).toBe(true)
+  })
+
+  it('does not bring back a chat deleted here, and imports one made after going back to 2.x', async () => {
+    settings()
+    await oldChat(`channels/${BOT}/${OLD_CHANNEL}`, { id: OLD_CHANNEL, source: 'telegram', channelId: BOT, chatRef: '9001' }, [said('a', 'One')])
+    await import21()
+    await deleteChat('/realm', channelConversationId(BOT, '9001'))
+    await oldChat(`chats/${MOSS}`, { id: MOSS, title: 'Made later' }, [said('b', 'Two')])
+    await import21()
+    expect((await listChats('/realm', true)).map(chat => chat.id)).toEqual([MOSS])
+  })
+
+  it('keeps both of two old chats of one conversation, and repeats a chat whose copy was cut short', async () => {
+    settings()
+    const channel = { source: 'telegram', channelId: BOT, chatRef: '9001' }, id = channelConversationId(BOT, '9001')
+    await oldChat(`channels/${BOT}/${OLD_CHANNEL}`, { id: OLD_CHANNEL, updatedAt: 90, ...channel }, [said('a', 'Newer')])
+    await oldChat(`channels/${BOT}/tg-older`, { id: 'tg-older', updatedAt: 30, ...channel }, [said('b', 'Older')])
+    const picture = `${DATA}/attachment/${OLD_CHANNEL}/fern.txt`
+    text(picture, 'fern')
+    await put('attachments', { id: PICTURE, path: picture, fileName: 'fern.txt', mime: 'text/plain', kind: 'file', owned: true, sha256: 'h', state: 'ready', createdAt: 1 })
+    await put('attachment_refs', { attachmentId: PICTURE, chatId: OLD_CHANNEL })
+    storage.copy.mockRejectedValueOnce(new Error('Disk is full'))
+    const first = (await import21())!
+    expect(first.failed).toEqual({ [`channels/${BOT}/${OLD_CHANNEL}`]: 'Disk is full' })
+    const second = (await import21())!
+    expect(second.failed).toEqual({})
+    const contents = await Promise.all((await listChats('/realm', true)).map(async chat => (await readChat('/realm', chat.id))!.messages.map(message => message.content)))
+    expect(contents.flat().sort()).toEqual(['Newer', 'Older'])
+    expect(await readChat('/realm', id)).not.toBeNull()
+  })
+})

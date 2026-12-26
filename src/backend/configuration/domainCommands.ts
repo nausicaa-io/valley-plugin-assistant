@@ -19,7 +19,7 @@ export const configurationDomainSchemas = {
   'configuration.commands': z.object({}).strict(),
   'configuration.commands.set': z.object({ commands: z.array(commandSchema).max(100), expectedRevisions: revisions }).strict(),
   'configuration.channels': z.object({}).strict(),
-  'configuration.channels.set': z.object({ connections: z.record(identity, channelSchema.omit({ includes: true }).extend({ guard: guard.optional() })), expectedRevisions: revisions }).strict(),
+  'configuration.channels.set': z.object({ connections: z.record(identity, channelSchema.omit({ includes: true }).extend({ guard: guard.optional() }).strict()), expectedRevisions: revisions }).strict(),
   'configuration.rules': z.object({}).strict(),
   'configuration.rule.set': z.object({ name: identity, content: z.string().max(500000), expectedRevision: revision }).strict()
 }

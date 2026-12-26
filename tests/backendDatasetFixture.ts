@@ -18,7 +18,7 @@ export function datasetFixture(): PluginBackendApi['data'] {
       get: async (where: Record<string, unknown>) => structuredClone(rows.find(row => matches(row, where)) ?? null),
       query: async ({ where = {}, cursor = '0', limit = 500 } = {}) => {
         const filtered = rows.filter(row => matches(row, where)), offset = Number(cursor)
-        return { rows: structuredClone(filtered.slice(offset, offset + limit)), ...(offset + limit < filtered.length ? { cursor: String(offset + limit) } : {}) }
+        return { revision: revisions.get(name) ?? 0, rows: structuredClone(filtered.slice(offset, offset + limit)), ...(offset + limit < filtered.length ? { cursor: String(offset + limit) } : {}) }
       },
       count: async (where = {}) => rows.filter(row => matches(row, where)).length,
       insert: async (record: Record<string, unknown> | Array<Record<string, unknown>>) => { for (const row of Array.isArray(record) ? record : [record]) { if (rows.some(existing => matches(existing, key(row)))) throw new Error('Duplicate record'); rows.push(structuredClone(row)) } },

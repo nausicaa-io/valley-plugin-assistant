@@ -626,6 +626,7 @@
   "assistant.preferences.connection": "连接",
   "assistant.preferences.allowFrom": "允许的发送者",
   "assistant.preferences.allowFromHelp": "以逗号分隔发送者或聊天 ID。列表为空时阻止接收消息。",
+  "assistant.preferences.allowFromGroup": "此列表包含一个群组。只有以自己的 ID 列入的成员才能在群组中使用助手；群组中其他人的消息会被忽略。",
   "assistant.preferences.phoneNumberId": "电话号码 ID",
   "assistant.preferences.graphVersion": "API 版本",
   "assistant.preferences.webhookPort": "Webhook 端口",

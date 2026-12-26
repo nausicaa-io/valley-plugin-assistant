@@ -39,7 +39,7 @@ export async function assertChatWritable(chatId: string, _api: OwnerApi = backen
   if (deletingChats().has(chatId)) throw new Error('This conversation has been deleted')
 }
 
-function attachmentFileName(name: string): string {
+export function attachmentFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? ''
   const ext = path.extname(base).slice(0, 16), stem = base.slice(0, base.length - path.extname(base).length)
   const clean = (value: string) => value.replace(/[\u0000-\u001f\u007f:*?"<>|]/g, '_').replace(/^[.\s]+/, '').trim()

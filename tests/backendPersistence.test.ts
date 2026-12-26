@@ -585,7 +585,8 @@ describe('Assistant package persistence', () => {
       expect(api.storage.open).toHaveBeenCalledWith({ area: 'metadata', path: 'plugins/data/assistant', kind: 'directory', mode: 'read' })
       expect(api.storage.open).toHaveBeenCalledWith({ area: 'metadata', path: 'plugins/data/assistant', kind: 'directory', mode: 'write' })
       expect(vi.mocked(api.storage.open).mock.calls.every(([request]) => request.area === 'metadata' && request.path === 'plugins/data/assistant')).toBe(true)
-      expect(files.has('.valley/plugins/data/assistant/settings.md')).toBe(true)
+      expect(files.has('.valley/plugins/data/assistant/settings.v2.md')).toBe(true)
+      expect(files.has('.valley/plugins/data/assistant/state/import-2x.json')).toBe(false)
       expect(files.has('.valley/plugins/data/assistant/instructions/global.md')).toBe(true)
       // Personalities live only in personalities/<id>.md.
       expect(files.has('.valley/plugins/data/assistant/instructions/personality.md')).toBe(false)

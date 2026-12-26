@@ -626,6 +626,7 @@
   "assistant.preferences.connection": "Conexión",
   "assistant.preferences.allowFrom": "Remitentes permitidos",
   "assistant.preferences.allowFromHelp": "IDs de remitente o chat separados por comas. Una lista vacía bloquea los mensajes entrantes.",
+  "assistant.preferences.allowFromGroup": "Esta lista incluye un grupo. En él solo pueden usar el asistente los miembros que figuran con su propio ID; los mensajes de los demás se ignoran.",
   "assistant.preferences.phoneNumberId": "ID del número de teléfono",
   "assistant.preferences.graphVersion": "Versión de API",
   "assistant.preferences.webhookPort": "Puerto del webhook",

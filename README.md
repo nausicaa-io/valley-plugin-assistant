@@ -117,11 +117,11 @@ Assistant is a manually installed plugin, with the same sandbox and SDK contract
 
 ## Data
 
-Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK dataset is `chat_search`, a cache rebuilt from the chat files; there is no `data.sqlite`.
+Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK dataset it writes is `chat_search`, a cache rebuilt from the chat files; the eight datasets of Assistant 2.x are declared so they can be read (see Coming from Assistant 2).
 
 ```text
 assistant/
-├── settings.md                    all plugin settings (frontmatter) and instruction links
+├── settings.v2.md                 all plugin settings (frontmatter) and instruction links
 ├── instructions/                  built-in instruction notes plus drop-in notes (rules) applied to every conversation
 ├── personalities/<id>.md          one note per personality (frontmatter name and routing, body = instructions)
 ├── commands/<name>.md             custom slash commands: the file name is the command, frontmatter description and
@@ -148,6 +148,7 @@ assistant/
 │   ├── plans/r<n>/                one folder per plan revision, written once by Assistant: plan.md, tasks.md,
 │                                  acceptance.md, decisions.md and instructions.md (the snapshot the review is bound to)
 │   └── attachments/<file name>    the chat's own files under their original names
+├── state/import-2x.json           what was imported from Assistant 2.x: old and new chat ids, failures and a log
 ├── state/running/<chat id>        a marker per run still to recover (running, or turns waiting), so a start reads only those
 ├── state/instructions-last-valid/ one last valid copy per instruction note, used to compile again while a note is invalid
 ├── state/pending-approvals.json   channel approvals still open
@@ -160,6 +161,17 @@ assistant/
 ```
 
 A conversation is read only when it is used: the chat list comes from the `chat.json` files, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
+
+### Coming from Assistant 2
+
+The first start after Assistant 2.1 or 2.2 copies its chats, attachments, waiting messages, settings, rules, personalities, projects and connections into the files above (`src/backend/persistence/import21.ts`), before anything else runs. It only adds files: no file and no database row of Assistant 2 is changed or removed, so going back is installing the older version again. The settings of this version are therefore a file of their own, `settings.v2.md`, beside the old `settings.md`.
+
+- A Telegram or WhatsApp chat gets the id its next message looks for, so the conversation continues in it.
+- Where the file and the database of a chat differ, the file is taken; a damaged or missing file is replaced by the database. Every difference is in the log of `state/import-2x.json`.
+- Waiting messages are kept in the queue and never sent by themselves. A plan that waited for approval is open for changes again; no approval is carried over.
+- Connections are taken over only together with their Guard layers.
+- A chat that could not be imported is named under `failed` and tried again at the next start.
+- Not imported, and still in the old files: message ratings, evaluations, chat memory, trajectories (so usage and budgets start at zero) and the chat Guard overrides of 2.1.
 
 ## File tools
 
@@ -262,7 +274,7 @@ the web through core; `project`: in project chats) and the DeepSeek switches `di
 `user-invocable`; the body is the instructions. Five skills ship with the package (`src/skills/`, copied read-only to
 `runtime/assets/skills/`): `realm-notes`, `summarize`, `write`, `research` (web) and `review` (project). The user's own live
 in `skills/<name>/` in the data folder; one with a bundled skill's name replaces it. Settings → Assistant → Skills lists
-both with a switch each (`disabledSkills` in `settings.md`) and opens the skills and custom-command folders.
+both with a switch each (`disabledSkills` in `settings.v2.md`) and opens the skills and custom-command folders.
 
 The system prompt carries one catalog of the offered skills (names and descriptions, at most 40 entries and 6,000
 characters, the same text for the same skills so it stays in the cached prefix). The model loads a body with the `skill`

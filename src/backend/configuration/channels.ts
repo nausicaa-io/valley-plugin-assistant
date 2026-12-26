@@ -13,7 +13,9 @@ export const channelSchema = z.object({
   phoneNumberId: z.string().max(256).optional(), graphVersion: z.string().regex(/^v\d+\.\d+$/).optional(),
   webhookPort: z.number().int().min(1).max(65535).optional(), publicCallbackUrl: z.string().url().optional(),
   includes: includesSchema,
-}).strict()
+})
+/** Keys of a connection note this version does not know (an older or newer version's): never read, kept by every save. */
+const foreignKeys = (metadata: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(metadata).filter(([key]) => !Object.hasOwn(channelSchema.shape, key)))
 const indexSchema = z.object({ connections: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)).max(100) }).strict()
 type StoredChannel = z.infer<typeof channelSchema> & { guard?: unknown }
 
@@ -47,8 +49,8 @@ export async function writeChannelConfigurations<T extends Record<string, object
     const existing = await readDocument(file, api)
     const expectedRevision = expectedRevisions?.[relative] ?? (!priorIds.includes(id) && !existing.content ? existing.revision : undefined)
     requireRevision(expectedRevision)
-    const prior = existing.content ? parseMarkdown(existing.content, channelSchema, file) : null
-    const metadata = channelSchema.parse({ ...configuration, includes: prior?.metadata.includes ?? [] })
+    const prior = existing.content ? parseMarkdown(existing.content, channelSchema.passthrough(), file) : null
+    const metadata = { ...channelSchema.strict().parse({ ...configuration, includes: prior?.metadata.includes ?? [] }), ...foreignKeys(prior?.metadata ?? {}) }
     const body = prior?.body ?? `# ${metadata.name}\n\nConnection configuration and additional instructions. Credentials and Guard policy are managed by core services. Edit includes to link additional instruction notes.`
     notes.push({ file, content: formatMarkdown(metadata, body), expectedRevision })
     if (guard !== undefined) policies[id] = guard

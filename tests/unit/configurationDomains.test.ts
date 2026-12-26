@@ -37,7 +37,7 @@ describe('reviewed Assistant configuration domains', () => {
       await call('configuration.profile.save', { personality: { id: 'temporary', configurationRevision: 0, name: 'Temporary', isDefault: false, instructions: 'Reviewed', routing: DEFAULT_ROUTING } })
       const temporary = await call('configuration.profile', { id: 'temporary' })
       await call('configuration.profile.delete', { id: 'temporary', expectedRevision: temporary.personality.configurationRevision })
-      expect(profiles.personalities[0].configurationRevisions['settings.md']).toBeTypeOf('number')
+      expect(profiles.personalities[0].configurationRevisions['settings.v2.md']).toBeTypeOf('number')
       const commands = await call('configuration.commands')
       await call('configuration.commands.set', { commands: [{ name: 'review', prompt: 'Read the source.' }], expectedRevisions: commands.configurationRevisions })
       const channels = await call('configuration.channels')

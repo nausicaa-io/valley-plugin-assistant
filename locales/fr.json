@@ -626,6 +626,7 @@
   "assistant.preferences.connection": "Connexion",
   "assistant.preferences.allowFrom": "Expéditeurs autorisés",
   "assistant.preferences.allowFromHelp": "Identifiants d’expéditeur ou de conversation séparés par des virgules. Une liste vide bloque les messages entrants.",
+  "assistant.preferences.allowFromGroup": "Cette liste contient un groupe. Seuls les membres inscrits avec leur propre identifiant peuvent y utiliser l’assistant ; les messages des autres sont ignorés.",
   "assistant.preferences.phoneNumberId": "ID du numéro de téléphone",
   "assistant.preferences.graphVersion": "Version de l’API",
   "assistant.preferences.webhookPort": "Port du webhook",

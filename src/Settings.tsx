@@ -284,6 +284,8 @@ const ConnectionDetail: FC<{ channel: ChannelInfo; onBack(): void; onChanged(): 
     <Section title={words('connection')}>
       <SettingsRow title={words('name')}>{field('name', words('name'))}</SettingsRow>
       <SettingsRow title={words('allowFrom')} description={words('allowFromHelp')}>{field('allowFrom', words('allowFrom'))}</SettingsRow>
+      {/* Telegram's group ids are negative. */}
+      {channel.type === 'telegram' && draft.allowFrom.split(',').some(item => /^-\d/.test(item.trim())) && <p className="assistant-empty" role="note">{words('allowFromGroup')}</p>}
       {channel.type === 'whatsapp' && (['phoneNumberId', 'graphVersion', 'webhookPort', 'publicCallbackUrl'] as const).map(key => <SettingsRow key={key} title={words(key)}>{field(key, words(key))}</SettingsRow>)}
       <SettingsRow title={words('channelId')}><span className="assistant-readonly-value">{channel.id}</span></SettingsRow>
     </Section>

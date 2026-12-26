@@ -53,6 +53,14 @@ export interface ChatFile {
   pinned?: boolean
 }
 
+const CHAT_FILE_KEYS: Record<keyof ChatFile, true> = {
+  id: true, title: true, createdAt: true, updatedAt: true, titleOrigin: true, titleRevision: true, configurationHash: true, configurationRevision: true, mode: true, plan: true,
+  preview: true, messageCount: true, pendingMessages: true, projectId: true, model: true, reasoningEffort: true, profileId: true, source: true, channelId: true, channelSenderId: true,
+  channelTopicId: true, channelChatType: true, chatRef: true, channelName: true, channelIdentity: true, commands: true, pinned: true
+}
+/** The part of a saved `chat.json` this version knows, or the rest: keys of an older or newer version, which every save keeps. */
+const chatFileKeys = (meta: ChatFile, known: boolean): Partial<ChatFile> => Object.fromEntries(Object.entries(meta).filter(([key]) => Object.hasOwn(CHAT_FILE_KEYS, key) === known))
+
 /** The live run (`run.json`): what crash recovery needs. Streaming text is never here. */
 export interface ChatRun {
   revision: number
@@ -148,19 +156,19 @@ export function chatFileOf(thread: AiChatThread): ChatFile {
  * and the open question comes from `run.json`.
  */
 export function threadOf(meta: ChatFile, messages: AiMessage[], run?: Pick<ChatRun, 'question'> | null): AiChatThread {
-  const { preview: _preview, messageCount: _count, ...thread } = meta as ChatFile & { question?: unknown }
-  delete (thread as { question?: unknown }).question
+  const { preview: _preview, messageCount: _count, ...thread } = chatFileKeys(meta, true)
   return { ...structuredClone(thread), commands: meta.commands?.length ? structuredClone(meta.commands) : undefined, instructionsPath: chatInstructionsNote(meta.id), ...(run?.question ? { question: structuredClone(run.question) } : {}), messages } as AiChatThread
 }
 
 /**
  * The chat file to write when `next` replaces `prior`: a manual title, or a generated one at least as new, is kept; another
  * title change from a client counts as manual; the settings change only with a newer `configurationRevision` (see
- * `saveChat`), so a running turn's older copy of the chat never undoes a model or effort the user picked meanwhile.
+ * `saveChat`), so a running turn's older copy of the chat never undoes a model or effort the user picked meanwhile. Keys
+ * this version does not know stay as they were saved.
  */
 export function mergeChatFile(prior: ChatFile | null, next: ChatFile): ChatFile {
   if (!prior) return next
-  const merged: ChatFile = { ...next }
+  const merged: ChatFile = { ...chatFileKeys(prior, false), ...next }
   if ((next.configurationRevision ?? 0) <= (prior.configurationRevision ?? 0)) {
     for (const key of CHAT_SETTING_KEYS) delete merged[key]
     Object.assign(merged, chatSettingsOf(prior), { model: prior.model ?? null, configurationRevision: prior.configurationRevision, configurationHash: prior.configurationHash })

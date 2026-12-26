@@ -35,15 +35,16 @@ describe('backend lifetime', () => {
     expect(activation.backend).not.toContain('background')
   })
 
-  it('declares a wake for its one dataset, so using the chat search cache never keeps the backend resident', async () => {
+  it('declares a wake for the one dataset it writes, so using the chat search cache never keeps the backend resident', async () => {
     // Every dataset request subscribes the backend to that dataset; the host keeps a backend with a subscription but no
     // matching wake running ("subscribes to datasets without wake.datasets", live test of 21 Nov).
     const { validatePluginRuntimeActivation } = await import('@valley/plugin-sdk/pluginRuntime')
     const declared = config as unknown as { datasets: Array<{ id: string }>; runtime: { activation: { wake?: { datasets?: string[] } } } }
-    expect(declared.datasets.map(dataset => dataset.id)).toEqual(['chat_search'])
+    // The other eight are Assistant 2.x's: only its import reads them, at start, and nothing ever writes them, so they need no wake.
+    expect(declared.datasets.map(dataset => dataset.id).sort()).toEqual(['attachment_refs', 'attachments', 'chat_cleanup', 'chat_search', 'conversation_deletions', 'inbound_receipts', 'projects', 'session_messages', 'sessions'])
     expect(declared.runtime.activation.wake).toEqual({ datasets: ['chat_search'] })
     expect(validatePluginRuntimeActivation(declared.runtime.activation)).toBe(true)
-    const used = sources(root).flatMap(file => [...fs.readFileSync(file, 'utf8').matchAll(/api\.data\.dataset(?:<[^>]*>)?\(\s*'([a-z_]+)'/g)].map(match => match[1]))
+    const used = sources(root).filter(file => !file.endsWith('import21.ts')).flatMap(file => [...fs.readFileSync(file, 'utf8').matchAll(/api\.data\.dataset(?:<[^>]*>)?\(\s*'([a-z_]+)'/g)].map(match => match[1]))
     expect([...new Set(used)]).toEqual(['chat_search'])
   })
 

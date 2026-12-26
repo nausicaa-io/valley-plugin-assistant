@@ -7,8 +7,12 @@ import { lastValidCopy } from './snapshots'
 import { clearConfigurationError, configurationDiagnostics, effectiveSettings, reportConfigurationError, type MarkdownSettings } from './settings'
 import { instructionSeeds } from './seeds'
 
-/** The built-in notes of instructions/. Every other Markdown file there is a drop-in note that applies to every conversation. */
-const BUILT_IN_NOTES = new Set(Object.keys(instructionSeeds).map(name => `${name}.md`))
+/**
+ * The built-in notes of instructions/, with those of Assistant 2.x that this version no longer uses (the voice note, and
+ * `vault.md`, the pre-rename name of the realm note). Every other Markdown file there is a drop-in note that applies to
+ * every conversation.
+ */
+const BUILT_IN_NOTES = new Set([...Object.keys(instructionSeeds), 'voice', 'vault'].map(name => `${name}.md`))
 export const isBuiltInInstructionNote = (fileName: string): boolean => BUILT_IN_NOTES.has(fileName)
 /** Drop-in instruction notes, sorted by name; notes a Settings link already uses keep only that role. */
 export async function dropInInstructionNotes(root: string, settings: MarkdownSettings, api: ConfigurationApi = backendApi()): Promise<string[]> {
