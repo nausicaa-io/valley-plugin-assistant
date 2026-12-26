@@ -1,10 +1,10 @@
 import { createWorkflowAdapter } from './workflow'
 import * as fs from './filesystem'
-import { effectiveSettings, readSettingsDocument, saveSettings, settingsSchema } from './configuration/settings'
+import { effectiveSettings, readSettingsDocument, saveSettings, settingsPatchSchema } from './configuration/settings'
 import { AssistantRuntime } from './engine/service'
 import { configurationHandlers } from './configuration'
 import { configurationDomainHandlers, configurationDomainSchemas } from './configuration/domainCommands'
-import { readConfig, readCommands } from './store'
+import { ensureScaffold, readConfig, readCommands } from './store'
 import { listSkills, skillEntry, userSkillsNote } from './skills'
 import { installedPlugins, updateFences } from './fences'
 import { conversationMarkdown, exportFileName, transcriptMessages } from '../commands/transcript'
@@ -77,7 +77,12 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     holdChannels = Boolean(held)
     step = 'resuming cleanup'
     return Promise.all([resumeAttachmentCleanup(), resumeProjectCleanup()])
-  }).then(() => { step = 'indexing chats'; return rebuildChatSearch(REALM_ROOT) }).then(() => { step = 'reading settings'; return readConfig(REALM_ROOT) }).then(() => { step = 'restoring conversations'; return runtime.restore() })
+  }).then(() => { step = 'indexing chats'; return rebuildChatSearch(REALM_ROOT) }).then(async () => {
+    // A note that cannot be read is reported and refused where it is used (a turn, its settings page); the chats stay reachable.
+    step = 'reading settings'
+    await ensureScaffold(REALM_ROOT)
+    await effectiveSettings(REALM_ROOT).catch(() => undefined)
+  }).then(() => { step = 'restoring conversations'; return runtime.restore() })
     .catch(error => { throw Object.assign(new Error(t('assistant.backend.startupFailed', { step, value: error instanceof Error ? error.message : String(error) })), { code: 'ASSISTANT_NOT_STARTED', outcome: 'not-applied', retryable: false }) })
   void ready.catch(error => api.rpc.emit('backendError', error.message))
   const accepted = <T>(operation: () => Promise<T>, turn = false): Promise<T> => {
@@ -116,7 +121,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   const commandHandlers: Record<string, (input: unknown, owner: PluginBackendOperationContext['api'], context?: PluginBackendOperationContext) => Promise<unknown>> = {
     'command.settings.read': (_input, owner) => readSettingsDocument(REALM_ROOT, owner),
     'command.settings.patch': async (input, owner) => {
-      const value = z.object({ expectedRevision: z.number().int().nonnegative(), patch: settingsSchema.partial().strict() }).strict().parse(input)
+      const value = z.object({ expectedRevision: z.number().int().nonnegative(), patch: settingsPatchSchema }).strict().parse(input)
       try { await saveSettings(REALM_ROOT, value.patch, value.expectedRevision, owner); return { ok: true, data: await readSettingsDocument(REALM_ROOT, owner) } }
       catch (error) {
         if ((error as { code?: string }).code === 'REVISION_CONFLICT') return { ok: false, code: 'REVISION_CONFLICT', outcome: 'not-applied', error: 'Assistant settings changed; reload before patching', currentRevision: (error as { currentRevision?: number }).currentRevision }

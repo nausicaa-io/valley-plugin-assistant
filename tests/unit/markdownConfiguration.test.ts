@@ -5,7 +5,8 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
-import { ensureScaffold, readConfig, savePersonality, readPersonality, DEFAULT_ROUTING, readCommands, readCommandsSnapshot, saveCommands } from '../../src/backend/store'
+import { ensureScaffold, readConfig, savePersonality, readPersonality, listPersonalities, DEFAULT_ROUTING, readCommands, readCommandsSnapshot, saveCommands } from '../../src/backend/store'
+import { readProject, writeProject } from '../../src/backend/configuration/conversations'
 import { applyGeneratedTitle, readChat, renameChat, saveChat } from '../../src/backend/threads'
 import { compileInstructionRoots, compileInstructions, INSTRUCTION_LIMIT } from '../../src/backend/configuration/instructions'
 import { configurationPath, formatMarkdown, noteReference, parseMarkdown, readInstructionNote, utf8Size } from '../../src/backend/configuration/markdown'
@@ -130,7 +131,101 @@ describe('canonical Markdown configuration', () => {
     await saveNote('settings.v2.md', '---\nshowTelegram: nope\n---\n')
     expect((await effectiveSettings(root)).showTelegram).toBe(false)
     expect(configurationDiagnostics()).toContainEqual(expect.objectContaining({ retained: true, message: expect.stringContaining('showTelegram') }))
-    await expect(saveCurrentSettings({ showTelegram: true })).rejects.toThrow()
+    // Setting that value again repairs the note.
+    await saveCurrentSettings({ showTelegram: true })
+    expect((await effectiveSettings(root)).showTelegram).toBe(true)
+    expect(configurationDiagnostics()).toEqual([])
+  })
+
+  describe('notes of another version', () => {
+    const newer = { schemaVersion: 3, showTelegram: false, commandReporting: 'silent', disabledSkills: ['moss-survey', 'Fern Care'], futurePanel: { side: 'left' }, instructions: { global: 7, futureLink: 'instructions/later.md' } }
+
+    it('starts from a settings note of a newer version in a fresh copy: only what it cannot use falls to its default', async () => {
+      await fs.mkdir(configurationPath(root, ''), { recursive: true })
+      await saveNote('settings.v2.md', formatMarkdown(newer, '# Assistant settings'))
+      await expect(readConfig(root)).resolves.toMatchObject({ routing: { auto: true } })
+      expect(await effectiveSettings(root)).toMatchObject({ schemaVersion: 3, showTelegram: false, commandReporting: 'context', disabledSkills: ['moss-survey'], instructions: { global: '.valley/plugins/data/assistant/instructions/global.md' } })
+      expect(configurationDiagnostics()).toEqual([expect.objectContaining({ retained: false, message: expect.stringMatching(/commandReporting: .*disabledSkills\.1: .*instructions\.global: /) })])
+      // The value is refused, so it is no last valid copy.
+      await expect(fs.access(configurationPath(root, 'state/settings.last-valid.json'))).rejects.toThrow()
+    })
+
+    it('leaves the values and keys it cannot use in the settings note until a change names them', async () => {
+      await fs.mkdir(configurationPath(root, ''), { recursive: true })
+      await saveNote('settings.v2.md', formatMarkdown(newer, 'Kept text.'))
+      const saved = async () => parseMarkdown(await fs.readFile(configurationPath(root, 'settings.v2.md'), 'utf8'), z.object({}).passthrough())
+      await saveCurrentSettings({ showTimestamps: false })
+      expect(await saved()).toMatchObject({ metadata: { ...newer, showTimestamps: false }, body: 'Kept text.' })
+      await saveCurrentSettings({ commandReporting: 'concise' })
+      expect((await saved()).metadata).toMatchObject({ ...newer, commandReporting: 'concise' })
+      // A link is one setting: changing it leaves the others, also one this version refuses.
+      await configurationHandlers(root)['configuration.link']({ key: 'tools', path: '.valley/plugins/data/assistant/instructions/plan.md', expectedRevision: (await readSettingsDocument(root)).revision })
+      expect((await saved()).metadata.instructions).toMatchObject({ ...newer.instructions, tools: '.valley/plugins/data/assistant/instructions/plan.md' })
+      await expect(saveCurrentSettings({ commandReporting: 'silent' })).rejects.toThrow()
+    })
+
+    it('uses the last valid value of a setting before its default', async () => {
+      await effectiveSettings(root)
+      await saveCurrentSettings({ commandReporting: 'concise', disabledSkills: ['moss-survey'] })
+      await effectiveSettings(root)
+      await saveNote('settings.v2.md', formatMarkdown({ ...newer, disabledSkills: 'none' }, ''))
+      expect(await effectiveSettings(root)).toMatchObject({ showTelegram: false, commandReporting: 'concise', disabledSkills: ['moss-survey'] })
+      expect(await readSettingsDocument(root)).toMatchObject({ values: { commandReporting: 'concise', disabledSkills: ['moss-survey'] } })
+      expect(configurationDiagnostics()).toEqual([expect.objectContaining({ retained: true })])
+    })
+
+    it('keeps unknown keys of a personality, also in its routing while that is not changed', async () => {
+      await ensureScaffold(root)
+      const file = configurationPath(root, 'personalities/default.md'), note = async () => parseMarkdown(await fs.readFile(file, 'utf8'), z.object({}).passthrough()).metadata
+      const routing = { auto: false, default: { provider: 'anthropic', model: 'claude-opus-4-8', effort: 'high' }, rules: [], budget: 5 }
+      await saveNote('personalities/default.md', formatMarkdown({ schemaVersion: 2, id: 'default', name: 'Default', isDefault: true, routing, includes: [], tone: 'calm' }, 'Name the plant.'))
+      const personality = (await readPersonality(root, 'default'))!
+      expect(personality).toMatchObject({ instructions: 'Name the plant.', routing: { auto: false, default: { provider: 'anthropic', model: 'claude-opus-4-8' }, rules: [] } })
+      expect(JSON.stringify(personality)).not.toMatch(/tone|effort|budget/)
+      await savePersonality(root, { ...personality, instructions: 'Name the plant and its family.' })
+      expect(await note()).toMatchObject({ schemaVersion: 2, tone: 'calm', routing })
+      const changed = (await readPersonality(root, 'default'))!
+      await savePersonality(root, { ...changed, routing: { ...changed.routing, auto: true } })
+      expect(await note()).toMatchObject({ tone: 'calm', routing: { auto: true, budget: 5 } })
+    })
+
+    it('makes a personality the default although the settings hold a value it refuses', async () => {
+      await ensureScaffold(root)
+      await saveNote('settings.v2.md', formatMarkdown(newer, ''))
+      const revisions = (await listPersonalities(root))[0].configurationRevisions
+      await savePersonality(root, { id: 'naturalist', name: 'Naturalist', isDefault: true, routing: DEFAULT_ROUTING, instructions: 'Reviewed', configurationRevision: 0, configurationRevisions: revisions })
+      expect(parseMarkdown(await fs.readFile(configurationPath(root, 'settings.v2.md'), 'utf8'), z.object({}).passthrough()).metadata).toEqual({ ...newer, defaultProfileId: 'naturalist' })
+    })
+
+    it('keeps unknown keys of a project and of the list of connections', async () => {
+      await ensureScaffold(root)
+      const id = '33333333-3333-4333-8333-333333333333'
+      const written = await writeProject(root, { id, name: 'Meadow', folders: [], createdAt: 1, updatedAt: 1, instructions: 'Count moss.' })
+      await saveNote(`projects/${id}.md`, formatMarkdown({ id, name: 'Meadow', folders: [], createdAt: 1, updatedAt: 1, includes: [], colour: 'green' }, 'Count moss.'))
+      const project = (await readProject(root, id))!
+      expect(project).toEqual({ ...written, configurationRevision: project.configurationRevision })
+      await writeProject(root, { ...project, updatedAt: 2 }, { name: 'Moss meadow' }, project.configurationRevision)
+      expect(await fs.readFile(configurationPath(root, `projects/${id}.md`), 'utf8')).toMatch(/name: Moss meadow[\s\S]*colour: green/)
+
+      await readChannelConfigurations(root, {})
+      await saveNote('channels/index.md', formatMarkdown({ connections: [], order: 'name' }, '# Connections'))
+      const channels = await readChannelConfigurations(root, {})
+      await writeChannelConfigurations(root, { bot: { type: 'telegram', name: 'Bot', allowFrom: [], enabled: false } }, channelConfigurationRevisions(channels))
+      expect(parseMarkdown(await fs.readFile(configurationPath(root, 'channels/index.md'), 'utf8'), z.object({}).passthrough()).metadata).toEqual({ connections: ['bot'], order: 'name' })
+    })
+
+    it('keeps unknown keys of a command and never removes a command note it cannot read', async () => {
+      await ensureScaffold(root)
+      await fs.mkdir(configurationPath(root, 'commands'), { recursive: true })
+      await saveNote('commands/survey.md', formatMarkdown({ name: 'survey', includes: [], icon: 'leaf' }, 'Survey the moss.'))
+      await saveNote('commands/later.md', formatMarkdown({ name: 'later', arguments: { count: 2 } }, 'Written by a newer version.'))
+      await saveNote('commands/old.md', formatMarkdown({ name: 'old', includes: [] }, 'No longer wanted.'))
+      const snapshot = await readCommandsSnapshot(root)
+      expect(snapshot.commands.map(command => command.name)).toEqual(['old', 'survey'])
+      await saveCommands(root, [{ name: 'survey', prompt: 'Survey the ferns.' }], snapshot.configurationRevisions)
+      expect((await fs.readdir(configurationPath(root, 'commands'))).sort()).toEqual(['later.md', 'survey.md'])
+      expect(await fs.readFile(configurationPath(root, 'commands/survey.md'), 'utf8')).toMatch(/icon: leaf[\s\S]*Survey the ferns\./)
+    })
   })
 
   it('persists independent chronological preferences for each sidebar source', async () => {

@@ -73,7 +73,7 @@ const api: { agent: Pick<PluginBackendApi['agent'], 'captureTarget'>; process: P
       for (const file of inside) { files.set(target + file.slice(source.length), files.get(file)!); files.delete(file) }
     },
     remove: async (location, options) => { const target = locate(location); for (const file of files.keys()) if (file === target || options?.recursive && file.startsWith(target + '/')) files.delete(file) },
-    list: async (location) => { const prefix = locate(location) + '/'; return [...new Set([...files.keys()].filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length).split('/')[0]))].map((name) => ({ name, kind: files.has(prefix + name) ? 'file' : 'directory', size: 0, mtimeMs: 1 })) }
+    list: async (location) => { const prefix = locate(location) + '/'; return [...new Set([...files.keys()].filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length).split('/')[0]))].map((name) => ({ name, kind: files.has(prefix + name) ? 'file' : 'directory', size: 0, mtimeMs: 0 })) }
   },
   credentials,
   cache: {
@@ -97,6 +97,24 @@ describe('Assistant package persistence', () => {
       await expect(Promise.resolve(snapshot({ conversationId: 'startup-chat' }))).rejects.toMatchObject({ message, code: 'ASSISTANT_NOT_STARTED', outcome: 'not-applied' })
       expect(rpc.emit.mock.calls.filter(([name]) => name === 'backendError')).toHaveLength(1)
     } finally { await dispose(); restore.mockRestore(); rpc.emit.mockReset() }
+  })
+
+  it('starts with settings and a personality it cannot read, so the chats stay reachable, and says what is wrong', async () => {
+    const data = '.valley/plugins/data/assistant'
+    files.set(`${data}/settings.v2.md`, encoder.encode('---\nshowTelegram: [\n---\n'))
+    files.set(`${data}/personalities/default.md`, encoder.encode('---\nid: default\nrouting: later\n---\n\nWritten by another version.'))
+    files.set(`${data}/chats/moss/chat.json`, encoder.encode(JSON.stringify({ id: 'moss', title: 'Moss survey', createdAt: 1, updatedAt: 1, messageCount: 1 })))
+    const dispose = register(api as unknown as PluginBackendApi)
+    try {
+      const read = (method: string) => rpc.handle.mock.calls.find(([name]) => name === method)![1] as (input: unknown) => Promise<unknown>
+      expect(await read('ai.listChats')({})).toMatchObject({ chats: [{ id: 'moss', title: 'Moss survey' }] })
+      expect(rpc.emit).toHaveBeenCalledWith('configuration.error', expect.objectContaining({ path: expect.stringContaining('settings.v2.md'), retained: false }))
+      expect(rpc.emit.mock.calls.filter(([name]) => name === 'backendError')).toEqual([])
+      // Whatever needs them still refuses, and neither note was replaced.
+      await expect(read('ai.getConfig')({})).rejects.toThrow('settings.v2.md')
+      expect(decoder.decode(files.get(`${data}/settings.v2.md`))).toContain('showTelegram: [')
+      expect(decoder.decode(files.get(`${data}/personalities/default.md`))).toContain('Written by another version.')
+    } finally { await dispose(); rpc.emit.mockReset() }
   })
 
   it('times out while backend initialization is stalled and fences the late scoped submission', async () => {

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { AssistantProject } from '../../types'
 import { runExclusive } from '../fileQueue'
-import { includesSchema } from './schemas'
+import { foreignKeys, includesSchema } from './schemas'
 import { configurationPath, formatMarkdown, parseMarkdown } from './markdown'
 
 import { validatedNote } from './snapshots'
@@ -10,7 +10,8 @@ import { readDocument, requireRevision, writeDocument, type ConfigurationApi } f
 
 // A project is one note, `projects/<id>.md`: identity, source-folder grant ids and timestamps in the frontmatter, the
 // shared instructions in the body. Grants themselves stay in core.
-export const projectSchema = z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(256), folders: z.array(z.string().uuid()).max(64).default([]), createdAt: z.number().int().nonnegative(), updatedAt: z.number().int().nonnegative(), deleting: z.boolean().optional(), includes: includesSchema }).strict()
+const projectKeys = z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(256), folders: z.array(z.string().uuid()).max(64).default([]), createdAt: z.number().int().nonnegative(), updatedAt: z.number().int().nonnegative(), deleting: z.boolean().optional(), includes: includesSchema })
+export const projectSchema = projectKeys.passthrough()
 export function projectConfigurationNote(id: string): string {
   z.string().uuid().parse(id)
   return `projects/${id}.md`
@@ -38,7 +39,7 @@ export async function writeProject(root: string, project: AssistantProject, patc
     }
     const current = document.content ? parseMarkdown(document.content, projectSchema, file) : null
     if (current && current.metadata.id !== project.id) throw new Error('Project note identity cannot change')
-    const metadata = projectSchema.parse({ id: project.id, name: patch?.name ?? current?.metadata.name ?? project.name, folders: project.folders, createdAt: project.createdAt, updatedAt: project.updatedAt, ...(project.deleting ? { deleting: true } : {}), includes: current?.metadata.includes ?? [] })
+    const metadata = projectSchema.parse({ id: project.id, name: patch?.name ?? current?.metadata.name ?? project.name, folders: project.folders, createdAt: project.createdAt, updatedAt: project.updatedAt, ...(project.deleting ? { deleting: true } : {}), includes: current?.metadata.includes ?? [], ...foreignKeys(projectKeys, current?.metadata ?? {}) })
     const body = patch?.instructions ?? current?.body ?? project.instructions
     const saved = await writeDocument(file, formatMarkdown(metadata, body), document.revision, api)
     return projectOf(metadata, body, saved.revision)

@@ -13,7 +13,7 @@ import { projectSchema } from '../configuration/conversations'
 import { readDocument, writeDocument } from '../configuration/documents'
 import { isBuiltInInstructionNote } from '../configuration/instructions'
 import { configurationPath, formatMarkdown, NOTE_LIMIT, noteReference, parseMarkdown, relativeAssistantNote, utf8Size } from '../configuration/markdown'
-import { conversationSettingsSchema, routingSchema } from '../configuration/schemas'
+import { accepted, conversationSettingsSchema, routingSchema } from '../configuration/schemas'
 import { savedSettingsSchema, SETTINGS_NOTE, settingsSeed } from '../configuration/settings'
 import * as fs from '../filesystem'
 import { isSafeName } from '../paths'
@@ -94,19 +94,6 @@ function relocated(source: string, from: string): string {
   } catch { return source }
 }
 
-/** The values a schema accepts; a value it refuses is left out (and so gets its default) and named in `dropped`. */
-function accepted<S extends z.ZodTypeAny>(schema: S, input: Record<string, unknown>): { value: z.output<S>; dropped: string[] } {
-  const value = structuredClone(input), dropped: string[] = []
-  for (;;) {
-    const parsed = schema.safeParse(value)
-    if (parsed.success) return { value: parsed.data as z.output<S>, dropped }
-    const [key, nested] = parsed.error.issues[0].path.map(String), inner = key === undefined ? undefined : value[key]
-    if (key === undefined || !(key in value)) throw parsed.error
-    if (nested !== undefined && inner && typeof inner === 'object' && !Array.isArray(inner) && nested in inner) { delete (inner as Record<string, unknown>)[nested]; dropped.push(`${key}.${nested}`) }
-    else { delete value[key]; dropped.push(key) }
-  }
-}
-
 class Import {
   private readonly files: StoreFiles
   private readonly base: string
@@ -178,7 +165,7 @@ class Import {
     }
     const { schemaVersion: _version, ...values } = metadata
     const { value, dropped } = accepted(savedSettingsSchema, values)
-    for (const key of dropped) this.note(`settings.md: the value of ${key} is not valid here and was left at its default.`)
+    for (const { path: key } of dropped) this.note(`settings.md: the value of ${key} is not valid here and was left at its default.`)
     await this.replace('settings.md', SETTINGS_NOTE, formatMarkdown(value, body || '# Assistant settings'), settingsSeed(this.api))
   }
 
@@ -422,7 +409,7 @@ class Import {
       let body = note.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim(), includes: string[] = []
       try {
         const parsed = parseMarkdown(relocated(note, file), loose, file), { value, dropped } = accepted(oldChatSettings, parsed.metadata)
-        for (const setting of dropped) this.note(`${key}/settings.md: the value of ${setting} is not valid here and was left at its default.`)
+        for (const { path: setting } of dropped) this.note(`${key}/settings.md: the value of ${setting} is not valid here and was left at its default.`)
         for (const setting of [...CHAT_SETTING_KEYS, 'attachmentParser'] as const) { delete (meta as Record<string, unknown>)[setting]; if (value[setting] !== undefined) (meta as Record<string, unknown>)[setting] = value[setting] }
         body = parsed.body; includes = value.includes
       } catch (error) { this.note(`${key}/settings.md could not be read (${reason(error)}); the chat keeps the settings of settings.json.`) }
