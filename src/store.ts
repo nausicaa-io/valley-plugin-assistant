@@ -708,6 +708,9 @@ class AssistantStore {
 
   setDraft(id: string, text: string, attachments: InboundAttachment[]): void {
     this.drafts.set(id, { text, attachments })
+    // Only the text still in the composer is the same message. Changed or emptied, the same words written later are a new one.
+    const attempt = this.channelSends.get(id)
+    if (attempt && attempt.text !== text.trim()) this.channelSends.delete(id)
   }
 
   setQueueEditing(id: string, editing: boolean): void {

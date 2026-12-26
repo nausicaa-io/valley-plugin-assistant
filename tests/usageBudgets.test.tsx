@@ -96,7 +96,15 @@ describe('usage and budgets from the chats\' own trajectory files', () => {
     const test = await fixture()
     await test.record({ ...model('moss', 'r1', 0, 0), estimated: { input: 900, output: 60 } })
     await test.record({ ...model('moss', 'r2', 100, 10), estimated: { input: 900, output: 60 } })
-    expect((await test.summary()).month).toMatchObject({ calls: 2, inputTokens: 1000, outputTokens: 70 })
+    const { month, byModel } = await test.summary()
+    expect(month).toMatchObject({ calls: 2, inputTokens: 1000, outputTokens: 70 })
+    expect(byModel).toEqual([expect.objectContaining({ calls: 2, tokensEstimated: true })])
+  })
+
+  it('marks no model as estimated whose provider reported every token', async () => {
+    const test = await fixture()
+    await test.record({ ...model('moss', 'r1', 100, 10), estimated: { input: 900, output: 60 } })
+    expect((await test.summary()).byModel[0]).not.toHaveProperty('tokensEstimated')
   })
 
   it('takes a missing budget file for no budget, and never a damaged one', async () => {
@@ -169,5 +177,22 @@ describe('usage and budgets from the chats\' own trajectory files', () => {
     const view = render(<Page navigation={{ setController: vi.fn() }} />)
     act(() => setAssistantWorkspaceView('budget'))
     await waitFor(() => expect(view.container.querySelector('.assistant-ws-mono')).toHaveTextContent('1.3K tok'))
+    act(() => setAssistantWorkspaceView('usage'))
+    await waitFor(() => expect(view.container.querySelector('.assistant-ws-table-row .assistant-ws-row-sub')).toHaveTextContent('anthropic · 1 calls'))
+    expect(view.container).not.toHaveTextContent('tokens partly estimated')
+  })
+
+  it('marks a model whose tokens are estimated in the usage view', async () => {
+    const test = await fixture()
+    await test.record({ ...model('moss', 'r1', 0, 0), estimated: { input: 900, output: 60 } })
+    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const original = mock.api.backend.call
+    mock.api.backend.call = vi.fn(async (method: string, payload: unknown) => test.handlers[method] ? test.handlers[method](payload) : original(method, payload)) as typeof mock.api.backend.call
+    dispose = register(mock.api)
+    await getStore(mock.api).whenReady
+    const Page = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
+    const view = render(<Page navigation={{ setController: vi.fn() }} />)
+    act(() => setAssistantWorkspaceView('usage'))
+    await waitFor(() => expect(view.container.querySelector('.assistant-ws-table-row .assistant-ws-row-sub')).toHaveTextContent('anthropic · 1 calls · tokens partly estimated'))
   })
 })

@@ -35,6 +35,8 @@ export interface AssistantModelUsage {
   estimatedCostUsd: number
   /** No price is known for this model; it is counted at `UNPRICED_RATE`. */
   unpriced?: boolean
+  /** The provider reported no tokens for some of these calls; they are counted by estimate. */
+  tokensEstimated?: boolean
 }
 
 export interface AssistantConversationUsageRow {
@@ -92,7 +94,7 @@ function estimateUsd(provider: string, model: string, inputTokens: number, outpu
 }
 
 /** What one model call used: only numbers and the model, never a chat or its words. */
-export interface ModelCall { id: string; at: number; provider: string; model: string; input: number; output: number; cached: number }
+export interface ModelCall { id: string; at: number; provider: string; model: string; input: number; output: number; cached: number; /** Its tokens, or part of them, are an estimate: the provider reported none. */ estimated?: boolean }
 
 /** A recorded call: the provider's own numbers, or the careful estimate where it reported none. */
 function callOf(conversationId: string, record: StoredTrajectoryRecord): ModelCall {
@@ -100,7 +102,8 @@ function callOf(conversationId: string, record: StoredTrajectoryRecord): ModelCa
     // Names the call without naming the chat: a channel chat's id holds a phone number.
     id: bytesToHex(sha256(new TextEncoder().encode(`${conversationId}\n${record.id}`))).slice(0, 32),
     at: record.startedAt ?? record.turnStartedAt ?? 0, provider: record.options?.provider ?? 'unknown', model: record.model ?? 'unknown',
-    input: Math.max(0, record.inputTokens || record.estimated?.input || 0), output: Math.max(0, record.outputTokens || record.estimated?.output || 0), cached: Math.max(0, record.cachedInputTokens ?? 0)
+    input: Math.max(0, record.inputTokens || record.estimated?.input || 0), output: Math.max(0, record.outputTokens || record.estimated?.output || 0), cached: Math.max(0, record.cachedInputTokens ?? 0),
+    ...(!record.inputTokens && record.estimated?.input || !record.outputTokens && record.estimated?.output ? { estimated: true } : {})
   }
 }
 const costOf = (call: ModelCall) => estimateUsd(call.provider, call.model, Math.max(0, call.input - call.cached) + call.cached * 0.1, call.output)
@@ -209,7 +212,7 @@ export async function recordUsage(store: ChatStore, call: Omit<ModelCall, 'id' |
 /** The same for a request (a title, an image read, a request of a command): `written` is what the model sent, counted by estimate where the provider reported nothing. */
 export function recordRequest(store: ChatStore, request: Pick<AiChatRequest, 'provider' | 'model' | 'messages' | 'tools'>, reported: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number }, written: { text?: string; toolCalls?: readonly unknown[] } = {}): Promise<void> {
   const output = [written.text, written.toolCalls?.length ? written.toolCalls : undefined].filter(Boolean)
-  return recordUsage(store, { provider: request.provider, model: request.model, input: reported.inputTokens || estimateTokens(request), output: reported.outputTokens || (output.length ? textTokens(output) : 0), cached: reported.cachedInputTokens ?? 0 })
+  return recordUsage(store, { provider: request.provider, model: request.model, input: reported.inputTokens || estimateTokens(request), output: reported.outputTokens || (output.length ? textTokens(output) : 0), cached: reported.cachedInputTokens ?? 0, ...(!reported.inputTokens || !reported.outputTokens && output.length ? { estimated: true } : {}) })
 }
 
 function keptCalls(store: ChatStore, since: number): Promise<ModelCall[]> {
@@ -314,6 +317,7 @@ export async function readAssistantUsageSummary(store: ChatStore): Promise<Assis
       m.outputTokens += output
       m.calls += 1
       m.estimatedCostUsd += cost
+      if (call.estimated) m.tokensEstimated = true
       modelMap.set(mKey, m)
 
       if (!chat) continue

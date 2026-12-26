@@ -96,7 +96,7 @@ export async function ingestAttachment(
       const model = await transcriptionModel(api)
       const result = await api.ai.speech.transcribe({ ...model, fileHandle: file.handle, fileName, mimeType: metadata?.mime ?? opts.mime })
       const output = textTokens(result.text)
-      await recordUsage(store, { provider: model.provider, model: model.model ?? 'transcription', input: output * AUDIO_TOKENS_PER_TEXT_TOKEN, output })
+      await recordUsage(store, { provider: model.provider, model: model.model ?? 'transcription', input: output * AUDIO_TOKENS_PER_TEXT_TOKEN, output, estimated: true })
       return { text: result.text }
     } finally { await api.files.release([file.handle]) }
   }

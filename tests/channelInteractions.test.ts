@@ -94,6 +94,7 @@ describe('backend channel interactions', () => {
   it('queues messages during a run and preserves shared history and each turn sender', async () => {
     const { runtime } = createBackendChannelFixture(), releases: Array<() => void> = []
     const counts: number[] = [], senders: Array<string | undefined> = []
+    channelFixture.channels[0].allowFrom = ['123', 'sender', 'second-sender']
     channelFixture.infer.mockImplementation(async (input: { chatId: string; request: AiChatRequest }, _context: unknown, hooks: RuntimeHooks) => {
       counts.push(input.request.messages.filter(message => message.role !== 'system').length)
       senders.push(runtime.coordinator.snapshot(input.chatId)?.thread?.channelSenderId)

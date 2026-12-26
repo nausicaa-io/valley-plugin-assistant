@@ -179,27 +179,49 @@ export class SessionCoordinator {
     })
   }
 
-  async change(id: string, operation: (thread: AiChatThread) => Promise<{ turn?: TurnSubmission; effects?: CommitEvents }>, api?: OwnerApi): Promise<void> {
+  async change(id: string, operation: (thread: AiChatThread) => Promise<{ turn?: TurnSubmission; effects?: CommitEvents }>, api?: OwnerApi, answering = false): Promise<void> {
     await this.serial(id, async () => {
       const session = await this.known(id, api)
       if (session) await this.hydrate(session, api)
-      if (!session?.thread || this.active.get(id) && !this.active.get(id)!.completed) throw Object.assign(new Error('Conversation must be idle before this action'), { code: 'CONVERSATION_BUSY' })
+      const running = this.active.has(id) && !this.active.get(id)!.completed
+      // Someone else's message runs beside an open question. The person's answer does not wait for it: it is taken, and its turn runs next.
+      const beside = running && answering && Boolean(session?.currentTurn?.besideQuestion)
+      if (!session?.thread || running && !beside) throw Object.assign(new Error('Conversation must be idle before this action'), { code: 'CONVERSATION_BUSY' })
       const changed = structuredClone(session.thread)
       const { turn: input, effects = [] } = await operation(changed)
-      session.thread = changed
+      if (beside) { session.thread.question = changed.question; session.thread.plan = changed.plan }
+      else session.thread = changed
       if (input) {
         if (!(await this.scoped(api).log(id)).turns.has(input.id)) {
           const { thread: _thread, ...value } = input
           const turn: QueuedTurn = { ...value, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
-          session.queue.push(turn)
+          // A command goes ahead of what the budget refused, as in `steer`: `/clear` ends those turns before they run.
+          const first = turn.callbackData || turn.text.trim().startsWith('/') ? session.queue.findIndex(value => value.refused) : -1
+          session.queue.splice(first < 0 ? session.queue.length : first, 0, turn)
           effects.push(turnEvent(turn, 'PENDING'))
         }
-        session.paused = false; session.state = 'QUEUED'; session.error = null
+        if (!beside) {
+          // A failed or stopped message from beside the question is not tried again before the answer.
+          if (session.currentTurn?.besideQuestion) session.currentTurn = undefined
+          session.paused = false; session.state = 'QUEUED'; session.error = null
+        }
       }
       await this.commit(session, 'conversation.changed', {}, effects, api)
       if (input && api) this.turnOwners.set(input.id, api)
+      if (beside) return
       await this.ports.project(session, false, api)
       this.schedule()
+    })
+  }
+
+  /** Takes the turns the budget refused out of the queue: `/clear` ends them with the conversation they belong to. */
+  async dropRefused(id: string, api?: OwnerApi): Promise<void> {
+    await this.serial(id, async () => {
+      const session = await this.known(id, api), dropped = session?.queue.filter(turn => turn.refused) ?? []
+      if (!session || !dropped.length) return
+      session.queue = session.queue.filter(turn => !turn.refused)
+      await this.commit(session, 'queue.changed', {}, dropped.map(turn => turnEvent(turn, 'REMOVED')), api)
+      for (const turn of dropped) this.turnOwners.delete(turn.id)
     })
   }
 
@@ -262,7 +284,7 @@ export class SessionCoordinator {
         this.sessions.set(input.conversationId, session)
       }
       if (session) await this.hydrate(session, api)
-      const turn: QueuedTurn = { ...(input.compact ? { compact: true, ...(input.compactFocus ? { compactFocus: input.compactFocus } : {}) } : {}), admissionPending: input.admissionPending, targetReference: input.targetReference, targetFallback: input.targetFallback, inputFingerprint: input.inputFingerprint, questionId: input.questionId, ...(input.answerOption !== undefined ? { answerOption: input.answerOption } : {}), callbackData: input.callbackData, channelActor: input.channelActor, ...(input.place ? { place: input.place } : {}), id: input.id, conversationId: input.conversationId, text: input.text, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
+      const turn: QueuedTurn = { ...(input.compact ? { compact: true, ...(input.compactFocus ? { compactFocus: input.compactFocus } : {}) } : {}), admissionPending: input.admissionPending, targetReference: input.targetReference, targetFallback: input.targetFallback, inputFingerprint: input.inputFingerprint, questionId: input.questionId, ...(input.answerOption !== undefined ? { answerOption: input.answerOption } : {}), callbackData: input.callbackData, channelActor: input.channelActor, ...(input.place ? { place: input.place } : {}), ...(input.besideQuestion ? { besideQuestion: input.besideQuestion } : {}), id: input.id, conversationId: input.conversationId, text: input.text, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
       session.queue.push(turn)
       if (session.state === 'IDLE') session.state = 'QUEUED'
       await this.commit(session, 'enqueued', turn, [turnEvent(turn, 'PENDING'), ...effects], api)
@@ -479,7 +501,10 @@ export class SessionCoordinator {
       await this.bounded(this.serial(id, async () => {
         if (active.controller.signal.aborted) throw new Error('Execution interrupted')
         if (session.thread?.plan?.status === 'review' && session.queue.length) session.thread.plan.status = 'changes'
-        session.state = session.thread?.plan?.status === 'review' || session.thread?.question ? 'AWAITING_QUESTION' : session.queue.length ? 'QUEUED' : 'IDLE'
+        // An open question holds the queue, except for messages that came beside it: they are no answer and do not wait for one.
+        const beside = session.thread?.question ? session.queue.find(value => value.besideQuestion && !value.refused && !value.editing) : undefined
+        if (beside) session.queue = [beside, ...session.queue.filter(value => value !== beside)]
+        session.state = session.thread?.plan?.status === 'review' || session.thread?.question && !beside ? 'AWAITING_QUESTION' : session.queue.length ? 'QUEUED' : 'IDLE'
         session.paused = intendedPaused = session.state === 'AWAITING_QUESTION'
         const finished = session.currentTurn
         session.currentTurn = undefined

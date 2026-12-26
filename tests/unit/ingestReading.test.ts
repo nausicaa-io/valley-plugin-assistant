@@ -80,7 +80,7 @@ describe('while the budget holds', () => {
     const read = () => ingestAttachment('/realm', { ...chat, path: 'a/walk.ogg', kind: 'audio', images: { native: true } })
     expect(await read()).toEqual({ text: 'Twelve ferns along the northern path.' })
     const { month, byModel } = await readAssistantUsageSummary(chatStore(api))
-    expect(byModel).toEqual([expect.objectContaining({ provider: 'openai', model: 'transcriber', calls: 1 })])
+    expect(byModel).toEqual([expect.objectContaining({ provider: 'openai', model: 'transcriber', calls: 1, tokensEstimated: true })])
     expect(month.outputTokens).toBeGreaterThan(5)
     expect(month.inputTokens).toBe(month.outputTokens * 6)
     await writeAssistantBudget(chatStore(api), { monthlyTokens: 10, behavior: 'pause' })

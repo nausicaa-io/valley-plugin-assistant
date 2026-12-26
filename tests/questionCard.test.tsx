@@ -101,6 +101,13 @@ describe('question card', () => {
     expect(questionCardStates(messages, undefined).get('c')).toEqual({ kind: 'closed' })
   })
 
+  it('stays open under another group member\'s message, and shows the answer that comes after it', () => {
+    const messages: AiMessage[] = [{ id: 'question:q1', role: 'assistant', content: 'Which bed?', question }, { role: 'user', content: 'North' }, { role: 'assistant', content: 'Noted.' }]
+    expect(questionCardStates(messages, 'q1').get('q1')).toEqual({ kind: 'open' })
+    const answered: AiMessage[] = [...messages, { role: 'user', content: 'South', answer: { questionId: 'q1', option: 1 } }]
+    expect(questionCardStates(answered, undefined).get('q1')).toEqual({ kind: 'answered', answer: { questionId: 'q1', option: 1 }, text: 'South' })
+  })
+
   it('closes the open card at the moment the question\'s time runs out', () => {
     vi.useFakeTimers()
     try {

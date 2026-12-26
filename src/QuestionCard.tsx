@@ -21,16 +21,17 @@ export function useQuestionExpired(question: Pick<OpenQuestion, 'askedAt'> | nul
 }
 
 /**
- * The state of the card under each asking message: the user message that follows it answers it when it names the
- * question; any other later user message, a question that is no longer the open one, or its time running out, closes it.
+ * The state of the card under each asking message: a later user message answers it when it names the question; a question
+ * that is no longer the open one, or whose time ran out, is closed. Another later message alone closes nothing: in a group
+ * a member may write while the question waits for the person in Valley.
  */
 export function questionCardStates(messages: readonly AiMessage[], openId: string | undefined, expired = false): Map<string, QuestionCardState> {
   const states = new Map<string, QuestionCardState>()
   messages.forEach((message, index) => {
     if (message.role !== 'assistant' || !message.question) return
-    const reply = messages.slice(index + 1).find(next => next.role === 'user')
-    if (reply?.answer?.questionId === message.question.id) states.set(message.question.id, { kind: 'answered', answer: reply.answer, text: reply.displayContent ?? reply.content })
-    else states.set(message.question.id, reply || openId !== message.question.id ? { kind: 'closed' } : expired ? { kind: 'closed', expired } : { kind: 'open' })
+    const id = message.question.id, reply = messages.slice(index + 1).find(next => next.role === 'user' && next.answer?.questionId === id)
+    if (reply?.answer) states.set(id, { kind: 'answered', answer: reply.answer, text: reply.displayContent ?? reply.content })
+    else states.set(id, openId !== id ? { kind: 'closed' } : expired ? { kind: 'closed', expired } : { kind: 'open' })
   })
   return states
 }

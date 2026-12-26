@@ -124,15 +124,48 @@ describe('a budget that pauses', () => {
     expect(channelFixture.infer).toHaveBeenCalledOnce()
   })
 
-  it('drops a refused turn with /clear, which gives nothing of the budget back', async () => {
+  it.each(['/clear', '/reset'])('drops a refused turn with %s, which gives nothing of the budget back', async command => {
     const runtime = await spent('pause')
     await runtime.submit({ id: 'second', conversationId: 'beds', text: 'Water the ferns' })
     await done(runtime, 'beds', 'FAILED', ['second'])
-    await runtime.submit({ id: 'clear', conversationId: 'beds', text: '/clear' })
+    await runtime.submit({ id: 'clear', conversationId: 'beds', text: command })
     await done(runtime, 'beds')
     await runtime.submit({ id: 'third', conversationId: 'beds', text: 'Then the moss' })
     await done(runtime, 'beds', 'FAILED', ['third'])
     expect(channelFixture.infer).not.toHaveBeenCalled()
+  })
+
+  it('drops a turn that was still being refused when /clear was sent', async () => {
+    const runtime = await spent('pause'), read = channelFixture.files.read
+    let release!: () => void, reading = false
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const held = vi.spyOn(channelFixture.files, 'read').mockImplementation(async file => { if (file.endsWith('/budgets.json') && !reading) { reading = true; await gate } return read(file) })
+    try {
+      await runtime.submit({ id: 'second', conversationId: 'beds', text: 'Water the ferns' })
+      await vi.waitFor(() => expect(reading).toBe(true))
+      await runtime.submit({ id: 'clear', conversationId: 'beds', text: '/clear' })
+      expect(runtime.coordinator.snapshot('beds')!.queue.map(turn => turn.id)).toEqual(['clear'])
+      release()
+      await done(runtime, 'beds')
+    } finally { release(); held.mockRestore() }
+    expect(messages(runtime).map(message => message.id)).toEqual(['command:clear:0'])
+    await budget(runtime, { monthlyTokens: 5000, behavior: 'pause' })
+    await runtime.submit({ id: 'third', conversationId: 'beds', text: 'Then the moss' })
+    await done(runtime, 'beds')
+    expect(channelFixture.infer).toHaveBeenCalledOnce()
+    expect(asked(0)).toEqual(['Then the moss'])
+  })
+
+  it('clears before a refused turn can run, also in a chat with an open plan', async () => {
+    const runtime = await spent('pause')
+    await runtime.submit({ id: 'second', conversationId: 'beds', text: 'Water the ferns' })
+    await done(runtime, 'beds', 'FAILED', ['second'])
+    await runtime.coordinator.change('beds', async thread => { thread.mode = 'plan'; thread.plan = { id: 'plan', text: '# Water the beds', status: 'changes' }; return {} })
+    await budget(runtime, { monthlyTokens: 5000, behavior: 'pause' })
+    await runtime.submit({ id: 'clear', conversationId: 'beds', text: '/clear' })
+    await done(runtime, 'beds')
+    expect(channelFixture.infer).not.toHaveBeenCalled()
+    expect(messages(runtime).map(message => message.id)).toEqual(['command:clear:0'])
   })
 
   it('puts a turn back whose attachment could not be read any more, and reads it on Continue', async () => {
@@ -175,6 +208,24 @@ describe('a budget that pauses', () => {
     await done(runtime, conversationId)
     expect([asked(0).at(-1), asked(1).at(-1)]).toEqual(['Water the ferns', 'Then the moss'])
     await vi.waitFor(() => expect(texts().slice(2)).toEqual(['Reply from agent.', 'Reply from agent.']))
+  })
+
+  it.each([
+    ['its connection was removed', () => { channelFixture.channels = channelFixture.channels.filter(channel => channel.id !== 'telegram') }, 'CHANNEL_REMOVED'],
+    ['its sender was taken off the list', () => { channelFixture.channels[0].allowFrom = ['123'] }, 'SENDER_NOT_ALLOWED']
+  ])('does not run a waiting message after %s, says why, and runs what waits behind it', async (_name, remove, code) => {
+    const runtime = await spent('pause')
+    const { conversationId } = await inbound(runtime, 'telegram', '123', 'sender', 'late', 'Water the ferns')
+    await done(runtime, conversationId, 'FAILED', ['inbound:telegram:late'])
+    await runtime.submit({ id: 'report', conversationId, text: 'Daily report' })
+    await done(runtime, conversationId, 'FAILED', ['inbound:telegram:late', 'report'])
+    remove()
+    await raise(runtime, conversationId)
+    await done(runtime, conversationId)
+    expect(channelFixture.infer).toHaveBeenCalledOnce()
+    expect(asked(0).at(-1)).toBe('Daily report')
+    expect(messages(runtime, conversationId).map(message => [message.id === 'report' ? 'report' : message.role, message.failureCode])).toEqual([['user', undefined], ['assistant', code], ['report', undefined], ['assistant', undefined]])
+    expect(messages(runtime, conversationId)[0]).toMatchObject({ id: 'inbound:telegram:late', content: 'Water the ferns' })
   })
 
   it('still answers a command that asks no model', async () => {

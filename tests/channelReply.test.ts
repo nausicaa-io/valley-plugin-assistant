@@ -160,6 +160,23 @@ describe('assistant store — a text sent as the bot', () => {
     expect(new Set(sent.map(item => item.id)).size).toBe(4)
   })
 
+  it('takes the same words for a new message once the composer was emptied or held other words', async () => {
+    const { store, sent, answer } = await opened()
+    answer.mockRejectedValue(new Error('Connection lost'))
+    const attempt = () => expect(store.sendAsChannel('Yes')).rejects.toThrow('Connection lost')
+    store.setDraft('remote', 'Yes', [])
+    await attempt()
+    // Still in the composer: the same message, also with a space behind it.
+    store.setDraft('remote', 'Yes ', [])
+    await attempt()
+    expect(sent[1].id).toBe(sent[0].id)
+    store.setDraft('remote', '', []); store.setDraft('remote', 'Yes', [])
+    await attempt()
+    store.setDraft('remote', 'Yes, at noon', []); store.setDraft('remote', 'Yes', [])
+    await attempt()
+    expect(new Set(sent.map(item => item.id)).size).toBe(3)
+  })
+
   it('rejects where nothing was sent, so the composer keeps the text', async () => {
     const { store, sent } = await opened()
     store.newChat()

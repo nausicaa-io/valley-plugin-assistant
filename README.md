@@ -270,7 +270,9 @@ and never the approval of a guarded action. Questions are `question/asked`, `que
 text, actor, surface) and `question/closed` events in the chat's `events.jsonl`; the open question is in `run.json` and
 survives reopening the chat and a restart. A newer turn that does not answer it (a command, a plan approval, text where
 only the options count, a text after 24 hours) closes it. After 24 hours its options cannot be pressed any more. In a
-group, a question or plan the person in Valley asked for is shown as text and answered in Valley only.
+group, a question or plan the person in Valley asked for is shown as text and answered in Valley only. Another member's
+message closes no such question: it runs beside it, and the model is told that it is that member's and not the answer.
+The answer from Valley is taken also while such a message runs.
 
 ## Skills
 

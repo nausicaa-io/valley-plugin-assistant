@@ -16,7 +16,7 @@ import { ToolRegistry } from '../tools/registry'
 import { ToolExecutor } from '../tools/executor'
 import { commandResult } from '../tools/commandResult'
 import { isSimpleLocalAction, runResponsiveTurn, type TurnProgress, type TurnAdmission } from './responsiveness'
-import { channelPresence, clarifyInstruction, modelMessages, openingFallback, replyShapeInstruction } from './replyShape'
+import { channelPresence, clarifyInstruction, failureReply, modelMessages, openingFallback, replyShapeInstruction } from './replyShape'
 import { readChat, saveChat } from '../threads'
 import { authenticatedSender, dispatchConversationCommand } from './commands'
 import { resolveCommand } from '../../commands/registry'
@@ -47,7 +47,7 @@ import { runTurn, steerRuntime } from '../runtimes'
 import { providerRequest } from '../runtimes/model'
 import { scheduleChatNaming } from '../chatNaming'
 import { referenceAttachments } from '../attachments'
-import { answerContext, answeredInValleyOnly, messageQuestionOf, newQuestion, openOf, surfaceOfThread, type Question } from '../questions'
+import { answerContext, answeredInValleyOnly, besideContext, messageQuestionOf, newQuestion, openOf, surfaceOfThread, type Question } from '../questions'
 import { matchAnswer, parseQuestionCallback, validateQuestion, QUESTION_LIMITS, type QuestionSurface } from '../../questions'
 import { REALM_ROOT, t } from '../runtime'
 import { supportedEfforts } from '../../models'
@@ -212,6 +212,7 @@ export class AssistantRuntime {
       update: async patch => { await update(value => { Object.assign(value, patch) }); Object.assign(thread, patch) },
       clear: async () => {
         const open = thread.question
+        await this.coordinator.dropRefused(thread.id, api)
         await update(value => { value.messages = []; value.plan = undefined; value.question = null; value.mode = 'execute' })
         if (open) await this.store.as(api).append(thread.id, [{ type: 'question/closed', id: open.id, reason: 'cleared' }])
         await clearTrajectory(thread.id, api)
@@ -275,10 +276,15 @@ export class AssistantRuntime {
     const current = await this.coordinator.load(input.conversationId, api)
     const open = current?.thread?.question ?? null
     if (input.questionId && open?.id !== input.questionId) throw questionTaken()
-    if (open) {
-      const press = input.answerOption !== undefined
+    const asked = open ? (await store.log(input.conversationId)).questions.get(open.id) : undefined, expired = (asked?.expiresAt ?? 0) <= Date.now()
+    const press = input.answerOption !== undefined
+    if (open && !press && !expired && asked?.state === 'OPEN' && input.place !== 'valley' && answeredInValleyOnly(asked, current!.thread!)) {
+      // Someone else writes while a question waits for the person in Valley: the question stays open, the message runs
+      // beside it, and the model is told that it is no answer.
+      const { questionId: _question, ...message } = input
+      input = { ...message, besideQuestion: open.id }
+    } else if (open) {
       // An option pressed after the question's time is no answer, and its label alone is no message either.
-      const expired = ((await store.log(input.conversationId)).questions.get(open.id)?.expiresAt ?? 0) <= Date.now()
       if (press && expired) throw questionExpired()
       const found = await this.questionAnswer(input, open.id, connectionId, senderId, current!.thread!, api), answer = overtaken ? null : found
       // Both places may answer at once. What decides is the question still being open when the change is made: a press that
@@ -300,7 +306,7 @@ export class AssistantRuntime {
           if (thread.question?.id !== open.id) throw questionTaken()
           thread.question = null
           return { turn: { ...input, questionId: open.id, ...(answer.option !== undefined ? { answerOption: answer.option } : {}) }, effects: [...effects, { type: 'question/answered', id: open.id, answer }] }
-        }, api).then(() => this.coordinator.snapshot(input.conversationId)!, second)
+        }, api, true).then(() => this.coordinator.snapshot(input.conversationId)!, second)
       }
       // Anything that does not answer it (a command, a turn after the question expired, other text where only the options
       // count) is a newer turn: the question closes and the turn runs as an ordinary one.
@@ -310,15 +316,15 @@ export class AssistantRuntime {
         thread.question = null
         if (thread.mode === 'plan' && thread.plan && thread.plan.status === 'review') thread.plan.status = 'changes'
         return { turn: ordinary, effects: [...effects, { type: 'question/closed', id: open.id, reason: expired ? 'expired' : 'superseded' }] }
-      }, api).then(() => this.coordinator.snapshot(input.conversationId)!, second)
+      }, api, true).then(() => this.coordinator.snapshot(input.conversationId)!, second)
     }
     if (current && ['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state) && current.thread?.mode === 'plan' && current.thread.plan && ['review', 'changes'].includes(current.thread.plan.status)) {
       await this.coordinator.change(input.conversationId, async thread => { thread.plan!.status = 'changes'; return { turn: input, effects } }, api)
       return this.coordinator.snapshot(input.conversationId)!
     }
     const session = await this.coordinator.enqueue(input, effects, api)
-    if (session.paused && ['INTERRUPTED', 'FAILED'].includes(session.state)) {
-      if (/^\/clear(?:\s|$)/i.test(input.text)) for (const queued of session.queue) if (queued.id !== input.id) await this.coordinator.edit(input.conversationId, queued.id, { remove: true }, api)
+    if (session.paused && (['INTERRUPTED', 'FAILED'].includes(session.state) || input.besideQuestion && session.state === 'AWAITING_QUESTION')) {
+      if (session.state !== 'AWAITING_QUESTION' && /^\/(?:clear|reset)(?:\s|$)/i.test(input.text.trim())) for (const queued of session.queue) if (queued.id !== input.id) await this.coordinator.edit(input.conversationId, queued.id, { remove: true }, api)
       await this.coordinator.steer(input.conversationId, input.id, api)
     }
     return this.coordinator.snapshot(input.conversationId)!
@@ -335,7 +341,7 @@ export class AssistantRuntime {
     if (!question || question.state !== 'OPEN') return null
     // Past its time a question is nobody's any more: whoever writes next starts an ordinary turn.
     if (question.expiresAt <= Date.now()) return null
-    // In a group nobody but the person in Valley answers what their own turn asked: a phone message there is a newer turn.
+    // In a group nobody but the person in Valley answers what their own turn asked: a phone message there answers nothing.
     if (input.place !== 'valley' && answeredInValleyOnly(question, thread)) {
       if (input.answerOption !== undefined) throw new Error('This question belongs to another sender')
       return null
@@ -470,6 +476,12 @@ export class AssistantRuntime {
     const simple = isSimpleLocalAction(turn ?? session.currentTurn, session.thread?.mode === 'plan')
     return runResponsiveTurn(controls, (guarded, progress) => this.executeTurn(session, turn, guarded, progress, simple))
   }
+  /** Why a turn from Telegram or WhatsApp may not run any more: its connection was removed, or its sender is no longer listed. */
+  private async barred(thread: AiChatThread, actor: NonNullable<TurnSubmission['channelActor']>, api: PluginBackendOperationContext['api']): Promise<Error | undefined> {
+    const channel = (await channelManager.list(REALM_ROOT, api)).find(value => value.id === thread.channelId)
+    if (!channel) return Object.assign(new Error(t('assistant.channel.connectionGone')), { code: 'CHANNEL_REMOVED' })
+    return authenticatedSender(thread, channel, actor) ? undefined : Object.assign(new Error(t('assistant.channel.senderGone')), { code: 'SENDER_NOT_ALLOWED' })
+  }
   private async executeTurn(session: SessionSnapshot, turn: TurnSubmission | undefined, controls: RunControls, progress: TurnProgress, simple: boolean) {
     const api = controls.api ?? this.api
     const store = this.store.as(api)
@@ -483,6 +495,19 @@ export class AssistantRuntime {
     // A compaction run (`compact now`) adds no user message and asks no answer of the model.
     let compacting = Boolean(turn?.compact), compactFocus = turn?.compactFocus, compactReply: string | undefined
     if (compacting) turn = undefined
+    // A turn may have waited for days: who sent it, and through which connection, must still be allowed when it runs.
+    const acting = turn ?? session.currentTurn
+    const barred = acting?.channelActor ? await this.barred(thread, acting.channelActor, api) : undefined
+    if (acting && barred) {
+      // It ends here with its reason and holds back nothing that waits behind it. The message stays, but nothing of it runs.
+      await controls.update(value => {
+        const told = session.currentTurn?.refused, known = value.messages.some(message => message.id === acting.id)
+        value.messages = value.messages.filter(message => !told || message.id !== told && message.id !== acting.id)
+        if (told || !known) value.messages.push({ id: acting.id, role: 'user', content: acting.text || '[Attachment not read]', displayContent: acting.text, ingestionState: 'complete', attachmentIds: acting.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: acting.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata })), ts: Date.now() })
+        value.messages.push(failureReply(runId, barred))
+      })
+      return
+    }
     if (turn && session.currentTurn?.refused) {
       // Still over the budget: it goes on waiting and nothing is said twice. Else its message moves to the end, where it is answered.
       await holdTurn(store)
@@ -535,6 +560,10 @@ export class AssistantRuntime {
         blocks.push(answerContext(question, question.answer.option))
         trajectory.context({ source: 'answer', text: blocks.join('\n\n'), startedAt: Date.now() })
       }
+      // Also a message that waited since before the question was asked.
+      const besideId = turn.besideQuestion ?? (!turn.questionId && turn.place !== 'valley' && answeredInValleyOnly(thread.question, thread) ? thread.question!.id : undefined)
+      const beside = besideId ? (await store.log(thread.id)).questions.get(besideId) : undefined
+      if (beside) blocks.push(besideContext(beside, turn.channelActor?.senderId))
       const unreadable = new Set<string>()
       for (const attachment of turn.attachments ?? []) {
         const media = attachment.metadata?.media
@@ -667,6 +696,8 @@ export class AssistantRuntime {
     }).strict(), output: z.string(), effect: 'read', timeoutMs: 30000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
       const checked = validateQuestion(args)
       if (!checked.ok) throw Object.assign(new Error(checked.error), { code: 'INVALID_INPUT', outcome: 'not-applied' })
+      // One question is open at a time; a member's turn never replaces the one that waits for the person in Valley.
+      if (session.currentTurn?.place !== 'valley' && answeredInValleyOnly(thread.question, thread)) throw Object.assign(new Error('Your earlier question still waits for the person in Valley. Answer this message without asking a question.'), { code: 'INVALID_INPUT', outcome: 'not-applied' })
       const question = newQuestion(checked.spec, thread, Date.now(), await askedIn())
       const open = openOf(question)
       await store.append(thread.id, [{ type: 'question/asked', question }])

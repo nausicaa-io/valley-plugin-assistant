@@ -18,6 +18,8 @@ export interface QueuedTurn {
   channelActor?: { senderId: string; topicId?: string; chatType?: import('./channel').MessageDestination['chatType'] }
   /** Set when the person typed it in Valley's composer; a command's or workflow's turn never carries it. */
   place?: 'valley'
+  /** The open question only the person in Valley answers, sent beside it by someone else: it stays open and the model is told. */
+  besideQuestion?: string
   callbackData?: string
   id: string
   conversationId: string
@@ -68,6 +70,7 @@ export interface TurnSubmission {
   channelActor?: { senderId: string; topicId?: string; chatType?: import('./channel').MessageDestination['chatType'] }
   /** Set when the person typed it in Valley's composer; a command's or workflow's turn never carries it. */
   place?: 'valley'
+  besideQuestion?: string
   callbackData?: string
   id: string
   conversationId: string

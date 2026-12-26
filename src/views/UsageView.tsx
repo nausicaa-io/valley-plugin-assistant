@@ -160,7 +160,7 @@ export const UsageView: FC<{ onOpenChat?: (id: string) => void; onBack?: () => v
                         <div key={`${m.provider}:${m.model}`} className="assistant-ws-table-row">
                           <div>
                             <span className="assistant-ws-row-title">{m.model}</span>
-                            <span className="assistant-ws-row-sub">{m.provider} · {m.calls} calls{m.unpriced ? ` · ${uiText('assistant.utility.unpriced')}` : ''}</span>
+                            <span className="assistant-ws-row-sub">{m.provider} · {m.calls} calls{m.unpriced ? ` · ${uiText('assistant.utility.unpriced')}` : ''}{m.tokensEstimated ? ` · ${uiText('assistant.utility.tokensEstimated')}` : ''}</span>
                           </div>
                           <span className="assistant-ws-mono">
                             {formatTokens(m.inputTokens + m.outputTokens)} · {formatMoney(m.estimatedCostUsd)}
