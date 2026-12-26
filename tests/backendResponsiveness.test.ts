@@ -340,6 +340,53 @@ describe('host approval inside a backend turn', () => {
   })
 })
 
+describe('an approval of a Telegram or WhatsApp turn', () => {
+  const asking = (test: ReturnType<typeof createBackendChannelFixture>) => {
+    let state!: (event: { scopeId: string; state: string; permitId?: string }) => void, finish!: (record: unknown) => void
+    vi.mocked(test.api.agent.onState).mockImplementation(listener => { state = listener as typeof state; return () => {} })
+    vi.mocked(test.api.agent.describe).mockResolvedValue({ id: 'command:plugin:forest:clear', description: 'Clear the forest', effect: 'write', retry: 'never', available: true, location: 'backend', parameters: { type: 'object' } })
+    vi.mocked(test.api.agent.invoke).mockImplementation(() => new Promise(resolve => { finish = resolve; state({ scopeId: 'scope', state: 'awaiting-approval' }) }))
+    vi.mocked(test.api.agent.resume).mockImplementation(async () => { finish({ id: 'execution', command: 'command:plugin:forest:clear', revision: 4, status: 'completed', result: { cleared: true } }) })
+    channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => {
+      for (const id of ['one', 'two']) await hooks.tool({ id, name: 'command_execute', arguments: { command: 'command:plugin:forest:clear', arguments: { id } } })
+      hooks.event({ type: 'message', message: { id: 'final', role: 'assistant', content: 'Both are cleared.' } })
+    })
+    return { answer: (permitId: string) => state({ scopeId: 'scope', state: 'running', permitId }) }
+  }
+  const channel = { ...thread(), id: 'telegram-fern', source: 'telegram', channelId: 'telegram-channel', chatRef: '42' } as AiChatThread
+  const waits = 'This needs a permission that is given in Valley, not here. The request waits until it is answered there.'
+
+  it('tells the sender once that Valley asks, without buttons and without what is asked, and only Valley answers', async () => {
+    const test = createBackendChannelFixture(), valley = asking(test)
+    await test.runtime.submit({ id: 'clear', conversationId: channel.id, text: 'Clear the forest', thread: channel })
+    const sent = () => channelFixture.dispatch.mock.calls.map(call => call[1] as { type: string; text?: string }).filter(content => content.type !== 'activity')
+    await vi.waitFor(() => expect(sent()).toEqual([{ type: 'text', text: waits, format: 'telegramHtml' }]))
+    expect(test.runtime.coordinator.snapshot(channel.id)).toMatchObject({ state: 'AWAITING_APPROVAL' })
+    expect(test.api.agent.resume).not.toHaveBeenCalled()
+    valley.answer('permit-1')
+    await vi.waitFor(() => expect(test.api.agent.invoke).toHaveBeenCalledTimes(2))
+    valley.answer('permit-2')
+    await test.runtime.coordinator.waitForTurn(channel.id, 'clear')
+    // Allowed once each: no command is asked again, and no answer goes along with it.
+    expect(vi.mocked(test.api.agent.invoke).mock.calls.map(call => call[2])).toEqual([{ id: 'one' }, { id: 'two' }])
+    expect(JSON.stringify(vi.mocked(test.api.agent.invoke).mock.calls)).not.toMatch(/approv|token/i)
+    expect(vi.mocked(test.api.agent.resume).mock.calls.map(call => call[1])).toEqual(['permit-1', 'permit-2'])
+    await vi.waitFor(() => expect(sent().map(content => content.text)).toEqual([waits, 'Both are cleared.']))
+  })
+  it('goes on when that message cannot be sent, and sends none for a chat in Valley', async () => {
+    const test = createBackendChannelFixture(), valley = asking(test), own = thread()
+    channelFixture.dispatch.mockRejectedValueOnce(new Error('Telegram is not reachable'))
+    for (const chat of [channel, own]) {
+      vi.mocked(test.api.agent.invoke).mockClear()
+      await test.runtime.submit({ id: `clear-${chat.id}`, conversationId: chat.id, text: 'Clear the forest', thread: chat })
+      for (const time of [1, 2]) { await vi.waitFor(() => expect(test.api.agent.invoke).toHaveBeenCalledTimes(time)); valley.answer(`${chat.id}-${time}`) }
+      await test.runtime.coordinator.waitForTurn(chat.id, `clear-${chat.id}`)
+      expect(test.runtime.coordinator.snapshot(chat.id)).toMatchObject({ state: 'IDLE' })
+    }
+    expect(channelFixture.dispatch.mock.calls.filter(call => (call[1] as { text?: string }).text === waits)).toHaveLength(1)
+  })
+})
+
 describe('ten-second no-progress limit (readiness 4.7)', () => {
   const discoveryCall = { id: 'list', name: 'command_list', arguments: { filter: 'music', offset: 0, limit: 20 } }
   it('does not let repeated identical discovery keep a stalled turn alive', async () => {

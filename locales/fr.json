@@ -1082,6 +1082,7 @@
   "assistant.question.expired": "Trop tard pour choisir : cette question est close. Écrivez plutôt un message.",
   "assistant.question.answerInValley": "Cette question reçoit sa réponse dans Valley.",
   "assistant.plan.reviewInValley": "Ce plan est examiné dans Valley.",
+  "assistant.channel.waitsInValley": "Cela demande une autorisation qui se donne dans Valley, pas ici. La demande attend jusqu’à ce qu’on y réponde là-bas.",
   "assistant.channel.notSent": "Rien n’a été envoyé. Réessayez dans un instant.",
   "assistant.channel.sendUnknown": "On ne sait pas si ce message est arrivé ({{error}}). Vérifiez la conversation sur le téléphone. Valley n’enverra pas le même texte une seconde fois ; modifiez-le si vous voulez le renvoyer.",
   "assistant.channel.connectionGone": "Ce message n’a pas été exécuté : sa connexion a été supprimée.",

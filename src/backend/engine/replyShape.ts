@@ -29,7 +29,7 @@ type Signal = (content: MessageContent) => Promise<unknown>
  */
 export function channelPresence(input: { runId: string; destination: MessageDestination; messageId?: string; send: Send; signal: Signal; cancellation: AbortSignal }) {
   const { destination, cancellation } = input
-  let opened = false, stopped = false
+  let opened = false, stopped = false, waits = false
   const typing = () => {
     if (stopped || cancellation.aborted || (destination.kind === 'whatsapp' && !input.messageId)) return
     void input.signal({ type: 'activity', action: 'typing', ...(input.messageId && destination.kind === 'whatsapp' ? { messageId: input.messageId } : {}) }).catch(() => undefined)
@@ -47,6 +47,12 @@ export function channelPresence(input: { runId: string; destination: MessageDest
       opened = true
       const line = text?.trim() || openingFallback
       await input.send({ id: `opening:${input.runId}`, conversationId: destination.conversationId, destination, content: { type: 'text', text: line } })
+    },
+    /** Says once a turn that Valley asks for a permission. Plain text without buttons: it is answered in Valley only, never from the channel. */
+    async waiting(text: string) {
+      if (waits || stopped) return
+      waits = true
+      await input.send({ id: `waiting:${input.runId}`, conversationId: destination.conversationId, destination, content: { type: 'text', text } })
     },
     stop
   }

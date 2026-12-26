@@ -654,6 +654,8 @@ export class AssistantRuntime {
     offScope = api.agent.onState(event => {
       if (event.scopeId !== scopeId) return
       if (event.state === 'awaiting-approval') executor.pause(); else executor.resume()
+      // Not part of the turn's own steps: a slow or failed message must not delay the permission or its answer.
+      if (event.state === 'awaiting-approval') void presence?.waiting(t('assistant.channel.waitsInValley')).catch(() => undefined)
       events = events.then(async () => {
         if (event.target) actionTarget = event.target
         if (event.state === 'awaiting-approval') { progress.stage('awaiting permission', 0); await controls.state('AWAITING_APPROVAL') }
