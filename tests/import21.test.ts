@@ -288,6 +288,31 @@ describe('the import of Assistant 2.x', () => {
     expect((await readChat('/realm', MOSS))!.plan!.status).toBe('changes')
   })
 
+  it('counts a line that is no message as damaged', async () => {
+    settings()
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'One')])
+    text(`${DATA}/chats/${MOSS}/thread.jsonl`, `null\n5\n"text"\n[]\n{"id":"x"}\n${JSON.stringify(said('a', 'One'))}\n`)
+    const ledger = (await import21())!
+    expect(ledger.failed).toEqual({})
+    expect(ledger.log).toContain(`chats/${MOSS}/thread.jsonl has 5 damaged line(s).`)
+    expect((await readChat('/realm', MOSS))!.messages.map(message => message.content)).toEqual(['One'])
+  })
+
+  it('keeps the instructions of a chat when a setting beside them is not valid', async () => {
+    settings()
+    const note = (yaml: string) => `---\n${yaml}\n---\n\nAnswer with a table.\n`, settled = { reasoningEffort: 'low' }
+    await oldChat(`chats/${MOSS}`, { id: MOSS, ...settled }, [said('a', 'One')], { note: note('schemaVersion: 1\nmodel:\n  provider: anthropic\n  model: claude-haiku-4-5\nreasoningEffort: enormous\nincludes: []') })
+    await oldChat(`chats/${EMPTY}`, { id: EMPTY, ...settled }, [said('b', 'Two')], { note: note('model: [unclosed') })
+    const ledger = (await import21())!
+    for (const id of [MOSS, EMPTY]) expect(read(`${DATA}/chats/${id}/instructions.md`)).toBe(formatMarkdown({ includes: [] }, 'Answer with a table.'))
+    const [moss, empty] = [await saved(MOSS), await saved(EMPTY)]
+    expect(moss.model).toEqual(model)
+    expect(moss.reasoningEffort).toBeUndefined()
+    expect(empty.reasoningEffort).toBe('low')
+    expect(ledger.log).toContain(`chats/${MOSS}/settings.md: the value of reasoningEffort is not valid here and was left at its default.`)
+    expect(ledger.log.some(line => line.startsWith(`chats/${EMPTY}/settings.md could not be read`))).toBe(true)
+  })
+
   it('keeps a chat usable whose attachment is gone', async () => {
     settings()
     const gone = `meadow/media/${MOSS}/gone.png`, root = 'fern.png', kept = `${DATA}/attachment/${MOSS}/kept.txt`

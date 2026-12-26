@@ -12,7 +12,7 @@ import { channelSchema } from '../configuration/channels'
 import { projectSchema } from '../configuration/conversations'
 import { readDocument, writeDocument } from '../configuration/documents'
 import { isBuiltInInstructionNote } from '../configuration/instructions'
-import { configurationPath, formatMarkdown, noteReference, parseMarkdown, relativeAssistantNote } from '../configuration/markdown'
+import { configurationPath, formatMarkdown, NOTE_LIMIT, noteReference, parseMarkdown, relativeAssistantNote, utf8Size } from '../configuration/markdown'
 import { conversationSettingsSchema, routingSchema } from '../configuration/schemas'
 import { savedSettingsSchema, SETTINGS_NOTE } from '../configuration/settings'
 import * as fs from '../filesystem'
@@ -78,6 +78,7 @@ const safeSegment = (value: string): string => value.replace(/[^A-Za-z0-9._ -]/g
 const conversationOf = (meta: OldMeta): string | undefined => meta.source && meta.channelId && meta.chatRef ? channelConversationId(meta.channelId, meta.chatRef, meta.channelTopicId) : undefined
 const isGroup = (chat: string): boolean => /^-\d/.test(chat.trim())
 const parseJson = (text: string | null): unknown => { try { return text ? JSON.parse(text) as unknown : null } catch { return null } }
+const isMessage = (value: unknown): value is AiMessage => typeof (value as { role?: unknown } | null)?.role === 'string'
 
 /** A note's text for its new folder: an include that was relative to the old one names its note in full. */
 function relocated(source: string, from: string): string {
@@ -318,7 +319,7 @@ class Import {
     if (!session?.thread) return null
     if (session.messageRows === undefined) return session.thread.messages ?? []
     const messages = (await this.rows<Row & { position: number }>('session_messages', { conversationId: id })).filter(row => row.position < session.messageRows!).sort((a, b) => a.position - b.position)
-    return messages.length === session.messageRows && messages.every((row, index) => row.position === index) ? messages.map(row => row.payload as AiMessage) : null
+    return messages.length === session.messageRows && messages.every((row, index) => row.position === index && isMessage(row.payload)) ? messages.map(row => row.payload as AiMessage) : null
   }
 
   private async thread(key: string): Promise<{ messages: AiMessage[]; damaged: number } | null> {
@@ -326,7 +327,10 @@ class Import {
     if (text === null) return null
     const messages: AiMessage[] = []
     let damaged = 0
-    for (const line of text.split(/\r?\n/)) if (line.trim()) try { messages.push(JSON.parse(line) as AiMessage) } catch { damaged++ }
+    for (const line of text.split(/\r?\n/)) if (line.trim()) {
+      const message = parseJson(line)
+      if (isMessage(message)) messages.push(message); else damaged++
+    }
     return { messages, damaged }
   }
 
@@ -378,12 +382,18 @@ class Import {
     const note = folder ? await this.read(`${key}/settings.md`) : null
     if (note) {
       const file = relativeAssistantNote(`${key}/settings.md`)
+      // The text a person wrote is kept even when a setting above it, or all of them, cannot be read.
+      let body = note.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim(), includes: string[] = []
       try {
-        const { metadata, body } = parseMarkdown(relocated(note, file), oldChatSettings, file)
-        for (const setting of [...CHAT_SETTING_KEYS, 'attachmentParser'] as const) { delete (meta as Record<string, unknown>)[setting]; if (metadata[setting] !== undefined) (meta as Record<string, unknown>)[setting] = metadata[setting] }
-        const text = PLACEHOLDER.test(body) ? '' : body
-        if (text || metadata.includes.length) instructions = formatMarkdown({ includes: metadata.includes }, text)
+        const parsed = parseMarkdown(relocated(note, file), loose, file), { value, dropped } = accepted(oldChatSettings, parsed.metadata)
+        for (const setting of dropped) this.note(`${key}/settings.md: the value of ${setting} is not valid here and was left at its default.`)
+        for (const setting of [...CHAT_SETTING_KEYS, 'attachmentParser'] as const) { delete (meta as Record<string, unknown>)[setting]; if (value[setting] !== undefined) (meta as Record<string, unknown>)[setting] = value[setting] }
+        body = parsed.body; includes = value.includes
       } catch (error) { this.note(`${key}/settings.md could not be read (${reason(error)}); the chat keeps the settings of settings.json.`) }
+      const text = PLACEHOLDER.test(body) ? '' : body
+      if (text || includes.length) instructions = formatMarkdown({ includes }, text)
+      // A note over the size limit would stop every turn of the chat.
+      if (instructions && utf8Size(instructions) > NOTE_LIMIT) { instructions = null; this.note(`${key}/settings.md is larger than a note may be, so its text was not taken over.`) }
     }
     // A plan of 2.x cannot be approved here (its files belong to 2.x): one that waited for approval is open for changes again.
     if (meta.plan?.status === 'review') meta.plan.status = 'changes'
