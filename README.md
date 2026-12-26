@@ -62,7 +62,7 @@ Assistant also lives in the right sidebar, with its chat list, search, projects 
 - **Projects share context.** A project gives its chats shared instructions and working folders, which can be outside the realm. Removing a folder revokes access; deleting a project keeps its files and turns its chats into standalone chats.
 - **Instructions and personalities.** Every Markdown file in the `instructions/` folder of Assistant's data is applied to every chat; **Personalities** set the tone and instructions a new chat starts from.
 - **Works with your plugins.** Assistant calls the commands other plugins register (To-Do, Calendar, Workflow and more), offers its chats to Workflow as blocks, and can add chats to Global Content Search: turn on **Assistant** under Settings → **Search** → **Content Search** (off by default).
-- **Network use.** Assistant sends your messages, and the notes and tool results of a turn, to the AI provider you connect: `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.deepseek.com`, `api.moonshot.ai`, `api.x.ai`, a local Ollama server on `localhost`, or an endpoint you enter. Telegram (`api.telegram.org`) and WhatsApp (`graph.facebook.com`, `lookaside.fbsbx.com`) are contacted only when you set up those channels; WhatsApp also listens for its webhook on a local port (**Webhook port**, default 8787).
+- **Network use.** Assistant sends your messages, and the notes and tool results of a turn, to the AI provider you connect: `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.deepseek.com`, `api.moonshot.ai`, `api.x.ai`, a local Ollama server on `localhost`, or an endpoint you enter. Valley itself makes these requests, only to the connection you set up; the plugin's own network permission names nothing but the channels. Telegram (`api.telegram.org`) and WhatsApp (`graph.facebook.com`, `lookaside.fbsbx.com`) are contacted only when you set up those channels; WhatsApp also listens for its webhook on a local port (**Webhook port**, default 8787).
 - **Desktop only.** Conversations run inside the plugin with the model you choose; no other program is installed or started for them.
 
 ## Getting started
@@ -121,7 +121,8 @@ Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK
 
 ```text
 assistant/
-├── settings.v2.md                 all plugin settings (frontmatter) and instruction links
+├── settings.v2.md                 all plugin settings (frontmatter) and instruction links; a value this version refuses is
+│                                  named in Settings, replaced by the last valid one or the default, and stays in the note
 ├── instructions/                  built-in instruction notes plus drop-in notes (rules) applied to every conversation
 ├── personalities/<id>.md          one note per personality (frontmatter name and routing, body = instructions)
 ├── commands/<name>.md             custom slash commands: the file name is the command, frontmatter description and
@@ -160,7 +161,7 @@ assistant/
     └── uploads/                   the composer upload spool
 ```
 
-A conversation is read only when it is used: the chat list comes from the `chat.json` files, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
+A conversation is read only when it is used: the chat list comes from the `chat.json` files, each read once and again only when it changed, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
 
 ### Coming from Assistant 2
 
