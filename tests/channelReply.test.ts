@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AiChatThread } from '../src/types'
 import type { RuntimeHooks } from '../src/backend/runtimes'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
+import { channelConversationId } from '../src/backend/channels/conversation'
 import { DeliveryRejected, type OutboundDelivery } from '../src/backend/channels/deliveryQueue'
 import { createMockValleyApi } from './mock'
 import { getStore, disposeStore } from '../src/store'
@@ -65,7 +66,8 @@ describe('backend-owned manual channel replies', () => {
   })
 
   it('confirms a message that arrived while a turn started, and adds it once that turn settled', async () => {
-    const thread = mirror()
+    // The id under which a message of this Telegram chat arrives, so its turn holds this very conversation.
+    const thread = { ...mirror(), id: channelConversationId('telegram', '123') }
     channelFixture.threads.set(thread.id, thread)
     const { runtime } = createBackendChannelFixture()
     let finish!: () => void
@@ -79,7 +81,7 @@ describe('backend-owned manual channel replies', () => {
       return ['provider-manual']
     })
     await runtime.sendAsChannel({ id: 'request', conversationId: thread.id, text: 'On my way', again: true })
-    const kept = () => runtime.coordinator.snapshot(thread.id)?.thread?.messages.filter(message => message.channelDeliveryId === 'manual:tg-telegram-123:request') ?? []
+    const kept = () => runtime.coordinator.snapshot(thread.id)?.thread?.messages.filter(message => message.channelDeliveryId === `manual:${thread.id}:request`) ?? []
     expect(kept()).toHaveLength(0)
     finish()
     await vi.waitFor(() => expect(kept()).toHaveLength(1))

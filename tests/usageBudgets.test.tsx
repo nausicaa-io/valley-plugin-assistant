@@ -20,7 +20,7 @@ const model = (conversationId: string, id: string, inputTokens: number, outputTo
 /** A store with two chats and the handlers the page calls; `record` writes a turn's model call the way a run does. */
 async function fixture() {
   const store = memoryStore()
-  for (const id of ['moss', 'tg-telegram-42']) await store.commit(id, { meta: { id, title: `Survey ${id}`, createdAt: 1, updatedAt: 1, messageCount: 2 }, messages: [{ role: 'user', content: 'Count the moss' }] })
+  for (const id of ['moss', 'tg-telegram-42']) await store.commit(id, { meta: { id, title: `Survey ${id}`, createdAt: 1, updatedAt: Date.now(), messageCount: 2 }, messages: [{ role: 'user', content: 'Count the moss' }] })
   const sink = trajectorySink({ storage: {} as never, rpc: { emit: () => {} } as never }, store)
   const handlers = usageBudgetHandlers('/realm', {} as never, () => store)
   return { store, record: (value: StoredTrajectoryRecord) => sink.write(value), handlers, summary: () => handlers['usage.summary'](undefined) as Promise<AssistantUsageSummary> }

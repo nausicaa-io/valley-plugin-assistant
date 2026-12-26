@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChannelMessage } from '../src/types'
 import type { RuntimeHooks } from '../src/backend/runtimes'
-import { ChannelActions } from '../src/backend/channels/actions'
+// First: its mocks have to be in place before anything of the backend is loaded.
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
+import { ChannelActions } from '../src/backend/channels/actions'
 
 type Runtime = ReturnType<typeof createBackendChannelFixture>['runtime']
 type Content = { type: string; text?: string; messageId?: string; choices?: Array<{ label: string; value: string }> }
@@ -30,7 +31,7 @@ describe('a message typed in Valley in a channel chat (H1)', () => {
     await runtime.submit(typed(id, 'from-valley', 'Water the ferns'))
     await settled(runtime, id)
     await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledTimes(2))
-    expect(contents()).toEqual([{ type: 'text', text: 'Written in Valley:\nWater the ferns' }, { type: 'text', text: 'Reply from agent.' }])
+    expect(contents()).toEqual([{ type: 'text', format: 'telegramHtml', text: 'Written in Valley:\nWater the ferns' }, { type: 'text', format: 'telegramHtml', text: 'Reply from agent.' }])
     expect(channelFixture.infer).toHaveBeenCalledTimes(2)
     expect(runtime.coordinator.snapshot(id)!.thread!.messages.map(item => [item.role, item.content])).toEqual([['user', 'Hello'], ['assistant', 'Reply from agent.'], ['user', 'Water the ferns'], ['assistant', 'Reply from agent.']])
     // The same submission again sends and runs nothing.
@@ -60,7 +61,7 @@ describe('a message typed in Valley in a channel chat (H1)', () => {
     await runtime.submit({ id: 'workflow', conversationId: id, text: 'Daily report' })
     await settled(runtime, id)
     await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledOnce())
-    expect(contents()).toEqual([{ type: 'text', text: 'Reply from agent.' }])
+    expect(contents()).toEqual([{ type: 'text', format: 'telegramHtml', text: 'Reply from agent.' }])
   })
 
   it('runs a command typed in Valley without asking for a channel sender', async () => {
@@ -274,7 +275,7 @@ describe('what the person in Valley asked for in a group is answered in Valley o
     await runtime.submit(typed(id, 'ask-here', 'Water the beds'))
     await settled(runtime, id, 'AWAITING_QUESTION')
     await vi.waitFor(() => expect(contents()).toHaveLength(2))
-    expect(contents()[1]).toEqual({ type: 'text', text: 'Which bed first?\n\n• South (recommended)\n• North\n\nThis question is answered in Valley.' })
+    expect(contents()[1]).toEqual({ type: 'text', format: 'telegramHtml', text: 'Which bed first?\n\n• South (recommended)\n• North\n\nThis question is answered in Valley.' })
     const question = runtime.coordinator.snapshot(id)!.thread!.question!
     expect(await runtime.questionPress('telegram', member('', 'press', 'other', { data: `q:${question.short}:0`, callbackQueryId: 'cb' }))).toBe('refused')
     expect(await state(runtime, id, question.id)).toBe('OPEN')

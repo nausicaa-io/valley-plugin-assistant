@@ -314,7 +314,7 @@ it.each(['telegram', 'whatsapp'] as const)('gives a %s chat the composer: a turn
   const asBot = vi.spyOn(store, 'sendAsChannel').mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValue(undefined)
   fireEvent.change(input, { target: { value: 'Water the ferns' } })
   await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
-  expect(send).toHaveBeenCalledExactlyOnceWith('Water the ferns', undefined)
+  expect(send.mock.calls).toEqual([['Water the ferns', undefined]])
   expect(store.getSnapshot().active?.id).toBe('remote')
   const asMessage = screen.getByRole('switch', { name: 'Send as message' })
   fireEvent.click(asMessage)
