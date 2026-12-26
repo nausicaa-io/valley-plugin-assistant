@@ -84,7 +84,7 @@ export const McpView: FC<{ onBack?: () => void }> = ({ onBack }) => {
   const [notice, setNotice] = React.useState('')
   const [confirmRemove, setConfirmRemove] = React.useState(false)
 
-  const mcpCall = React.useCallback(<T,>(method: string, payload?: unknown): Promise<T> => {
+  const mcpCall = React.useCallback(<T,>(method: Parameters<typeof api.mcp.request>[0], payload?: unknown): Promise<T> => {
     if (!api.mcp) throw new Error(uiText('assistant.utility.mcpUnavailable'))
     return api.mcp.request<T>(method, payload)
   }, [])
