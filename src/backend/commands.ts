@@ -10,13 +10,15 @@ import { PLUGIN_ID } from '../identity'
 import { configurationHandlers } from './configuration'
 import { configurationDomainHandlers } from './configuration/domainCommands'
 import { defaultProfileOf, effectiveSettings, readSettingsDocument, saveSettings, settingsPatchSchema } from './configuration/settings'
+import { runDetailed } from './engine'
 import { touchesEffects } from './engine/coordinator'
 import type { AssistantRuntime } from './engine/service'
-import { providerRequest } from './runtimes/model'
+import { chatStore } from './persistence/chatStore'
 import { REALM_ROOT, backendApi, t } from './runtime'
 import { listConnections, profileRevision, readConfig, ruleRevision } from './store'
 import { captureChat, chatProperties, chatPropertiesSchema, chatRevision, clearChat, deleteChat, listChats, readChat, restoreChat, saveChat, updateChatProperties, type ChatProperties } from './threads'
 import { transportValue } from './transport'
+import { budgetHold } from './usageBudgets'
 
 type Owner = PluginBackendOperationContext['api']
 type Run = (input: unknown, owner: Owner, context: PluginBackendCommandContext) => Promise<unknown>
@@ -58,7 +60,9 @@ export function assistantCommands({ runtime, accepted, submit }: Ports) {
   const existing = async (id: string, owner: Owner): Promise<AiChatThread> => { const thread = await readChat(REALM_ROOT, id, owner); if (!thread) throw missing(); return thread }
   const settled = (id: string): boolean => { const session = runtime.coordinator.snapshot(id); return !session || ['IDLE', 'INTERRUPTED', 'FAILED'].includes(session.state) }
   // A turn that failed before any tool beyond catalog discovery ran changed nothing beyond its own history, so the caller sees a plain failure instead of an unknown outcome.
+  // One the budget refused still waits and runs after Continue: whoever sent it must not take it for never sent.
   const untouched = async (id: string, turnId: string, owner?: Owner): Promise<boolean> => {
+    if (runtime.coordinator.snapshot(id)?.queue.some(turn => turn.id === turnId)) return false
     const thread = (await runtime.coordinator.load(id, owner).catch(() => null))?.thread ?? await readChat(REALM_ROOT, id, owner).catch(() => null)
     const messages = thread?.messages ?? [], start = messages.findIndex(item => item.id === turnId)
     return Boolean(thread) && (start < 0 || !messages.slice(start + 1).some(item => touchesEffects(item, messages)))
@@ -147,10 +151,12 @@ export function assistantCommands({ runtime, accepted, submit }: Ports) {
     // One question without tools, history or a saved conversation.
     askCommand: async (input, owner, context) => {
       const { question } = parse(z.object({ question: z.string().trim().min(1).max(500000) }).strict(), input)
-      const config = await readConfig(REALM_ROOT, owner), chosen = route({ text: question }, config.routing), requestId = crypto.randomUUID()
-      const cancel = () => { void owner.ai.cancel(requestId).catch(() => undefined) }
-      context.cancellation.addEventListener('abort', cancel, { once: true })
-      const answer = await owner.ai.complete(providerRequest({ requestId, provider: chosen.provider, ...(chosen.connectionId ? { connectionId: chosen.connectionId } : {}), model: chosen.model, messages: [{ role: 'system', content: config.instructions }, { role: 'user', content: question }], maxTokens: 4096 }))
+      // Held like every model call, but with the reason alone: no message is kept here that could go on later.
+      const held = await budgetHold(chatStore(owner))
+      if (held) throw refused('BUDGET_PAUSED', held)
+      const config = await readConfig(REALM_ROOT, owner), chosen = route({ text: question }, config.routing), controller = new AbortController()
+      context.cancellation.addEventListener('abort', () => controller.abort(), { once: true })
+      const answer = await runDetailed(REALM_ROOT, { requestId: crypto.randomUUID(), provider: chosen.provider, ...(chosen.connectionId ? { connectionId: chosen.connectionId } : {}), model: chosen.model, messages: [{ role: 'system', content: config.instructions }, { role: 'user', content: question }], maxTokens: 4096 }, controller, owner)
       return answer.text || '(no response)'
     },
     providersReloadCommand: async (_input, owner) => ({ providers: (await readConfig(REALM_ROOT, owner)).providers }),

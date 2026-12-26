@@ -17,6 +17,10 @@ it('has one loop that lets a model act: only it asks for model steps, and only t
   expect(using(/\bnew ToolExecutor\(/)).toEqual(['src/backend/engine/service.ts'])
 })
 
+it('asks a model only in the places that hold for the budget and count the call', () => {
+  expect(using(/\bai\.(complete|stream|classify|speech\.\w+)\(/)).toEqual(['src/backend/chatNaming.ts', 'src/backend/engine.ts', 'src/backend/engine/service.ts', 'src/backend/ingest.ts', 'src/backend/runtimes/model.ts'])
+})
+
 it('keeps the one-shot question without tools', () => {
   const text = files.find(file => file.name === 'src/backend/commands.ts')!.text, start = text.indexOf('askCommand: async')
   expect(start).toBeGreaterThan(0)

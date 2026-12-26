@@ -1147,6 +1147,28 @@ describe('Assistant package persistence', () => {
       await expect(commandOf('askCommand')({ input: { question: ' ' } }, operation(owner))).rejects.toMatchObject({ code: 'INVALID_INPUT' })
     })
 
+    it('never says a message was not sent that the budget keeps for later', async () => {
+      await saved('fern')
+      const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockRejectedValueOnce(Object.assign(new Error('The monthly cap is reached.'), { code: 'BUDGET_PAUSED', refused: true }))
+      try {
+        const envelope = { input: { id: 'fern', text: 'List ferns' }, execution: { id: 'kept-send' } }
+        const error = await commandOf('sendMessageCommand')(envelope).catch((failure: unknown) => failure)
+        expect(error).toMatchObject({ message: expect.stringContaining('The monthly cap is reached.') })
+        expect(error).not.toHaveProperty('outcome')
+        expect(await commandOf('sendMessageReconcile')(envelope)).toEqual({ outcome: 'pending' })
+      } finally { run.mockRestore() }
+    })
+
+    it('counts the one question of `ask`, and asks no model while the budget pauses', async () => {
+      const complete = vi.fn(async () => ({ text: 'Three layers.', toolCalls: [], inputTokens: 900, outputTokens: 200 }))
+      const owner = { ...api, ai: { ...api.ai, complete } } as unknown as PluginBackendOperationContext['api']
+      const ask = () => commandOf('askCommand')({ input: { question: 'How many layers?' } }, operation(owner))
+      files.set('.valley/plugins/data/nausicaa.assistant/budgets.json', encoder.encode(JSON.stringify({ monthlyTokens: 1000, behavior: 'pause' })))
+      expect(await ask()).toBe('Three layers.')
+      await expect(ask()).rejects.toMatchObject({ code: 'BUDGET_PAUSED', message: expect.stringContaining('The monthly cap of 1,000 tokens is reached.') })
+      expect(complete).toHaveBeenCalledOnce()
+    })
+
     it('reads the providers again and says how many are set up', async () => {
       const result = assertCommandOutput('providers-reload', await commandOf('providersReloadCommand')({ input: {} }))
       expect(await commandOf('providersReloadText')({ value: result })).toMatch(/0/)
