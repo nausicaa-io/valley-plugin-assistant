@@ -91,6 +91,18 @@ describe('usage and budgets from the chats\' own trajectory files', () => {
     expect(byConversation).toEqual([])
   })
 
+  it('does not count a refused request as a call, but one that broke off after it began to answer', async () => {
+    const test = await fixture()
+    await test.record({ ...model('moss', 'r1', 0, 0), state: 'running' })
+    await test.record({ ...model('moss', 'r1', 0, 0), state: 'failed' })
+    await test.record({ ...model('moss', 'r2', 0, 0), state: 'cancelled' })
+    const refused = await test.summary()
+    expect(refused.month.calls).toBe(0); expect(refused.byModel).toEqual([]); expect(refused.byConversation).toEqual([])
+    await test.record({ ...model('moss', 'r3', 0, 0), state: 'failed', estimated: { input: 900, output: 60 } })
+    await test.record({ ...model('moss', 'r4', 100, 10), state: 'cancelled' })
+    expect((await test.summary()).month).toMatchObject({ calls: 2, inputTokens: 1000, outputTokens: 70 })
+  })
+
   it('counts the estimate of a recorded call only where the provider reported no tokens', async () => {
     const test = await fixture()
     await test.record({ ...model('moss', 'r1', 0, 0), estimated: { input: 900, output: 60 } })

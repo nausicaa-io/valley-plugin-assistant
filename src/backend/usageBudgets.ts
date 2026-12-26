@@ -106,6 +106,8 @@ function callOf(conversationId: string, record: StoredTrajectoryRecord): ModelCa
     ...(!record.inputTokens && record.estimated?.input || !record.outputTokens && record.estimated?.output ? { estimated: true } : {})
   }
 }
+/** A request Valley or the provider refused, or one that was stopped before it went out: it used nothing and is no call, as in Valley's own count. */
+const neverAnswered = (record: StoredTrajectoryRecord): boolean => (record.state === 'failed' || record.state === 'cancelled') && !record.inputTokens && !record.outputTokens && !record.estimated
 const costOf = (call: ModelCall) => estimateUsd(call.provider, call.model, Math.max(0, call.input - call.cached) + call.cached * 0.1, call.output)
 
 const monthStartOf = (now: Date): number => new Date(now.getFullYear(), now.getMonth(), 1).getTime()
@@ -237,7 +239,10 @@ async function modelCalls(store: ChatStore, conversationId: string): Promise<Ite
     let read = await readJsonl<StoredTrajectoryRecord>(store.files, file, usage.end)
     // Shorter than what was read: the file was cleared and written again.
     if (read.end < usage.end) { usage = { end: 0, calls: new Map() }; read = await readJsonl<StoredTrajectoryRecord>(store.files, file) }
-    for (const record of read.records) if (record?.id && record.kind === 'model') usage.calls.set(record.id, callOf(conversationId, record))
+    for (const record of read.records) if (record?.id && record.kind === 'model') {
+      if (neverAnswered(record)) usage.calls.delete(record.id)
+      else usage.calls.set(record.id, callOf(conversationId, record))
+    }
     usage.end = read.end
     cache.set(conversationId, usage)
     return [...usage.calls.values()]
