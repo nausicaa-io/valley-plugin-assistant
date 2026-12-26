@@ -116,8 +116,9 @@ export function registerAssistantCommands(api: ValleyPluginApi): () => void {
     commandRegistrar(api)({ id: 'read-chat', outputSchema: assistantResults['read-chat'], label: 'Assistant: Read a conversation', labelKey: 'assistant.command.readChat', paletteSafe: false, sideEffect: 'read', input: idInput, run: ({ id }) => readConversation(api, id) }),
     commandRegistrar(api)({ id: 'open-chat', outputSchema: assistantResults['open-chat'], label: 'Assistant: Open a conversation', labelKey: 'assistant.command.openChat', paletteSafe: false, sideEffect: 'read', input: idInput, run: async ({ id }) => { await readConversation(api, id); await store.openChat(id); api.workspace.openMainTab(); return { id } } }),
     commandRegistrar(api)({ id: 'create-chat', outputSchema: assistantResults['create-chat'], label: 'Assistant: Create a saved conversation', labelKey: 'assistant.command.createChat', paletteSafe: false, sideEffect: 'write', input: { schema: schema({ title: stringSchema }, ['title']), parse: (raw) => ({ title: text(object(raw).title, 'title') }) }, preview: (input) => input, run: async ({ title }) => {
+      await store.whenReady
       const now = Date.now()
-      const thread: AiChatThread = { id: `chat-${crypto.randomUUID()}`, title, createdAt: now, updatedAt: now, messages: [] }
+      const thread: AiChatThread = { id: `chat-${crypto.randomUUID()}`, title, createdAt: now, updatedAt: now, ...store.chatDefaults(), messages: [] }
       await save(thread)
       return { value: thread, revert: { label: `Create ${title}`, run: () => store.deleteChat(thread.id), reapply: () => save(thread) } }
     } }),

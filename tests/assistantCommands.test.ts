@@ -49,6 +49,23 @@ describe('package-owned assistant commands', () => {
       operation.mockRestore()
     } finally { off(); await disposeStore(mock.api) }
   })
+  it('creates a conversation with the default model and personality of new chats, and none while they cannot be read', async () => {
+    const mock = createMockValleyApi({ manifest: { id: 'assistant' }, settings: { defaultProfileId: 'coach', defaultModel: 'research:gpt-5' } })
+    const getConfig = mock.api.assistant.getConfig, config = (await getConfig()).data!
+    config.connections.push({ id: 'research', provider: 'openai', createdAt: 1, providerName: 'Research', providerDescription: '', providerIcon: '', providerCapabilities: [], requiresKey: true, baseUrl: 'https://research.example', configured: true, models: [] })
+    mock.api.assistant.getConfig = async () => ({ ok: false, error: 'defaultModel cannot be read' })
+    const store = getStore(mock.api), off = registerAssistantCommands(mock.api)
+    const create = () => mock.commands.find(item => item.id === 'create-chat')!.run({ title: 'Moss' }, {} as never)
+    try {
+      await expect(create()).rejects.toThrow('defaultModel cannot be read')
+      expect(mock.chatThreads.size).toBe(0)
+      mock.api.assistant.getConfig = getConfig
+      await mock.api.settings.set('defaultModel', 'research:gpt-5')
+      await store.whenReady
+      await create()
+      expect([...mock.chatThreads.values()]).toMatchObject([{ title: 'Moss', profileId: 'coach', model: { provider: 'openai', model: 'gpt-5', connectionId: 'research' } }])
+    } finally { off(); await disposeStore(mock.api) }
+  })
   it('leaves send-message to the backend owner so a window reload neither cancels nor repeats the turn', async () => {
     const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
     await getStore(mock.api).whenReady

@@ -182,7 +182,7 @@ class AssistantStore {
       })().catch(error => { this.changedChats.clear(); this.state.error = String(error); this.notify() }).finally(() => { this.changedChatsRun = undefined })
     })
     this.offConfiguration = api.settings.subscribe(() => {
-      if (!this.configurationLoaded && this.initializationError && !this.initializationPending && !this.preparing && !this.disposed) {
+      if ((!this.configurationLoaded || !this.state.config) && this.initializationError && !this.initializationPending && !this.preparing && !this.disposed) {
         this.whenReady = this.initialize()
       }
     })
@@ -435,7 +435,14 @@ class AssistantStore {
     this.configRefresh = (async () => {
       const res = await this.api.assistant.getConfig()
       if (!res.ok || !res.data) throw new Error(res.error || 'Assistant configuration unavailable')
+      const first = !this.state.config
       this.state.config = res.data
+      // An unsent chat started before the settings could be read has no model or personality of theirs yet; one chosen since stays.
+      if (first) for (const thread of this.unsavedThreads.values()) {
+        const { model, profileId } = this.chatDefaults()
+        thread.model ??= model
+        if (profileId) thread.profileId ??= profileId
+      }
       this.notify()
     })().finally(() => { this.configRefresh = undefined })
     return this.configRefresh
@@ -483,22 +490,26 @@ class AssistantStore {
     return id
   }
 
+  /** The model and personality the Chat settings name for new chats. */
+  chatDefaults(): Pick<AiChatThread, 'model' | 'profileId'> {
+    const settings = this.api.settings.get()
+    const profileId = typeof settings.defaultProfileId === 'string' ? settings.defaultProfileId.trim() : ''
+    const defaultModel = typeof settings.defaultModel === 'string' ? settings.defaultModel : ''
+    return { model: parseModelValue(defaultModel, this.state.config?.connections ?? []), ...(profileId ? { profileId } : {}) }
+  }
+
   /** A new in-app chat, seeded from the Chat settings' defaults for new chats. */
   newChat(projectId?: string, userInitiated = true): void {
     if (userInitiated) this.hasUserSelection = true
     const now = Date.now()
-    const settings = this.api.settings.get()
-    const profileId = typeof settings.defaultProfileId === 'string' ? settings.defaultProfileId.trim() : ''
-    const defaultModel = typeof settings.defaultModel === 'string' ? settings.defaultModel : ''
     this.state.active = {
       id: newThreadId(),
       title: 'New chat', titleOrigin: 'fallback',
       ...(projectId ? { projectId } : {}),
       createdAt: now,
       updatedAt: now,
-      model: parseModelValue(defaultModel, this.state.config?.connections ?? []),
-      messages: [],
-      ...(profileId ? { profileId } : {})
+      ...this.chatDefaults(),
+      messages: []
     }
     this.unsavedThreads.set(this.state.active.id, this.state.active)
     this.state.lastModel = null

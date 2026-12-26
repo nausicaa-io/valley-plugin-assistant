@@ -31,6 +31,38 @@ describe('durable backend message queue projections', () => {
     expect(send).toHaveBeenCalledOnce()
     expect(send.mock.calls[0][0]).toBe('session.submit')
   })
+  it.each(['cannot be read', 'are still loading'])('sends a chat started while the settings %s with the default model they name', async state => {
+    const backend = fixture(), loading = backend.gate(), getConfig = backend.api.assistant.getConfig, broken = state === 'cannot be read'
+    const config = (await getConfig()).data!
+    config.connections.push({ id: 'research', provider: 'openai', createdAt: 1, providerName: 'Research', providerDescription: '', providerIcon: '', providerCapabilities: [], requiresKey: true, baseUrl: 'https://research.example', configured: true, models: [] })
+    backend.api.assistant.getConfig = broken ? async () => ({ ok: false, error: 'defaultModel cannot be read' }) : async () => { await loading.promise; return getConfig() }
+    if (!broken) await backend.api.settings.set('defaultModel', 'research:gpt-5')
+    const store = getStore(backend.api), submit = vi.spyOn(backend.api.backend, 'callOperation')
+    store.newChat(); const id = store.getSnapshot().active!.id
+    if (broken) {
+      await store.send('Describe moss')
+      expect(submit).not.toHaveBeenCalled()
+      backend.api.assistant.getConfig = getConfig
+      await backend.api.settings.set('defaultModel', 'research:gpt-5')
+      await store.whenReady
+      await store.send('Describe moss')
+    } else {
+      const pending = store.send('Describe moss')
+      loading.resolve(); await pending
+    }
+    expect(submit).toHaveBeenCalledOnce()
+    expect(submit.mock.calls[0]).toMatchObject(['session.submit', { conversationId: id, thread: { model: { provider: 'openai', model: 'gpt-5', connectionId: 'research' } } }])
+  })
+  it('keeps a personality chosen while the settings are still loading', async () => {
+    const backend = fixture(), loading = backend.gate(), getConfig = backend.api.assistant.getConfig
+    backend.api.assistant.getConfig = async () => { await loading.promise; return getConfig() }
+    await backend.api.settings.set('defaultProfileId', 'coach')
+    const store = getStore(backend.api)
+    store.newChat()
+    await store.saveThread({ ...store.getSnapshot().active!, profileId: 'guide' })
+    loading.resolve(); await store.whenReady
+    expect(store.getSnapshot().active).toMatchObject({ model: null, profileId: 'guide' })
+  })
   it('scopes submission failures to their originating chat and clears them on fresh input', async () => {
     const backend = fixture(), store = getStore(backend.api), gate = backend.gate()
     await store.whenReady
