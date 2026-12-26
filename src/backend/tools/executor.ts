@@ -11,14 +11,18 @@ const stable = (value: unknown): string => value === null || typeof value !== 'o
 const failure = (code: string, message: string, outcomeUnknown = false): ToolResult => ({ success: false, error: { code, message: redactSecrets(message), recoverable: !outcomeUnknown, ...(outcomeUnknown ? { outcomeUnknown: true } : {}) } })
 const ownerCodes = new Set(['OWNER_CHANGED', 'OWNER_UNAVAILABLE'])
 const windowCodes = new Set(['TARGET_REQUIRED', 'WINDOW_REQUIRED', 'TARGET_UNAVAILABLE', 'RENDERER_UNAVAILABLE', 'RENDERER_LOST', 'RENDERER_TIMEOUT'])
-// These two are only ever given before a command starts.
-const refusedForWindow = new Set(['TARGET_REQUIRED', 'WINDOW_REQUIRED'])
+// Only ever given before a command starts, also where the host names no outcome.
+const neverStarted = new Set(['TARGET_REQUIRED', 'WINDOW_REQUIRED', 'APPROVAL_DENIED', 'APPROVAL_EXPIRED', 'APPROVAL_UNREACHABLE', 'APPROVAL_TOO_LONG'])
 // A turn needs no window. A window command that ran nothing is an answer the model goes on from; one that may have run in a
 // window that is gone ends the turn, and so does a lost owner.
 const terminal = (code: string, notApplied: boolean): boolean => ownerCodes.has(code) || windowCodes.has(code) && !notApplied
 // A command that refused a target it could not find (a wrong bookmark path) needs other input, not a window.
 const windowGone = /application window or document is unavailable|Select an available application window/
-const withoutWindow = (code: string, message: string): string => !windowCodes.has(code) || code === 'TARGET_UNAVAILABLE' && !windowGone.test(message) ? message
+const personAnswer: Record<string, string> = {
+  APPROVAL_DENIED: 'The person did not allow this and nothing was run. Do not ask for it again; go on without it, or say what it was needed for.',
+  APPROVAL_EXPIRED: 'Nobody answered the question in time and nothing was run. Do not ask for it again in this turn; go on without it, or tell the user what is waiting for their permission.'
+}
+const refusedAnswer = (code: string, message: string): string => personAnswer[code] ? `${message} ${personAnswer[code]}` : !windowCodes.has(code) || code === 'TARGET_UNAVAILABLE' && !windowGone.test(message) ? message
   : `${message} Nothing was run: this needs an open Valley window (one, when several are open). Go on without it if the request allows; otherwise tell the user which step needs Valley open.`
 
 export class ToolExecutor {
@@ -82,9 +86,9 @@ export class ToolExecutor {
       settlement = running.then(output => ({ success: true, value: tool.output.parse(output) }) as ToolResult).catch(error => {
         const detail = error && typeof error === 'object' ? error as { code?: string; outcome?: string; recoverable?: boolean; execution?: { id: string; command: string; status: string; revision: number } } : {}
         // The host rejects invalid input before anything runs, so the model can correct its call instead of the turn stopping.
-        const notApplied = detail.outcome === 'not-applied' || (detail.code === 'INVALID_INPUT' && !detail.execution) || (detail.outcome === undefined && refusedForWindow.has(detail.code ?? ''))
+        const notApplied = detail.outcome === 'not-applied' || (detail.code === 'INVALID_INPUT' && !detail.execution) || (detail.outcome === undefined && neverStarted.has(detail.code ?? ''))
         const code = detail.code ?? 'EXECUTION_FAILED'
-        const result = failure(code, notApplied ? withoutWindow(code, String(error)) : String(error), tool.effect === 'non-idempotent' && !notApplied)
+        const result = failure(code, notApplied ? refusedAnswer(code, String(error)) : String(error), tool.effect === 'non-idempotent' && !notApplied)
         if (!result.success && (detail.recoverable === false || terminal(code, notApplied))) result.error.recoverable = false
         if (!result.success && detail.execution) {
           const { id, command, status, revision } = detail.execution

@@ -546,6 +546,36 @@ describe('turn efficiency (readiness 4.9)', () => {
     expect(handled).toBe(2)
     expect(test.runtime.coordinator.snapshot(chat.id)).toMatchObject({ state: 'FAILED' })
   })
+  it.each([['APPROVAL_DENIED', 'The person did not allow this'], ['APPROVAL_EXPIRED', 'Nobody answered the question in time']])('puts a refused command to the person once, and the turn goes on (%s)', async (code, told) => {
+    const test = createBackendChannelFixture(), chat = thread()
+    vi.mocked(test.api.agent.describe).mockResolvedValue(describedWrite('1'))
+    vi.mocked(test.api.agent.invoke).mockResolvedValue({ id: 'execution-fern', command: 'notes.write', revision: 2, status: 'cancelled', error: { code, message: 'It did not run' } })
+    channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => {
+      for (const id of ['first', 'again']) {
+        const answer = JSON.parse(await hooks.tool({ id, name: 'command_execute', arguments: { command: 'notes.write', arguments: { path: 'fern.md' } } }))
+        expect(answer).toMatchObject({ success: false, error: { code, recoverable: true, message: expect.stringContaining(told) } })
+      }
+      hooks.event({ type: 'message', message: { role: 'assistant', content: 'The note stays as it is.' } })
+    })
+    await test.runtime.submit({ id: 'refused', conversationId: chat.id, text: 'Create the note fern.md', thread: chat })
+    await test.runtime.coordinator.waitForTurn(chat.id, 'refused')
+    expect(test.api.agent.invoke).toHaveBeenCalledOnce()
+    expect(channelFixture.threads.get(chat.id)?.messages.at(-1)?.content).toBe('The note stays as it is.')
+  })
+  it('takes a refusal the host names only in its text for a refusal, not for an unknown outcome', async () => {
+    const test = createBackendChannelFixture(), chat = thread()
+    vi.mocked(test.api.agent.describe).mockResolvedValue(describedWrite('1'))
+    vi.mocked(test.api.agent.invoke).mockRejectedValue(new Error('Blocked by Guards: writes ask first'))
+    channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => {
+      const answer = JSON.parse(await hooks.tool({ id: 'refused', name: 'command_execute', arguments: { command: 'notes.write', arguments: { path: 'fern.md' } } }))
+      expect(answer).toMatchObject({ success: false, error: { code: 'GUARD_DENIED', recoverable: true } })
+      expect(answer.error.outcomeUnknown).toBeUndefined()
+      hooks.event({ type: 'message', message: { role: 'assistant', content: 'That is not allowed.' } })
+    })
+    await test.runtime.submit({ id: 'blocked', conversationId: chat.id, text: 'Create the note fern.md', thread: chat })
+    await test.runtime.coordinator.waitForTurn(chat.id, 'blocked')
+    expect([...(await test.runtime.store.log(chat.id)).tools.values()][0]).toMatchObject({ state: 'COMPLETED' })
+  })
   it('keeps several corrections of input or conflicts, then stops an endless correction loop', async () => {
     const test = createBackendChannelFixture(), chat = thread()
     vi.mocked(test.api.agent.describe).mockResolvedValue(describedWrite('1'))

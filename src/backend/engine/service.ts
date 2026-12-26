@@ -64,6 +64,12 @@ const PROVIDER_WAIT_MS = 60_000
 /** The host's refusal of every command of a scope whose originating window was closed or reloaded; nothing ran. */
 const originGone = (error: unknown): boolean => { const detail = error as { code?: string; outcome?: string; message?: string } | undefined; return detail?.code === 'RENDERER_UNAVAILABLE' && detail.outcome === 'not-applied' && /originating application document/i.test(detail.message ?? '') }
 
+/** The host asks Guards, and the person, before a file, terminal or channel action starts, and names a refusal in its text only: nothing ran. */
+const refusedByGuards = (error: unknown): unknown => {
+  const detail = error as { code?: string; outcome?: string; execution?: unknown } | undefined
+  return error instanceof Error && /\bBlocked by Guards\b/.test(error.message) && !detail?.code && !detail?.outcome && !detail?.execution ? Object.assign(error, { code: 'GUARD_DENIED', outcome: 'not-applied' }) : error
+}
+
 const targetUnavailable: Record<string, string> = {
   TARGET_UNAVAILABLE: 'The Valley window this request came from was closed or changed before the action finished. Check the result there, then ask again from an open Valley window.'
 }
@@ -519,7 +525,7 @@ export class AssistantRuntime {
     let boundScope: string | undefined, unbinding: Promise<void> | undefined
     const invokeInScope = async (command: string, input: Record<string, unknown>, execution?: { correlationId: string; idempotencyKey: string }): Promise<unknown> => {
       const invoke = api.agent.invoke as (scopeId: string, command: string, input: Record<string, unknown>, execution?: { correlationId: string; idempotencyKey: string }) => Promise<unknown>
-      const run = () => execution ? invoke(scopeId, command, input, execution) : invoke(scopeId, command, input)
+      const run = () => (execution ? invoke(scopeId, command, input, execution) : invoke(scopeId, command, input)).catch(error => { throw refusedByGuards(error) })
       try { return await run() } catch (error) {
         if (!originGone(error)) throw error
         await (unbinding ??= begin(scope).then(next => { boundScope = scopeId; scopeId = next.scopeId }))
@@ -733,7 +739,7 @@ export class AssistantRuntime {
           repeatingCall = repeated
           if (repeated) progress.hold(`repeating ${call.name} with the same input`)
           else progress.stage(`running ${call.name}`, actionTimeoutMs)
-          const result = await executor.execute(call, { conversationId: thread.id, runId, planning: thread.mode === 'plan', operation, guardLayers, state: controls.state })
+          const result = budget.refusal(call) ?? await executor.execute(call, { conversationId: thread.id, runId, planning: thread.mode === 'plan', operation, guardLayers, state: controls.state })
           repeatingCall = false
           await events
           const failure = result.success ? undefined : `${result.error.code}:${result.error.message}`
