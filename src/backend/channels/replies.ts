@@ -7,7 +7,8 @@ import { questionCallback, questionShortId } from '../../questions'
 import { runExclusive } from '../fileQueue'
 import { ChannelActions, ChannelChoices } from './actions'
 import { DeliveryRejected } from './deliveryQueue'
-import { questionContent } from './questionForms'
+import { questionContent, valleyQuestion } from './questionForms'
+import { answeredInValleyOnly } from '../questions'
 import { t } from '../runtime'
 import type { ChannelBus } from './bus'
 
@@ -97,7 +98,7 @@ export class ChannelReplyService {
       // The message that asks the open question goes out with its answer buttons; once answered or closed it is plain text.
       const asking = message.question && thread.question?.id === message.question.id ? thread.question : undefined, fresh = !reply
       if (!reply) {
-        reply = { id, conversationId: thread.id, destination, content: asking ? questionContent(asking, destination.kind as 'telegram' | 'whatsapp', t) : { type: 'text', text: message.content }, state: 'READY' }
+        reply = { id, conversationId: thread.id, destination, content: !asking ? { type: 'text', text: message.content } : answeredInValleyOnly(asking, thread) ? valleyQuestion(asking, t) : questionContent(asking, destination.kind as 'telegram' | 'whatsapp', t), state: 'READY' }
         await this.persist(reply)
       }
       const receipt = await this.send(result, { id, destination: reply.destination, content: reply.content })
@@ -105,7 +106,9 @@ export class ChannelReplyService {
       return receipt
     })
     const plan = thread.plan
-    if (reached(sent) && plan?.status === 'review' && plan.revision && plan.artifactHash && plan.instructionSnapshotId && thread.channelSenderId) {
+    // The last person who wrote in a group did not ask for a plan ordered in Valley: no button there may start it.
+    if (reached(sent) && plan?.status === 'review' && answeredInValleyOnly(plan, thread)) await this.send(result, { id: `plan-review:${thread.id}:${plan.id}:${plan.revision}:valley`, destination, content: { type: 'text', text: t('assistant.plan.reviewInValley') } })
+    else if (reached(sent) && plan?.status === 'review' && plan.revision && plan.artifactHash && plan.instructionSnapshotId && thread.channelSenderId) {
       const reviewId = `plan-review:${thread.id}:${plan.id}:${plan.revision}`
       await runExclusive(`reply:${reviewId}`, async () => {
         let review = await this.channels.get<ReviewProjection>(channelId, 'reply', reviewId)

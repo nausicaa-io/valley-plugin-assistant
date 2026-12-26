@@ -300,7 +300,7 @@ export interface AiChatThread {
   titleRevision?: number
   instructionsPath?: string
   mode?: 'plan' | 'execute'
-  plan?: { id: string; text: string; status: 'review' | 'changes' | 'approved'; revision?: number; artifactHash?: string; instructionSnapshotId?: string; directory?: string }
+  plan?: { id: string; text: string; status: 'review' | 'changes' | 'approved'; revision?: number; artifactHash?: string; instructionSnapshotId?: string; directory?: string; /** The person in Valley asked for it: in a group nobody else may approve it. */ place?: 'valley' }
   pendingMessages?: PendingMessage[]
 
   projectId?: string

@@ -266,7 +266,8 @@ A press answers only its question: it is never a plan approval (Refine plan / Ye
 and never the approval of a guarded action. Questions are `question/asked`, `question/answered` (option or the user's own
 text, actor, surface) and `question/closed` events in the chat's `events.jsonl`; the open question is in `run.json` and
 survives reopening the chat and a restart. A newer turn that does not answer it (a command, a plan approval, text where
-only the options count, an answer after 24 hours) closes it.
+only the options count, a text after 24 hours) closes it. After 24 hours its options cannot be pressed any more. In a
+group, a question or plan the person in Valley asked for is shown as text and answered in Valley only.
 
 ## Skills
 

@@ -326,7 +326,8 @@ describe('host approval inside a backend turn', () => {
       outcomes.push(await hooks.tool({ id: 'clear', name: 'command_execute', arguments: { command: 'command:plugin:forest:clear', arguments: {} } }))
     })
     await test.runtime.submit({ id: 'approve', conversationId: chat.id, text: 'Clear the forest', thread: chat })
-    await vi.advanceTimersByTimeAsync(60_000)
+    // Longer than any tool may run: the person's time is not the tool's.
+    await vi.advanceTimersByTimeAsync(301_000)
     expect(test.runtime.coordinator.snapshot(chat.id)).toMatchObject({ state: 'AWAITING_APPROVAL' })
     expect(test.api.agent.resume).not.toHaveBeenCalled()
     state!({ scopeId: 'scope', state: 'running', permitId: 'permit-1' })
@@ -575,6 +576,15 @@ describe('turn efficiency (readiness 4.9)', () => {
     await test.runtime.submit({ id: 'blocked', conversationId: chat.id, text: 'Create the note fern.md', thread: chat })
     await test.runtime.coordinator.waitForTurn(chat.id, 'blocked')
     expect([...(await test.runtime.store.log(chat.id)).tools.values()][0]).toMatchObject({ state: 'COMPLETED' })
+  })
+  it('does not take a refusal of one step of an action for an action that never began', async () => {
+    const test = createBackendChannelFixture(), chat = thread()
+    vi.mocked(test.api.agent.describe).mockResolvedValue(describedWrite('1'))
+    vi.mocked(test.api.agent.invoke).mockRejectedValue(new Error('Two of three notes were written. The last one: Blocked by Guards: writes ask first'))
+    channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => { await hooks.tool({ id: 'partly', name: 'command_execute', arguments: { command: 'notes.write', arguments: { path: 'fern.md' } } }) })
+    await test.runtime.submit({ id: 'partly', conversationId: chat.id, text: 'Create the note fern.md', thread: chat })
+    await expect(test.runtime.coordinator.waitForTurn(chat.id, 'partly')).rejects.toThrow('EXECUTION_FAILED')
+    expect([...(await test.runtime.store.log(chat.id)).tools.values()][0]).toMatchObject({ state: 'UNKNOWN' })
   })
   it('keeps several corrections of input or conflicts, then stops an endless correction loop', async () => {
     const test = createBackendChannelFixture(), chat = thread()

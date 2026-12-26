@@ -20,7 +20,7 @@ import { uiText } from './localization'
 import { LuSettings } from './settingsIcons'
 import { openFileFrom } from './tabs'
 import { TrajectoryView } from './trajectory/TrajectoryView'
-import { questionCardStates, type QuestionFocus } from './QuestionCard'
+import { questionCardStates, useQuestionExpired, type QuestionFocus } from './QuestionCard'
 import { STEP_SEGMENT_ID } from './trajectory/StepInspector'
 import { ConversationChip } from './trajectory/ConversationStats'
 import { useConversationStats } from './trajectory/client'
@@ -389,7 +389,8 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const searchable = React.useMemo(() => searchableMessages(transcript), [transcript])
   const searchPositions = React.useMemo(() => new Map(searchable.map((message, index) => [message, index])), [searchable])
   const openQuestionId = snap.active?.question?.id
-  const questionStates = React.useMemo(() => questionCardStates(messages, openQuestionId), [messages, openQuestionId])
+  const questionExpired = useQuestionExpired(snap.active?.question)
+  const questionStates = React.useMemo(() => questionCardStates(messages, openQuestionId, questionExpired), [messages, openQuestionId, questionExpired])
   const stats = useConversationStats(conversationId && hasTurns ? conversationId : undefined)
   const navItems = React.useMemo(() => navigatorItems(messages), [messages])
   const [messageContent, setMessageContent] = React.useState<HTMLDivElement | null>(null)
@@ -729,7 +730,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         <Transcript items={transcript} messages={messages} conversationId={conversationId} stats={stats} busy={snap.activeBusy} phase={snap.phase} retry={snap.retry}
           showTimestamps={showTimestamps} questionStates={questionStates} questionFocus={questionFocus.current} searchCurrent={searchItem} searchIndex={searchPositions}
           plan={snap.active?.mode === 'plan' && snap.active.plan ? snap.active.plan : undefined} notice={commandNotice || undefined}
-          onAnswer={(questionId, option) => { void store.answerQuestion(questionId, option) }}
+          onAnswer={(questionId, option) => { setAttachmentError(''); void store.answerQuestion(questionId, option).catch(error => setAttachmentError(error instanceof Error ? error.message : String(error))) }}
           onStop={() => store.stop(snap.active?.id)}
           onOpenStep={hasTurns ? openStep : undefined}
           onOpenPlanFile={(path, event) => openFileFrom(path, event)}

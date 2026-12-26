@@ -11,6 +11,7 @@ import { parseModelValue, supportedEfforts } from './models'
 import type { RouteResult } from './router'
 import { api as runtimeApi, initRuntime } from './runtime'
 import { createApprovalOwner } from './approvalOwner'
+import { createUiText } from './localization'
 
 /**
  * The assistant's runtime engine lives in the host's owner-scoped session
@@ -108,6 +109,8 @@ class AssistantStore {
   private unsavedThreads = new Map<string, AiChatThread>()
   private configRefresh: Promise<void> | undefined
   private drafts = new Map<string, { text: string; attachments: InboundAttachment[] }>()
+  /** Per chat, the text being sent as the bot and its identity until the channel took it. */
+  private channelSends = new Map<string, { id: string; text: string }>()
   private pendingWork = new Set<Promise<void>>()
   private pendingSaves = new Set<Promise<void>>()
   private threadSaves = new Map<string, Promise<void>>()
@@ -730,23 +733,30 @@ class AssistantStore {
    * appended here, so a failed send never leaves a phantom line the remote side
    * never saw; it rejects, and the composer keeps the text. It lands as an
    * `assistant` message because that is what the bot said: it renders on the
-   * bot's side and stays in the model's context for the next turn.
+   * bot's side and stays in the model's context for the next turn. The same text
+   * tried again keeps its identity, so a message that did arrive is never sent twice.
    */
   sendAsChannel(text: string): Promise<void> {
-    if (this.preparing || this.disposed) return Promise.resolve()
+    if (this.preparing || this.disposed) return Promise.reject(this.nothingSent())
     const work = this.sendChannelMessage(text)
     void this.trackWork(work.catch(() => undefined))
     return work
   }
 
+  private nothingSent(): Error { return new Error(createUiText(this.api)('assistant.channel.notSent')) }
+
   private async sendChannelMessage(text: string): Promise<void> {
     const trimmed = text.trim()
     const thread = this.state.active
-    if (!trimmed || !thread?.source || !thread.channelId || !thread.chatRef) return
-    const session = await this.api.backend.call<SessionSnapshot>('session.channelSend', { id: crypto.randomUUID(), conversationId: thread.id, text: trimmed })
+    if (!trimmed || !thread?.source || !thread.channelId || !thread.chatRef) throw this.nothingSent()
+    const earlier = this.channelSends.get(thread.id), attempt = earlier?.text === trimmed ? earlier : { id: crypto.randomUUID(), text: trimmed }
+    this.channelSends.set(thread.id, attempt)
+    const session = await this.api.backend.call<SessionSnapshot>('session.channelSend', { id: attempt.id, conversationId: thread.id, text: trimmed })
+    if (this.channelSends.get(thread.id) === attempt) this.channelSends.delete(thread.id)
     this.conversationErrors.delete(thread.id)
     this.acceptSession(session)
-    await this.reloadThreads()
+    // It has arrived: a list that does not load is no reason to offer the text for another try.
+    await this.reloadThreads().catch(() => undefined)
     this.notify()
   }
 

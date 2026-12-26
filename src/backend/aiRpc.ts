@@ -20,7 +20,7 @@ const provider = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
 
 const questionOption = z.object({ label: z.string(), description: z.string().optional() })
 const messageQuestion = z.object({ id: z.string(), header: z.string().optional(), options: z.array(questionOption), recommended: z.number().int().nonnegative().optional(), allowOther: z.boolean() })
-const openQuestion = messageQuestion.extend({ short: z.string(), messageId: z.string(), askedAt: z.number(), question: z.string() })
+const openQuestion = messageQuestion.extend({ short: z.string(), messageId: z.string(), askedAt: z.number(), question: z.string(), place: z.literal('valley').optional() })
 const aiMessage = z.object({
   ingestionState: z.enum(['pending', 'complete']).optional(),
   stopped: z.boolean().optional(),
@@ -120,7 +120,7 @@ export const chatThread = z.object({
   titleRevision: z.number().int().nonnegative().optional(),
   instructionsPath: z.string().optional(),
   mode: z.enum(['plan','execute']).optional(),
-  plan: z.object({ id: z.string().uuid(), text: z.string(), status: z.enum(['review','changes','approved']), revision: z.number().optional(), artifactHash: z.string().optional(), instructionSnapshotId: z.string().optional(), directory: z.string().optional() }).optional(),
+  plan: z.object({ id: z.string().uuid(), text: z.string(), status: z.enum(['review','changes','approved']), revision: z.number().optional(), artifactHash: z.string().optional(), instructionSnapshotId: z.string().optional(), directory: z.string().optional(), place: z.literal('valley').optional() }).optional(),
   pendingMessages: z.array(z.object({
     id: z.string().uuid(), text: z.string(),
     attachments: z.array(z.object({ id: z.string().uuid().optional(), path: z.string(), fileName: z.string(), kind: z.enum(['image', 'pdf', 'audio', 'file']), mime: z.string().optional() }).passthrough()).optional()

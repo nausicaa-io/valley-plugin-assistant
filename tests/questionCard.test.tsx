@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { initRuntime } from '../src/runtime'
 import { initLocalization } from '../src/localization'
-import { QuestionCard, questionCardStates, type QuestionFocus } from '../src/QuestionCard'
+import { QuestionCard, questionCardStates, useQuestionExpired, type QuestionFocus } from '../src/QuestionCard'
+import { QUESTION_TTL_MS } from '../src/questions'
 import { buildTranscript } from '../src/transcript/model'
 import type { AiMessage, MessageQuestion } from '../src/types'
 import { createMockValleyApi } from './mock'
@@ -98,6 +99,21 @@ describe('question card', () => {
     expect(states.get('b')).toEqual({ kind: 'closed' })
     expect(states.get('c')).toEqual({ kind: 'open' })
     expect(questionCardStates(messages, undefined).get('c')).toEqual({ kind: 'closed' })
+  })
+
+  it('closes the open card at the moment the question\'s time runs out', () => {
+    vi.useFakeTimers()
+    try {
+      const messages: AiMessage[] = [{ id: 'question:q1', role: 'assistant', content: 'Which bed?', question }], onAnswer = vi.fn(), asked = { askedAt: Date.now() }
+      const Card = () => <QuestionCard question={question} state={questionCardStates(messages, 'q1', useQuestionExpired(asked)).get('q1')!} onAnswer={onAnswer} />
+      render(<Card />)
+      expect(buttons().some(button => (button as HTMLButtonElement).disabled)).toBe(false)
+      act(() => { vi.advanceTimersByTime(QUESTION_TTL_MS + 1) })
+      expect(buttons().every(button => (button as HTMLButtonElement).disabled)).toBe(true)
+      expect(screen.getByText(/Too late to choose/)).toBeTruthy()
+      fireEvent.click(buttons()[0])
+      expect(onAnswer).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
   })
 
   it('places the asking message after the ask_user call\'s work row', () => {

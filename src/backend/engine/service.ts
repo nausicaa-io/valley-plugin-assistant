@@ -47,7 +47,7 @@ import { runTurn, steerRuntime } from '../runtimes'
 import { providerRequest } from '../runtimes/model'
 import { scheduleChatNaming } from '../chatNaming'
 import { referenceAttachments } from '../attachments'
-import { answerContext, messageQuestionOf, newQuestion, openOf, surfaceOfThread, type Question } from '../questions'
+import { answerContext, answeredInValleyOnly, messageQuestionOf, newQuestion, openOf, surfaceOfThread, type Question } from '../questions'
 import { matchAnswer, parseQuestionCallback, validateQuestion, QUESTION_LIMITS, type QuestionSurface } from '../../questions'
 import { REALM_ROOT, t } from '../runtime'
 import { supportedEfforts } from '../../models'
@@ -71,11 +71,19 @@ async function holdForBudget(store: ChatStore, running?: Parameters<typeof budge
 /** The host's refusal of every command of a scope whose originating window was closed or reloaded; nothing ran. */
 const originGone = (error: unknown): boolean => { const detail = error as { code?: string; outcome?: string; message?: string } | undefined; return detail?.code === 'RENDERER_UNAVAILABLE' && detail.outcome === 'not-applied' && /originating application document/i.test(detail.message ?? '') }
 
-/** The host asks Guards, and the person, before a file, terminal or channel action starts, and names a refusal in its text only: nothing ran. */
+/**
+ * The host asks Guards, and the person, before a file, terminal or channel action starts, and names a refusal in its text
+ * only, which then begins with it: nothing ran. A later mention (one step of a larger action was blocked) says no such thing.
+ */
 const refusedByGuards = (error: unknown): unknown => {
   const detail = error as { code?: string; outcome?: string; execution?: unknown } | undefined
-  return error instanceof Error && /\bBlocked by Guards\b/.test(error.message) && !detail?.code && !detail?.outcome && !detail?.execution ? Object.assign(error, { code: 'GUARD_DENIED', outcome: 'not-applied' }) : error
+  return error instanceof Error && /^Blocked by Guards\b/.test(error.message) && !detail?.code && !detail?.outcome && !detail?.execution ? Object.assign(error, { code: 'GUARD_DENIED', outcome: 'not-applied' }) : error
 }
+
+/** An answer that came too late: the other place answered first, a newer turn closed the question, or its time ran out. */
+const questionTaken = () => Object.assign(new Error(t('assistant.question.alreadyAnswered')), { code: 'QUESTION_CLOSED' })
+const questionExpired = () => Object.assign(new Error(t('assistant.question.expired')), { code: 'QUESTION_EXPIRED' })
+const codeOf = (error: unknown): string | undefined => (error as { code?: string } | null)?.code
 
 const targetUnavailable: Record<string, string> = {
   TARGET_UNAVAILABLE: 'The Valley window this request came from was closed or changed before the action finished. Check the result there, then ask again from an open Valley window.'
@@ -157,16 +165,37 @@ export class AssistantRuntime {
       return {}
     }, api)
   }
-  async sendAsChannel(input: { id: string; conversationId: string; text: string }, api: PluginBackendOperationContext['api'] = this.api) {
+  /**
+   * Adds a delivered manual reply to its conversation. A turn that started while it was on its way holds the conversation:
+   * the reply is added once that turn settled, and after a restart by `restore()`. It is never sent again for it.
+   */
+  private async keepManualReply(conversationId: string, id: string, text: string, api: PluginBackendOperationContext['api']): Promise<void> {
+    try { await this.appendManualReply(conversationId, id, text, api) } catch {
+      void (async () => {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          await this.coordinator.waitForTurn(conversationId).catch(() => undefined)
+          // The caller's own access may have ended with its request.
+          if (await this.appendManualReply(conversationId, id, text).then(() => true, () => false)) return
+        }
+      })().catch(() => undefined)
+    }
+  }
+  /**
+   * Sends the person's text into the channel chat as the bot. Rejects only when the message is not known to have arrived;
+   * the same `id` again never sends a second one: a delivered message is only confirmed, one with an unknown outcome is
+   * refused, and with `again` one the channel certainly did not take is tried once more.
+   */
+  async sendAsChannel(input: { id: string; conversationId: string; text: string; again?: boolean }, api: PluginBackendOperationContext['api'] = this.api) {
     const channels = new ChannelBus(channelStore(api), async () => { throw new Error('Local delivery uses the conversation transcript') }, api)
     const thread = await readChat(REALM_ROOT, input.conversationId, api)
     if (!thread?.source || !thread.channelId || !thread.chatRef) throw new Error('This chat has no channel destination')
     const current = await this.coordinator.initialize(thread, api)
     if (!['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state)) throw new Error('Wait for the current turn before sending a manual reply')
     const id = `manual:${thread.id}:${input.id}`
-    const delivery = await channels.send({ id, conversationId: thread.id, destination: { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType }, content: { type: 'text', text: input.text } })
+    const delivery = await channels.send({ id, conversationId: thread.id, destination: { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType }, content: { type: 'text', text: input.text } }, input.again)
+    if (delivery.state === 'UNKNOWN' || delivery.state === 'DISPATCHING') throw new Error(t('assistant.channel.sendUnknown', { error: delivery.error ?? delivery.state.toLowerCase() }))
     if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state)) throw new Error(delivery.error ?? `Message is ${delivery.state.toLowerCase()}`)
-    await this.appendManualReply(thread.id, id, input.text, api)
+    await this.keepManualReply(thread.id, id, input.text, api)
     return this.coordinator.snapshot(thread.id)!
   }
   private async command(thread: AiChatThread, text: string, id: string, callbackData?: string, controls?: RunControls, api: PluginBackendOperationContext['api'] = controls?.api ?? this.api, actor?: TurnSubmission['channelActor'], place?: TurnSubmission['place']) {
@@ -232,11 +261,11 @@ export class AssistantRuntime {
       throw error
     }
   }
-  private async enqueue(input: TurnSubmission, connectionId: string, senderId: string, effects: CommitEvents = [], api: PluginBackendOperationContext['api'] = this.api) {
+  private async enqueue(input: TurnSubmission, connectionId: string, senderId: string, effects: CommitEvents = [], api: PluginBackendOperationContext['api'] = this.api, overtaken?: { fingerprint: string }): Promise<SessionSnapshot> {
     const store = this.store.as(api)
     // A turn identity stays recorded in the chat's history, also when the turn was removed before its chat was saved.
     const submitted = async (id: string): Promise<TurnSubmission | undefined> => (await store.log(input.conversationId)).turns.get(id)?.turn
-    const inputFingerprint = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([input.conversationId, connectionId, senderId, input.text, input.questionId ?? null, input.answerOption ?? null, input.callbackData ?? null, input.channelActor?.topicId ?? null, input.channelActor?.chatType ?? null, (input.attachments ?? []).map(value => [value.id ?? null, value.path, value.fileName, value.kind, value.mime ?? null])]))))
+    const inputFingerprint = overtaken?.fingerprint ?? bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([input.conversationId, connectionId, senderId, input.text, input.questionId ?? null, input.answerOption ?? null, input.callbackData ?? null, input.channelActor?.topicId ?? null, input.channelActor?.chatType ?? null, (input.attachments ?? []).map(value => [value.id ?? null, value.path, value.fileName, value.kind, value.mime ?? null])]))))
     const known = await submitted(input.id)
     if (known) {
       if (known.inputFingerprint !== inputFingerprint) throw new Error('Turn identity was already used with a different submission')
@@ -247,32 +276,43 @@ export class AssistantRuntime {
     input = { ...input, inputFingerprint }
     const current = await this.coordinator.load(input.conversationId, api)
     const open = current?.thread?.question ?? null
-    if (input.questionId && open?.id !== input.questionId) throw new Error('This answer belongs to an earlier question')
+    if (input.questionId && open?.id !== input.questionId) throw questionTaken()
     if (open) {
-      const answer = await this.questionAnswer(input, open.id, connectionId, senderId, current!.thread!, api)
+      const press = input.answerOption !== undefined
+      // An option pressed after the question's time is no answer, and its label alone is no message either.
+      const expired = ((await store.log(input.conversationId)).questions.get(open.id)?.expiresAt ?? 0) <= Date.now()
+      if (press && expired) throw questionExpired()
+      const found = await this.questionAnswer(input, open.id, connectionId, senderId, current!.thread!, api), answer = overtaken ? null : found
+      // Both places may answer at once. What decides is the question still being open when the change is made: a press that
+      // comes second is refused, a text that comes second is a message of its own and answers nothing.
+      const second = async (error: unknown): Promise<SessionSnapshot> => {
+        const taken = codeOf(error) === 'QUESTION_CLOSED' || codeOf(error) === 'CONVERSATION_BUSY' && (await this.coordinator.load(input.conversationId, api))?.thread?.question?.id !== open.id
+        if (!taken) throw error
+        if (press) throw questionTaken()
+        const { questionId: _question, ...text } = input
+        return this.enqueue(text, connectionId, senderId, effects, api, { fingerprint: inputFingerprint })
+      }
       if (answer) {
-        await this.coordinator.change(input.conversationId, async thread => {
+        return this.coordinator.change(input.conversationId, async thread => {
           const duplicate = await submitted(input.id)
           if (duplicate) {
             if (duplicate.inputFingerprint !== inputFingerprint) throw new Error('Turn identity was already used with a different submission')
             return {}
           }
+          if (thread.question?.id !== open.id) throw questionTaken()
           thread.question = null
           return { turn: { ...input, questionId: open.id, ...(answer.option !== undefined ? { answerOption: answer.option } : {}) }, effects: [...effects, { type: 'question/answered', id: open.id, answer }] }
-        }, api)
-        return this.coordinator.snapshot(input.conversationId)!
+        }, api).then(() => this.coordinator.snapshot(input.conversationId)!, second)
       }
       // Anything that does not answer it (a command, a turn after the question expired, other text where only the options
       // count) is a newer turn: the question closes and the turn runs as an ordinary one.
-      const expired = ((await store.log(input.conversationId)).questions.get(open.id)?.expiresAt ?? 0) <= Date.now()
-      // An option pressed too late is that text, no longer an answer to the closed question.
       const { questionId: _question, answerOption: _option, ...ordinary } = input
-      await this.coordinator.change(input.conversationId, async thread => {
-        if (thread.question?.id === open.id) thread.question = null
+      return this.coordinator.change(input.conversationId, async thread => {
+        if (thread.question?.id !== open.id) throw questionTaken()
+        thread.question = null
         if (thread.mode === 'plan' && thread.plan && thread.plan.status === 'review') thread.plan.status = 'changes'
         return { turn: ordinary, effects: [...effects, { type: 'question/closed', id: open.id, reason: expired ? 'expired' : 'superseded' }] }
-      }, api)
-      return this.coordinator.snapshot(input.conversationId)!
+      }, api).then(() => this.coordinator.snapshot(input.conversationId)!, second)
     }
     if (current && ['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state) && current.thread?.mode === 'plan' && current.thread.plan && ['review', 'changes'].includes(current.thread.plan.status)) {
       await this.coordinator.change(input.conversationId, async thread => { thread.plan!.status = 'changes'; return { turn: input, effects } }, api)
@@ -297,6 +337,11 @@ export class AssistantRuntime {
     if (!question || question.state !== 'OPEN') return null
     // Past its time a question is nobody's any more: whoever writes next starts an ordinary turn.
     if (question.expiresAt <= Date.now()) return null
+    // In a group nobody but the person in Valley answers what their own turn asked: a phone message there is a newer turn.
+    if (input.place !== 'valley' && answeredInValleyOnly(question, thread)) {
+      if (input.answerOption !== undefined) throw new Error('This question belongs to another sender')
+      return null
+    }
     // The person in Valley's own window answers every question of a chat, also one asked in its channel chat.
     if (input.place !== 'valley' && (question.connectionId !== connectionId || question.recipientId !== senderId)) throw new Error('This question belongs to another sender')
     if (input.callbackData) return null
@@ -350,7 +395,8 @@ export class AssistantRuntime {
   /**
    * A press on an answer button (`q:<short id>:<option>`) in Telegram or WhatsApp. It answers only the open question it
    * belongs to, from that question's recipient and from the message that carried it; a press on an older, answered or
-   * closed question changes nothing and is told "Already answered". It never reaches a plan approval or a guarded action.
+   * closed question changes nothing and is told "Already answered", one after the question's time that it came too late. It
+   * never reaches a plan approval or a guarded action.
    * Telegram's press is always acknowledged; an accepted one turns the keyboard into "✓ <choice>" (`ChannelReplyService.settle`).
    */
   async questionPress(channelId: string, message: ChannelMessage): Promise<'answered' | 'stale' | 'refused'> {
@@ -362,23 +408,27 @@ export class AssistantRuntime {
     const destination = { kind: channel.type as 'telegram' | 'whatsapp', conversationId, channelId, chatRef: message.chatRef, topicId: message.topicId, chatType: message.chatType }
     const id = `inbound:${channelId}:${message.providerEventId}`
     const known = await this.store.exists(conversationId) ? (await this.store.log(conversationId)).turns.get(id) : undefined
-    let outcome: 'answered' | 'stale' | 'refused' = known ? 'answered' : 'stale'
+    let outcome: 'answered' | 'stale' | 'refused' = known ? 'answered' : 'stale', late = false
     if (!known) {
       const session = await this.store.exists(conversationId) ? await this.coordinator.load(conversationId) : null
       const open = session?.thread?.question
       const question = open ? (await this.store.log(conversationId)).questions.get(open.id) : undefined
       const delivery = open ? await this.channels.deliveries.get(channelId, `reply:${conversationId}:${open.messageId}`) : undefined
       const fromItsMessage = !message.callbackMessageId || !delivery?.providerMessageIds.length || delivery.providerMessageIds.includes(message.callbackMessageId)
-      if (open && question?.state === 'OPEN' && question.expiresAt > Date.now() && open.short === press.short && press.option !== 'done' && question.options[press.option] && fromItsMessage) {
-        if (question.connectionId !== channelId || question.recipientId !== (message.senderId ?? '')) outcome = 'refused'
+      if (open && question?.state === 'OPEN' && open.short === press.short && press.option !== 'done' && question.options[press.option] && fromItsMessage) {
+        if (question.connectionId !== channelId || question.recipientId !== (message.senderId ?? '') || answeredInValleyOnly(question, session!.thread!)) outcome = 'refused'
+        else if (question.expiresAt <= Date.now()) late = true
         else {
-          await this.enqueue({ id, conversationId, text: question.options[press.option].label, questionId: open.id, answerOption: press.option, channelActor: { senderId: message.senderId!, topicId: message.topicId, chatType: message.chatType }, thread: session!.thread }, channelId, message.senderId!)
-          outcome = 'answered'
+          // Answered in Valley, or out of time, between this check and the change.
+          const refused = await this.enqueue({ id, conversationId, text: question.options[press.option].label, questionId: open.id, answerOption: press.option, channelActor: { senderId: message.senderId!, topicId: message.topicId, chatType: message.chatType }, thread: session!.thread }, channelId, message.senderId!)
+            .then(() => undefined, error => { if (codeOf(error) !== 'QUESTION_CLOSED' && codeOf(error) !== 'QUESTION_EXPIRED') throw error; return codeOf(error) })
+          if (refused) late = refused === 'QUESTION_EXPIRED'
+          else outcome = 'answered'
         }
       }
       await channelStore().put(channelId, 'receipt', { id, conversationId, channelId, chatRef: message.chatRef, senderId: message.senderId, providerMessageId: message.providerMessageId, receivedAt: message.ts || Date.now() } satisfies InboundReceipt)
     }
-    const notice = outcome === 'stale' ? t('assistant.question.alreadyAnswered') : outcome === 'refused' ? t('assistant.question.notYours') : undefined
+    const notice = outcome === 'stale' ? t(late ? 'assistant.question.expired' : 'assistant.question.alreadyAnswered') : outcome === 'refused' ? t('assistant.question.notYours') : undefined
     if (destination.kind === 'telegram') {
       // Every press is acknowledged so the button stops spinning; a failed acknowledgement or edit changes nothing else.
       if (message.callbackQueryId) await channelManager.dispatch(destination, { type: 'callback', callbackId: message.callbackQueryId, ...(notice ? { text: notice } : {}) }).catch(() => undefined)
@@ -452,6 +502,8 @@ export class AssistantRuntime {
     await holdForBudget(store)
     const approvalTurn = session.currentTurn?.id.startsWith('approval:') ? session.currentTurn.id : undefined
     if (approvalTurn) await plans.verifyApproved(thread, approvalTurn)
+    // Whose turn this is decides who may answer what it asks: typed in Valley, or a plan approved there.
+    const askedIn = async (): Promise<'valley' | undefined> => session.currentTurn?.place === 'valley' || approvalTurn && (await store.log(thread.id)).approvals.get(approvalTurn.slice('approval:'.length))?.actor === 'local-user' ? 'valley' : undefined
     progress.stage('loading conversation settings')
     // Independent reads run together; the project context reuses the conversation already loaded for this turn.
     const [config, settings, access, channel, personality] = await Promise.all([
@@ -562,8 +614,10 @@ export class AssistantRuntime {
     let offScope = () => {}
     try {
     controls.signal.throwIfAborted()
+    const registry = new ToolRegistry(), executor = new ToolExecutor(registry, store)
     offScope = api.agent.onState(event => {
       if (event.scopeId !== scopeId) return
+      if (event.state === 'awaiting-approval') executor.pause(); else executor.resume()
       events = events.then(async () => {
         if (event.target) actionTarget = event.target
         if (event.state === 'awaiting-approval') { progress.stage('awaiting permission', 0); await controls.state('AWAITING_APPROVAL') }
@@ -577,7 +631,6 @@ export class AssistantRuntime {
       })
       void events.catch(() => { controller.abort(); void api.agent.close(scopeId) })
     })
-    const registry = new ToolRegistry()
     // Images the model asked to see again this turn (`attachment_view`); sent as the newest images of each request.
     const viewed: AiImageRef[] = [], loadImage = imageLoader(api)
     registerAttachmentImport(registry, { conversationId: thread.id, invoke: invokeInScope, planning: thread.mode === 'plan', access })
@@ -607,7 +660,7 @@ export class AssistantRuntime {
     }).strict(), output: z.string(), effect: 'read', timeoutMs: 30000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
       const checked = validateQuestion(args)
       if (!checked.ok) throw Object.assign(new Error(checked.error), { code: 'INVALID_INPUT', outcome: 'not-applied' })
-      const question = newQuestion(checked.spec, thread)
+      const question = newQuestion(checked.spec, thread, Date.now(), await askedIn())
       const open = openOf(question)
       await store.append(thread.id, [{ type: 'question/asked', question }])
       await controls.update(value => { value.question = open })
@@ -687,7 +740,8 @@ export class AssistantRuntime {
     if (thread.mode === 'plan') registry.register({ name: 'present_plan', description: 'Save all four Markdown plan artifacts and end this planning turn for review.', group: 'general', parameters: z.object({ plan: z.string().min(1).max(131072), tasks: z.string().min(1).max(131072), acceptance: z.string().min(1).max(131072), decisions: z.string().min(1).max(131072) }).strict(), output: z.string(), effect: 'read', timeoutMs: 60000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
       const files: PlanFiles = { 'plan.md': args.plan, 'tasks.md': args.tasks, 'acceptance.md': args.acceptance, 'decisions.md': args.decisions }
       const plan = await plans.present(thread, scopeId, planId!, revision!, files, instructions, instructionScope)
-      await controls.update(thread => { thread.plan = { ...plan, text: args.plan, status: 'review' } })
+      const place = await askedIn()
+      await controls.update(thread => { thread.plan = { ...plan, text: args.plan, status: 'review', ...(place ? { place } : {}) } })
       await controls.message({ role: 'assistant', content: args.plan, ts: Date.now() })
       steerRuntime({ runId })
       return 'Plan saved. Await Refine plan or Yes, implement it.'
@@ -707,7 +761,6 @@ export class AssistantRuntime {
         return ingestAttachment(root, { path: attachment.path, kind: 'image', fileName: attachment.fileName, mime: attachment.mime, sha256: attachment.sha256, chatId: thread.id, images: { native: false, vision: stickerVision }, signal: controls.signal }, api)
       } : undefined
     })
-    const executor = new ToolExecutor(registry, store)
     const runtimeContext = `Access mode: ${access.mode === 'full' ? 'Full access: external files and terminal work are available, subject to Guards.' : 'Realm only: files and terminal work stay inside the realm. For an external path, ask the user to switch the composer to Full access; do not claim the app lacks terminal or external-file support.'}\nAuthorized working directory: ${access.cwd}\nHome: ${access.home}\nRoots: ${JSON.stringify(access.roots)}`
       progress.stage('starting the conversation model')
       await controls.state('INFERRING')

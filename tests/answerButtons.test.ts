@@ -2,12 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AiChatThread, ChannelMessage } from '../src/types'
 import type { RuntimeHooks } from '../src/backend/runtimes'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
-import { displayOrder, matchAnswer, parseQuestionCallback, questionCallback, QUESTION_LIMITS, validateQuestion, type OpenQuestion } from '../src/questions'
+import { displayOrder, matchAnswer, parseQuestionCallback, questionCallback, QUESTION_LIMITS, QUESTION_TTL_MS, validateQuestion, type OpenQuestion } from '../src/questions'
 import { telegramQuestion, whatsappQuestion } from '../src/backend/channels/questionForms'
 import { validateContent, WHATSAPP_LIMITS } from '../src/backend/channels/capabilities'
 import { ChannelActions } from '../src/backend/channels/actions'
 import { acceptsSender } from '../src/backend/channels/senders'
-import { QUESTION_TTL_MS } from '../src/backend/questions'
 import { t } from '../src/backend/runtime'
 
 const options = (...labels: string[]) => labels.map(label => ({ label }))
@@ -267,7 +266,18 @@ describe('a question past its time never blocks the chat', () => {
     expect(runtime.coordinator.snapshot(conversationId)!.thread!.messages.some(item => item.content.includes('Water the beds'))).toBe(false)
   })
 
-  it('runs an option pressed too late in Valley as ordinary text', async () => {
+  it('tells a press on the phone that comes too late so, and starts no turn', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const { conversationId, question } = await askedInGroup(runtime)
+    pastItsTime()
+    channelFixture.dispatch.mockClear()
+    expect(await runtime.questionPress('telegram', message('', 'late-press', { chatRef: '-100', chatType: 'supergroup', data: `q:${question.short}:0`, callbackQueryId: 'cb' }))).toBe('stale')
+    expect(contents()).toEqual([{ type: 'callback', callbackId: 'cb', text: expect.stringContaining('Too late to choose') }])
+    expect(channelFixture.infer).toHaveBeenCalledOnce()
+    expect((await runtime.store.log(conversationId)).questions.get(question.id)?.answer).toBeUndefined()
+  })
+
+  it('refuses an option pressed too late in Valley, and a text written then is an ordinary message', async () => {
     const { runtime } = createBackendChannelFixture()
     const thread = appThread(); channelFixture.threads.set(thread.id, thread)
     channelFixture.infer.mockImplementationOnce(ask({ question: 'Which bed first?', options: options('North', 'South') }))
@@ -275,11 +285,15 @@ describe('a question past its time never blocks the chat', () => {
     await vi.waitFor(() => expect(runtime.coordinator.snapshot(thread.id)?.state).toBe('AWAITING_QUESTION'))
     const question = runtime.coordinator.snapshot(thread.id)!.thread!.question!
     pastItsTime()
-    const late = { id: 'late', conversationId: thread.id, text: 'South', questionId: question.id, answerOption: 1 }
+    await expect(runtime.submit({ id: 'press', conversationId: thread.id, text: 'South', questionId: question.id, answerOption: 1 })).rejects.toThrow('Too late to choose')
+    expect(channelFixture.infer).toHaveBeenCalledOnce()
+    expect(runtime.coordinator.snapshot(thread.id)!.thread!.messages.some(item => item.content === 'South')).toBe(false)
+    const late = { id: 'late', conversationId: thread.id, text: 'South' }
     await runtime.submit(late)
     await runtime.coordinator.waitForTurn(thread.id, 'late')
     expect(runtime.coordinator.snapshot(thread.id)).toMatchObject({ state: 'IDLE', error: null })
     expect(lastUser()).toBe('South')
+    expect((await runtime.store.log(thread.id)).questions.get(question.id)).toMatchObject({ state: 'CLOSED', closed: 'expired' })
     // The same submission again is the same turn.
     const calls = channelFixture.infer.mock.calls.length
     await runtime.submit(late)
@@ -301,7 +315,7 @@ describe('answer buttons in the app', () => {
     await runtime.submit({ id: 'press', conversationId: thread.id, text: 'South', questionId: question.id, answerOption: 1 })
     await vi.waitFor(() => expect(runtime.coordinator.snapshot(thread.id)?.state).toBe('IDLE'))
     expect((await runtime.store.log(thread.id)).questions.get(question.id)?.answer).toMatchObject({ option: 1, surface: 'app', actor: 'local-user' })
-    await expect(runtime.submit({ id: 'late', conversationId: thread.id, text: 'North', questionId: question.id, answerOption: 0 })).rejects.toThrow('earlier question')
+    await expect(runtime.submit({ id: 'late', conversationId: thread.id, text: 'North', questionId: question.id, answerOption: 0 })).rejects.toThrow('Already answered')
 
     channelFixture.infer.mockImplementationOnce(ask({ question: 'Which can?', options: options('Green', 'Blue'), allowOther: false }))
     await runtime.submit({ id: 'again', conversationId: thread.id, text: 'Now the pots' })

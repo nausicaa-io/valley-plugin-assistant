@@ -17,6 +17,9 @@ export const QUESTION_LIMITS = {
   description: 72
 } as const
 
+/** How long a question waits for its answer. After that its options no longer count, and a typed text is an ordinary message. */
+export const QUESTION_TTL_MS = 24 * 60 * 60 * 1000
+
 export interface QuestionOption { label: string; description?: string }
 /** What `ask_user` asks: the question, its options and the one the model recommends, if any. */
 export interface QuestionSpec {
@@ -39,6 +42,8 @@ export interface OpenQuestion extends QuestionSpec {
   /** The assistant message that shows the question. */
   messageId: string
   askedAt: number
+  /** Set when a turn of the person in Valley asked it: in a group only that person answers it, in Valley. */
+  place?: 'valley'
 }
 /** The question an assistant message shows (`AiMessage.question`): the card is drawn from it. */
 export type MessageQuestion = Pick<OpenQuestion, 'id' | 'header' | 'options' | 'recommended' | 'allowOther'>

@@ -26,7 +26,13 @@ const refusedAnswer = (code: string, message: string): string => personAnswer[co
   : `${message} Nothing was run: this needs an open Valley window (one, when several are open). Go on without it if the request allows; otherwise tell the user which step needs Valley open.`
 
 export class ToolExecutor {
+  /** The clocks of the calls running now. */
+  private clocks = new Set<{ pause(): void; resume(): void }>()
   constructor(private registry: ToolRegistry, private store: ChatStore) {}
+
+  /** The host waits for the person's permission: that time is not the tool's, so an unanswered request ends as expired, with nothing run. */
+  pause(): void { for (const clock of this.clocks) clock.pause() }
+  resume(): void { for (const clock of this.clocks) clock.resume() }
 
   async execute(call: AiToolCall, context: ToolExecutionContext): Promise<ToolResult> {
     const tool = this.registry.get(call.name)
@@ -80,8 +86,17 @@ export class ToolExecutor {
       const cancel = () => stop('INTERRUPTED', 'The operation was interrupted. Inspect any pending effect before retrying.')
       context.operation.cancellation.addEventListener('abort', cancel, { once: true })
       if (context.operation.cancellation.aborted) cancel()
-      // valley-plugin: timeout of one tool call (its declared budget, at most 5 min), cleared when the call settles
-      const timer = setTimeout(() => stop('TIMEOUT', 'Tool execution timed out. Inspect any pending effect before retrying.'), Math.min(300000, Math.max(1, tool.timeoutMs)))
+      let timer: ReturnType<typeof setTimeout> | undefined, left = Math.min(300000, Math.max(1, tool.timeoutMs)), since = 0
+      const clock = {
+        pause: () => { if (timer === undefined) return; clearTimeout(timer); timer = undefined; left = Math.max(1, left - (Date.now() - since)) },
+        resume: () => {
+          if (timer !== undefined) return
+          since = Date.now()
+          // valley-plugin: timeout of one tool call (its declared budget, at most 5 min), stopped while a permission is asked and cleared when the call settles
+          timer = setTimeout(() => stop('TIMEOUT', 'Tool execution timed out. Inspect any pending effect before retrying.'), left)
+        }
+      }
+      clock.resume(); this.clocks.add(clock)
       const running = Promise.resolve().then(() => { context.operation.cancellation.throwIfAborted(); return tool.execute(parsed.data, { ...context, operation: { ...context.operation, cancellation: valleyCancellationOf(controller) } }) })
       settlement = running.then(output => ({ success: true, value: tool.output.parse(output) }) as ToolResult).catch(error => {
         const detail = error && typeof error === 'object' ? error as { code?: string; outcome?: string; recoverable?: boolean; execution?: { id: string; command: string; status: string; revision: number } } : {}
@@ -98,7 +113,7 @@ export class ToolExecutor {
       })
       try {
         result = await Promise.race([settlement, interruption])
-      } finally { clearTimeout(timer); context.operation.cancellation.removeEventListener('abort', cancel) }
+      } finally { this.clocks.delete(clock); clearTimeout(timer); context.operation.cancellation.removeEventListener('abort', cancel) }
     }
     entry.result = result
     entry.state = !result.success && result.error.outcomeUnknown ? 'UNKNOWN' : 'COMPLETED'

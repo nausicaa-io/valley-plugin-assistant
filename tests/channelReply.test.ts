@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AiChatThread } from '../src/types'
+import type { RuntimeHooks } from '../src/backend/runtimes'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
 import { DeliveryRejected, type OutboundDelivery } from '../src/backend/channels/deliveryQueue'
 import { createMockValleyApi } from './mock'
@@ -46,12 +47,52 @@ describe('backend-owned manual channel replies', () => {
     expect((await runtime.channels.store.get<OutboundDelivery>('telegram', 'delivery', 'manual:tg-telegram-123:uncertain'))?.state).toBe('UNKNOWN')
   })
 
+  it('tries a message the channel certainly did not take once more under the same identity, never one it may have taken', async () => {
+    const thread = mirror()
+    channelFixture.threads.set(thread.id, thread)
+    const { runtime } = createBackendChannelFixture()
+    channelFixture.dispatch.mockRejectedValueOnce(new DeliveryRejected('Chat not found'))
+    const refused = { id: 'refused', conversationId: thread.id, text: 'Canopy update', again: true }
+    await expect(runtime.sendAsChannel(refused)).rejects.toThrow('Chat not found')
+    await runtime.sendAsChannel(refused)
+    expect(channelFixture.dispatch).toHaveBeenCalledTimes(2)
+    expect(channelFixture.threads.get(thread.id)?.messages.filter(message => message.content === refused.text)).toHaveLength(1)
+    channelFixture.dispatch.mockClear().mockRejectedValueOnce(new Error('Connection lost after upload'))
+    const uncertain = { id: 'uncertain', conversationId: thread.id, text: 'Moss update', again: true }
+    await expect(runtime.sendAsChannel(uncertain)).rejects.toThrow('Check the chat on the phone')
+    await expect(runtime.sendAsChannel(uncertain)).rejects.toThrow('Check the chat on the phone')
+    expect(channelFixture.dispatch).toHaveBeenCalledOnce()
+  })
+
+  it('confirms a message that arrived while a turn started, and adds it once that turn settled', async () => {
+    const thread = mirror()
+    channelFixture.threads.set(thread.id, thread)
+    const { runtime } = createBackendChannelFixture()
+    let finish!: () => void
+    channelFixture.infer.mockImplementationOnce(async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => {
+      await new Promise<void>(resolve => { finish = resolve })
+      hooks.event({ type: 'message', message: { role: 'assistant', content: 'Reply from agent.' } })
+    })
+    channelFixture.dispatch.mockImplementationOnce(async () => {
+      await runtime.inbound('telegram', { channelId: 'telegram', chatRef: '123', senderId: 'sender', chatType: 'private', providerEventId: 'meanwhile', providerMessageId: 'meanwhile', text: 'Are you there?', ts: Date.now() })
+      await vi.waitFor(() => expect(channelFixture.infer).toHaveBeenCalledOnce())
+      return ['provider-manual']
+    })
+    await runtime.sendAsChannel({ id: 'request', conversationId: thread.id, text: 'On my way', again: true })
+    const kept = () => runtime.coordinator.snapshot(thread.id)?.thread?.messages.filter(message => message.channelDeliveryId === 'manual:tg-telegram-123:request') ?? []
+    expect(kept()).toHaveLength(0)
+    finish()
+    await vi.waitFor(() => expect(kept()).toHaveLength(1))
+    expect(channelFixture.dispatch.mock.calls.filter(call => (call[1] as { text?: string }).text === 'On my way')).toHaveLength(1)
+  })
+
   it('recovers an accepted send after a crash before its transcript append without resending', async () => {
     const thread = mirror()
     channelFixture.threads.set(thread.id, thread)
     const { runtime, data } = createBackendChannelFixture()
-    vi.spyOn(runtime.coordinator, 'change').mockRejectedValueOnce(new Error('Crash before append'))
-    await expect(runtime.sendAsChannel({ id: 'request', conversationId: thread.id, text: 'On my way' })).rejects.toThrow('Crash before append')
+    const change = vi.spyOn(runtime.coordinator, 'change').mockRejectedValue(new Error('Crash before append'))
+    await runtime.sendAsChannel({ id: 'request', conversationId: thread.id, text: 'On my way' })
+    await vi.waitFor(() => expect(change.mock.calls.length).toBeGreaterThan(2))
     expect(channelFixture.threads.get(thread.id)?.messages).toHaveLength(1)
     await runtime.close()
     const restored = createBackendChannelFixture(data).runtime
@@ -84,6 +125,49 @@ describe('backend-owned manual channel replies', () => {
     channelFixture.threads.set('local', { id: 'local', title: 'Local', createdAt: 1, updatedAt: 1, messages: [] })
     await expect(runtime.sendAsChannel({ id: 'local', conversationId: 'local', text: 'Hello' })).rejects.toThrow('no channel destination')
     expect(channelFixture.dispatch).not.toHaveBeenCalled()
+  })
+})
+
+describe('assistant store — a text sent as the bot', () => {
+  afterEach(() => disposeStore())
+  const opened = async () => {
+    const mock = createMockValleyApi()
+    mock.chatThreads.set('remote', { ...mirror(), id: 'remote' })
+    const store = getStore(mock.api)
+    await store.openChat('remote')
+    const call = mock.api.backend.call.bind(mock.api.backend) as (method: string, input?: unknown) => Promise<unknown>
+    const sent: Array<{ id: string; text: string }> = [], answer = vi.fn(async () => ({ conversationId: 'remote', revision: 1, state: 'IDLE', runId: null, streamingText: '', queue: [], paused: false, error: null, context: null }))
+    vi.spyOn(mock.api.backend, 'call').mockImplementation((async (method: string, input?: unknown) => {
+      if (method !== 'session.channelSend') return call(method, input)
+      sent.push(input as { id: string; text: string })
+      return answer()
+    }) as never)
+    return { store, sent, answer }
+  }
+
+  it('keeps one identity for one text until it arrived', async () => {
+    const { store, sent, answer } = await opened()
+    answer.mockRejectedValueOnce(new Error('Connection lost'))
+    await expect(store.sendAsChannel('On my way')).rejects.toThrow('Connection lost')
+    await store.sendAsChannel(' On my way ')
+    expect(sent.map(item => item.text)).toEqual(['On my way', 'On my way'])
+    expect(sent[1].id).toBe(sent[0].id)
+    // Arrived: the same words again are a new message, and so are other words.
+    await store.sendAsChannel('On my way')
+    answer.mockRejectedValueOnce(new Error('Connection lost'))
+    await expect(store.sendAsChannel('Nearly there')).rejects.toThrow('Connection lost')
+    await store.sendAsChannel('Here now')
+    expect(new Set(sent.map(item => item.id)).size).toBe(4)
+  })
+
+  it('rejects where nothing was sent, so the composer keeps the text', async () => {
+    const { store, sent } = await opened()
+    store.newChat()
+    await expect(store.sendAsChannel('On my way')).rejects.toThrow('Nothing was sent')
+    await store.openChat('remote')
+    await disposeStore()
+    await expect(store.sendAsChannel('On my way')).rejects.toThrow('Nothing was sent')
+    expect(sent).toEqual([])
   })
 })
 

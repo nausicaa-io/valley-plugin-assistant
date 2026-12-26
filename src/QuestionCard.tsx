@@ -1,23 +1,36 @@
 import { React } from './runtime'
 import type { KeyboardEvent, ReactElement } from 'react'
 import { uiText } from './localization'
-import { displayOrder, type MessageAnswer, type MessageQuestion } from './questions'
+import { displayOrder, QUESTION_TTL_MS, type MessageAnswer, type MessageQuestion, type OpenQuestion } from './questions'
 import type { AiMessage } from './types'
 
-/** Where a question card stands: waiting for its answer, answered (with the user's message), or past (a newer turn started). */
-export type QuestionCardState = { kind: 'open' } | { kind: 'answered'; answer: MessageAnswer; text: string } | { kind: 'closed' }
+/** Where a question card stands: waiting for its answer, answered (with the user's message), or past (a newer turn started, or its time ran out). */
+export type QuestionCardState = { kind: 'open' } | { kind: 'answered'; answer: MessageAnswer; text: string } | { kind: 'closed'; expired?: boolean }
+
+/** Whether the open question's time has run out; drawn again at the moment it does. */
+export function useQuestionExpired(question: Pick<OpenQuestion, 'askedAt'> | null | undefined): boolean {
+  const [, redraw] = React.useState(0)
+  const end = question ? question.askedAt + QUESTION_TTL_MS : undefined
+  React.useEffect(() => {
+    if (end === undefined || end <= Date.now()) return
+    // valley-plugin: timeout until the open question's time runs out, cleared when it is answered or the page closes
+    const timer = setTimeout(() => redraw(value => value + 1), end - Date.now() + 1)
+    return () => clearTimeout(timer)
+  }, [end])
+  return end !== undefined && end <= Date.now()
+}
 
 /**
  * The state of the card under each asking message: the user message that follows it answers it when it names the
- * question; any other later user message, or a question that is no longer the open one, closes it.
+ * question; any other later user message, a question that is no longer the open one, or its time running out, closes it.
  */
-export function questionCardStates(messages: readonly AiMessage[], openId: string | undefined): Map<string, QuestionCardState> {
+export function questionCardStates(messages: readonly AiMessage[], openId: string | undefined, expired = false): Map<string, QuestionCardState> {
   const states = new Map<string, QuestionCardState>()
   messages.forEach((message, index) => {
     if (message.role !== 'assistant' || !message.question) return
     const reply = messages.slice(index + 1).find(next => next.role === 'user')
     if (reply?.answer?.questionId === message.question.id) states.set(message.question.id, { kind: 'answered', answer: reply.answer, text: reply.displayContent ?? reply.content })
-    else states.set(message.question.id, !reply && openId === message.question.id ? { kind: 'open' } : { kind: 'closed' })
+    else states.set(message.question.id, reply || openId !== message.question.id ? { kind: 'closed' } : expired ? { kind: 'closed', expired } : { kind: 'open' })
   })
   return states
 }
@@ -95,7 +108,7 @@ export function QuestionCard({ question, state, readOnly, onAnswer, focus }: { q
         </div>
       )}
       {active && question.allowOther && <div className="assistant-question-hint">{uiText('assistant.question.typeHint')}</div>}
-      {state.kind === 'closed' && <div className="assistant-question-hint">{uiText('assistant.question.closed')}</div>}
+      {state.kind === 'closed' && <div className="assistant-question-hint">{uiText(state.expired ? 'assistant.question.expired' : 'assistant.question.closed')}</div>}
     </div>
   )
 }

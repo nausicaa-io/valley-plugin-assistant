@@ -60,6 +60,13 @@ export function whatsappQuestion(question: OpenQuestion, text: Translate): { for
   return { form: 'text', content: { type: 'text', text: [header ? `**${header}**` : '', question.question, lines.join('\n'), reply].filter(Boolean).join('\n\n') } }
 }
 
+/** A question the channel chat may read but not answer: its options as lines, without a button or a number to reply with. */
+export function valleyQuestion(question: OpenQuestion, text: Translate): Extract<MessageContent, { type: 'text' }> {
+  const suffix = ` (${text('assistant.question.recommendedSuffix')})`
+  const lines = displayOrder(question).map(index => `• ${option(question, index).label}${index === question.recommended ? suffix : ''}${option(question, index).description ? `: ${option(question, index).description}` : ''}`)
+  return { type: 'text', text: [question.header ? `**${question.header}**` : '', question.question, lines.join('\n'), text('assistant.question.answerInValley')].filter(Boolean).join('\n\n') }
+}
+
 /** The message that asks a question on a channel. */
 export function questionContent(question: OpenQuestion, kind: 'telegram' | 'whatsapp', text: Translate): MessageContent {
   return kind === 'telegram' ? telegramQuestion(question, text) : whatsappQuestion(question, text).content

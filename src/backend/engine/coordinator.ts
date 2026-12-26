@@ -183,7 +183,7 @@ export class SessionCoordinator {
     await this.serial(id, async () => {
       const session = await this.known(id, api)
       if (session) await this.hydrate(session, api)
-      if (!session?.thread || this.active.get(id) && !this.active.get(id)!.completed) throw new Error('Conversation must be idle before this action')
+      if (!session?.thread || this.active.get(id) && !this.active.get(id)!.completed) throw Object.assign(new Error('Conversation must be idle before this action'), { code: 'CONVERSATION_BUSY' })
       const changed = structuredClone(session.thread)
       const { turn: input, effects = [] } = await operation(changed)
       session.thread = changed

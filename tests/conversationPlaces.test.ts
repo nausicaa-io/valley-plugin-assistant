@@ -111,6 +111,43 @@ describe('a question is answered in either place (H6)', () => {
     expect((await runtime.store.log(id)).questions.get(question.id)?.answer).toMatchObject({ option: 0, surface: 'telegram' })
   })
 
+  describe('when both places answer at the same moment', () => {
+    /** Valley's answer is accepted after the phone's was checked and before it is written. */
+    const valleyFirst = (runtime: Runtime, id: string, questionId: string, admissionPending: boolean) => {
+      const change = runtime.coordinator.change.bind(runtime.coordinator)
+      vi.spyOn(runtime.coordinator, 'change').mockImplementationOnce(async (...input) => {
+        await runtime.submit(typed(id, 'answer', 'South', { questionId, answerOption: 1, admissionPending }))
+        return change(...input)
+      })
+    }
+    const admit = (runtime: Runtime, id: string) => runtime.coordinator.acceptAdmission(id, 'answer', { check: () => {}, step: (_stage, work) => work() })
+
+    it.each([['before its turn starts', true], ['once its turn runs', false]])('takes Valley\'s answer and tells the press so (%s)', async (_name, pending) => {
+      const { runtime } = createBackendChannelFixture()
+      const { conversationId, question } = await asked(runtime)
+      valleyFirst(runtime, conversationId, question.id, pending)
+      expect(await runtime.questionPress('telegram', message('', 'press', { data: `q:${question.short}:0`, callbackQueryId: 'cb', callbackMessageId: 'sent-1' }))).toBe('stale')
+      expect(contents()).toContainEqual({ type: 'callback', callbackId: 'cb', text: 'Already answered' })
+      await admit(runtime, conversationId)
+      await settled(runtime, conversationId)
+      expect((await runtime.store.log(conversationId)).questions.get(question.id)).toMatchObject({ state: 'ANSWERED', answer: { option: 1, surface: 'app' } })
+      expect(channelFixture.infer).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([['before its turn starts', true], ['once its turn runs', false]])('runs a text from the phone as a message of its own (%s)', async (_name, pending) => {
+      const { runtime } = createBackendChannelFixture()
+      const { conversationId, question } = await asked(runtime)
+      valleyFirst(runtime, conversationId, question.id, pending)
+      await runtime.inbound('telegram', message('The herb bed', 'text'))
+      await admit(runtime, conversationId)
+      await settled(runtime, conversationId)
+      const log = await runtime.store.log(conversationId)
+      expect(log.questions.get(question.id)).toMatchObject({ state: 'ANSWERED', answer: { option: 1, surface: 'app' } })
+      expect(log.messages.filter(item => item.role === 'user').map(item => [item.content.split('\n').at(-1), item.answer?.questionId])).toEqual([['Water the beds', undefined], ['South', question.id], ['The herb bed', undefined]])
+      expect(channelFixture.infer).toHaveBeenCalledTimes(3)
+    })
+  })
+
   it('closes the buttons of a question a newer message or /clear ended', async () => {
     const { runtime } = createBackendChannelFixture()
     const { conversationId, question } = await asked(runtime)
@@ -125,6 +162,82 @@ describe('a question is answered in either place (H6)', () => {
     await expect(runtime.submit({ id: 'forged', conversationId, text: 'South' })).rejects.toThrow('another sender')
     expect((await runtime.store.log(conversationId)).questions.get(question.id)?.state).toBe('OPEN')
     expect(channelFixture.infer).toHaveBeenCalledOnce()
+  })
+})
+
+describe('what the person in Valley asked for in a group is answered in Valley only', () => {
+  const member = (text: string, id: string, senderId: string, extra: Partial<ChannelMessage> = {}) => message(text, id, { chatRef: '-100', senderId, chatType: 'supergroup', ...extra })
+  /** A group in which `other` wrote last. */
+  const inGroup = async (runtime: Runtime) => {
+    channelFixture.channels[0].allowFrom = ['-100', 'sender', 'other']
+    const { conversationId } = await runtime.inbound('telegram', member('Hello', 'hello-group', 'other'))
+    await settled(runtime, conversationId)
+    await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalledOnce())
+    channelFixture.dispatch.mockClear()
+    return conversationId
+  }
+  const plan = { plan: '# Water the beds', tasks: '- [ ] North', acceptance: '- Wet soil', decisions: '- By hand' }
+
+  it('shows a question as text; no press answers it, and a member\'s message is a message of its own', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const id = await inGroup(runtime)
+    channelFixture.infer.mockImplementationOnce(tool('ask_user', { ...beds, recommended: 1 }))
+    await runtime.submit(typed(id, 'ask-here', 'Water the beds'))
+    await settled(runtime, id, 'AWAITING_QUESTION')
+    await vi.waitFor(() => expect(contents()).toHaveLength(2))
+    expect(contents()[1]).toEqual({ type: 'text', text: 'Which bed first?\n\n• South (recommended)\n• North\n\nThis question is answered in Valley.' })
+    const question = runtime.coordinator.snapshot(id)!.thread!.question!
+    expect(await runtime.questionPress('telegram', member('', 'press', 'other', { data: `q:${question.short}:0`, callbackQueryId: 'cb' }))).toBe('refused')
+    expect((await runtime.store.log(id)).questions.get(question.id)?.state).toBe('OPEN')
+    await runtime.inbound('telegram', member('North', 'typed-there', 'other'))
+    await settled(runtime, id)
+    const log = await runtime.store.log(id)
+    expect(log.questions.get(question.id)).toMatchObject({ state: 'CLOSED', closed: 'superseded' })
+    expect(log.messages.filter(item => item.role === 'user').at(-1)).toMatchObject({ content: 'North' })
+    expect(log.messages.filter(item => item.role === 'user').at(-1)?.answer).toBeUndefined()
+  })
+
+  it('takes the answer given in Valley', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const id = await inGroup(runtime)
+    channelFixture.infer.mockImplementationOnce(tool('ask_user', beds))
+    await runtime.submit(typed(id, 'ask-here', 'Water the beds'))
+    await settled(runtime, id, 'AWAITING_QUESTION')
+    const question = runtime.coordinator.snapshot(id)!.thread!.question!
+    await runtime.submit(typed(id, 'answer', 'South', { questionId: question.id, answerOption: 1 }))
+    await settled(runtime, id)
+    expect((await runtime.store.log(id)).questions.get(question.id)).toMatchObject({ state: 'ANSWERED', answer: { option: 1, actor: 'local-user', surface: 'app' } })
+  })
+
+  it('gives a plan ordered in Valley no buttons there, nor a question the approved plan asks', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const id = await inGroup(runtime)
+    await runtime.coordinator.change(id, async thread => { thread.mode = 'plan'; return {} })
+    channelFixture.infer.mockImplementationOnce(tool('present_plan', plan))
+    await runtime.submit(typed(id, 'plan-here', 'Plan the watering'))
+    await settled(runtime, id, 'AWAITING_QUESTION')
+    await vi.waitFor(() => expect(contents()).toHaveLength(3))
+    expect(contents().map(content => content.type)).toEqual(['text', 'text', 'text'])
+    expect(contents()[2].text).toBe('This plan is reviewed in Valley.')
+    const shown = runtime.coordinator.snapshot(id)!.thread!.plan!
+    expect(shown).toMatchObject({ status: 'review', place: 'valley' })
+    channelFixture.infer.mockImplementationOnce(tool('ask_user', beds))
+    await runtime.approve(id, { planId: shown.id, revision: shown.revision!, artifactHash: shown.artifactHash!, instructionSnapshotId: shown.instructionSnapshotId! }, 'local-user')
+    await vi.waitFor(() => expect(runtime.coordinator.snapshot(id)?.thread?.question).toBeTruthy())
+    await settled(runtime, id, 'AWAITING_QUESTION')
+    await vi.waitFor(() => expect(contents()).toHaveLength(4))
+    expect(contents()[3].text).toContain('This question is answered in Valley.')
+  })
+
+  it('keeps the buttons of a plan a member asked for, for that member', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const id = await inGroup(runtime)
+    await runtime.coordinator.change(id, async thread => { thread.mode = 'plan'; return {} })
+    channelFixture.infer.mockImplementationOnce(tool('present_plan', plan))
+    await runtime.inbound('telegram', member('Plan the watering', 'plan-there', 'sender'))
+    await settled(runtime, id, 'AWAITING_QUESTION')
+    await vi.waitFor(() => expect(contents().map(content => content.type)).toEqual(['text', 'buttons']))
+    expect(runtime.coordinator.snapshot(id)!.thread!.plan!.place).toBeUndefined()
   })
 })
 
