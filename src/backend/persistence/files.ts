@@ -23,6 +23,7 @@ const missing = (error: unknown): boolean => (error as { code?: string } | null)
 
 /** Files through the plugin's metadata storage grant, as the given operation (the backend's own API by default). */
 export function hostFiles(api: OwnerApi = backendApi()): StoreFiles {
+  const stat: StoreFiles['stat'] = async file => { try { const value = await fs.stat(file, api); return { size: value.size, mtimeMs: value.mtimeMs } } catch (error) { if (missing(error)) return null; throw error } }
   return {
     read: async file => { try { return await fs.readFile(file, 'utf8', api) } catch (error) { if (missing(error)) return null; throw error } },
     readFrom: (file, offset) => fs.readFrom(file, offset, api),
@@ -31,13 +32,13 @@ export function hostFiles(api: OwnerApi = backendApi()): StoreFiles {
       await fs.mkdir(file.slice(0, file.lastIndexOf('/')), { recursive: true }, api)
       await fs.appendFile(file, text, 'utf8', api)
     },
-    // A folder that does not exist yet lists as empty.
+    // A folder that does not exist yet lists as empty. One that cannot be read is an error: callers remove empty folders.
     list: async dir => {
       try {
         return (await fs.readdir(dir, { withFileTypes: true }, api)).map(entry => ({ name: entry.name, kind: entry.isDirectory() ? 'directory' as const : entry.isSymbolicLink() ? 'symlink' as const : 'file' as const }))
-      } catch { return [] }
+      } catch (error) { if (missing(error) || !await stat(dir)) return []; throw error }
     },
-    stat: async file => { try { const value = await fs.stat(file, api); return { size: value.size, mtimeMs: value.mtimeMs } } catch (error) { if (missing(error)) return null; throw error } },
+    stat,
     move: async (from, to) => { await fs.mkdir(to.slice(0, to.lastIndexOf('/')), { recursive: true }, api); await fs.rename(from, to, api) },
     remove: target => fs.rm(target, { recursive: true, force: true }, api)
   }

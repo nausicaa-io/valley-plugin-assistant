@@ -287,6 +287,12 @@ export const ASSISTANT_DATA = '.valley/plugins/data/assistant'
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/
 export const isChatId = (id: string): boolean => SAFE_ID.test(id) && !id.includes('..') && id.length <= 256
 
+/** Marks a chat folder this store made for the uploads of a chat that is not saved yet; `chat.json` replaces it. */
+const DRAFT_FILE = 'draft.json'
+/** All a draft's folder ever holds. Anything else in it was written by someone else, and the folder is left alone. */
+const DRAFT_ENTRIES = new Set([DRAFT_FILE, 'events.jsonl', 'attachments'])
+const DRAFT_MS = 24 * 60 * 60 * 1000
+
 export class ChatStore {
   readonly base: string
   constructor(readonly files: StoreFiles, readonly root: string, readonly cache: ChatCache, private report: (message: string) => void = () => {}, private scope: (api: OwnerApi) => StoreFiles = hostFiles) {
@@ -323,9 +329,17 @@ export class ChatStore {
   writeMeta(id: string, meta: ChatFile): Promise<void> { return this.exclusive(id, () => this.saveMeta(id, meta)) }
   private async saveMeta(id: string, meta: ChatFile): Promise<void> {
     const text = JSON.stringify(meta, null, 2)
-    if (this.cache.metas.get(id) === text) return
+    const known = this.cache.metas.get(id)
+    if (known === text) return
     await this.files.write(this.file(id, 'chat.json'), text)
     this.cache.remember(id, text)
+    if (known === undefined) await this.files.remove(this.draftFile(id))
+  }
+
+  private draftFile(id: string): string { return `${this.dir(id)}/${DRAFT_FILE}` }
+  /** Makes the folder of a chat that is not saved yet and marks it as a draft. A folder that already exists, whoever wrote it, is never marked. */
+  openDraft(id: string): Promise<void> {
+    return this.exclusive(id, async () => { if (!await this.files.stat(this.dir(id))) await this.files.write(this.draftFile(id), JSON.stringify({ createdAt: Date.now() })) })
   }
 
   /** Every saved chat's `chat.json`, read a few at a time. Folders without one (unsaved uploads, deletions) are skipped. */
@@ -462,13 +476,22 @@ export class ChatStore {
     await this.files.remove(trash ?? this.dir(id))
   }
 
-  /** Drops chat folders that were never saved as a chat (uploads for a chat that was not sent) after a day. */
+  /**
+   * Drops the drafts (uploads for a chat that was never sent) a day after their last upload. Only a folder this store
+   * marked as a draft is ever removed: one without the mark, like every chat an older Assistant wrote, stays.
+   */
   async sweep(now = Date.now()): Promise<void> {
     for (const entry of await this.files.list(this.chatsDir)) {
-      if (entry.kind !== 'directory' || !isChatId(entry.name) || await this.files.stat(this.file(entry.name, 'chat.json'))) continue
-      const folder = await this.files.stat(this.dir(entry.name))
-      if (folder && now - folder.mtimeMs > 24 * 60 * 60 * 1000) await this.remove(entry.name)
+      if (entry.kind === 'directory' && isChatId(entry.name) && await this.abandonedDraft(entry.name, now)) await this.remove(entry.name)
     }
+  }
+  private async abandonedDraft(id: string, now: number): Promise<boolean> {
+    const entries = await this.files.list(this.dir(id))
+    if (!entries.some(entry => entry.name === DRAFT_FILE) || entries.some(entry => !DRAFT_ENTRIES.has(entry.name))) return false
+    const written = await Promise.all([this.dir(id), this.draftFile(id), this.file(id, 'events.jsonl')].map(file => this.files.stat(file)))
+    if (now - Math.max(...written.map(value => value?.mtimeMs ?? 0)) <= DRAFT_MS) return false
+    const read = await readJsonl<ChatEvent>(this.files, this.file(id, 'events.jsonl'))
+    return !read.torn && read.records.every(event => event.type === 'attachment')
   }
 }
 

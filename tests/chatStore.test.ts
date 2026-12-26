@@ -108,13 +108,41 @@ describe('per-chat folder store', () => {
   })
 
   it('drops a folder that was never saved as a chat after a day, and keeps a fresh one', async () => {
-    const store = memoryStore()
+    const store = memoryStore(), day = 24 * 60 * 60 * 1000
+    await store.openDraft('draft')
     await store.files.write(`${store.attachmentsDir('draft')}/note.txt`, 'draft')
-    vi.spyOn(store.memory, 'stat').mockImplementation(async file => file === store.dir('draft') ? { size: 0, mtimeMs: 0 } : null)
+    await store.append('draft', [{ type: 'attachment', attachment: { id: 'a1', path: 'note.txt', fileName: 'note.txt', mime: 'text/plain', kind: 'file', sha256: '0', createdAt: 0, state: 'ready' } }])
     await store.sweep(60_000)
-    expect(store.memory.tree(store.dir('draft'))).toEqual(['attachments/note.txt'])
-    await store.sweep(2 * 24 * 60 * 60 * 1000)
+    expect(store.memory.tree(store.dir('draft'))).toEqual(['attachments/note.txt', 'draft.json', 'events.jsonl'])
+    // An upload of an hour ago keeps a draft whose folder is older.
+    const stat = store.memory.stat
+    const recent = vi.spyOn(store.memory, 'stat').mockImplementation(async file => file.endsWith('/events.jsonl') ? { size: 1, mtimeMs: 2 * day - 60 * 60 * 1000 } : stat(file))
+    await store.sweep(2 * day)
+    expect(store.memory.tree(store.dir('draft'))).toHaveLength(3)
+    recent.mockRestore()
+    await store.sweep(2 * day)
     expect(store.memory.tree(store.dir('draft'))).toEqual([])
+  })
+
+  it('never sweeps a folder it did not mark: a chat of an older Assistant, a saved chat or a draft someone else wrote into', async () => {
+    const store = memoryStore(), later = 25 * 60 * 60 * 1000
+    await store.files.write(`${store.dir('older')}/settings.json`, JSON.stringify({ id: 'older', title: 'Moss survey', createdAt: 1, updatedAt: 1 }))
+    await store.files.write(`${store.dir('older')}/thread.jsonl`, JSON.stringify({ role: 'user', content: 'Count the moss' }) + '\n')
+    // An upload into that chat does not make its folder a draft.
+    await store.openDraft('older')
+    // A draft an older Assistant then used as a chat, and one that holds a message but lost its chat.json.
+    await store.openDraft('shared')
+    await store.files.write(`${store.dir('shared')}/thread.jsonl`, JSON.stringify({ role: 'user', content: 'Count the ferns' }) + '\n')
+    await store.openDraft('torn')
+    await store.append('torn', [{ type: 'message', index: 0, message: { role: 'user', content: 'Count the lichen' } }])
+    // Saving a draft ends it: its mark is gone.
+    await store.openDraft('saved')
+    await store.commit('saved', { meta: meta('saved'), messages: [{ role: 'user', content: 'Saved' }] })
+    expect(store.memory.tree(store.dir('saved'))).toEqual(['chat.json', 'events.jsonl'])
+    const before = store.memory.tree(store.base)
+    await store.sweep(later)
+    expect(store.memory.tree(store.base)).toEqual(before)
+    expect(store.memory.tree(store.dir('older'))).toEqual(['settings.json', 'thread.jsonl'])
   })
 
   it('lists 1,000 chats from their chat.json files and opens one with 5,000 events', async () => {

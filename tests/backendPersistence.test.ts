@@ -736,6 +736,31 @@ describe('Assistant package persistence', () => {
     remove.mockRestore()
     await resumeAttachmentCleanup()
   })
+  it('leaves the chat folders of an older Assistant alone at start and drops only its own old draft', async () => {
+    const base = '.valley/plugins/data/assistant'
+    const older = new Map([[`${base}/chats/older/settings.json`, JSON.stringify({ id: 'older', title: 'Moss survey', createdAt: 1, updatedAt: 1 })], [`${base}/chats/older/thread.jsonl`, `${JSON.stringify({ role: 'user', content: 'Count the moss' })}\n`], [`${base}/channels/telegram-moss/-100200/settings.json`, JSON.stringify({ id: 'tg-telegram-moss--100200', title: 'Moss group', createdAt: 1, updatedAt: 1 })]])
+    for (const [file, text] of older) files.set(file, encoder.encode(text))
+    // Every file of this fixture was written in 1970, so both folders are older than a day.
+    const draft = await importAttachment({ fileName: 'unsent.txt', kind: 'file', bytes: encoder.encode('unsent'), chatId: 'draft' })
+    expect(files.has(`${base}/chats/draft/draft.json`)).toBe(true)
+    const dispose = register(api as unknown as PluginBackendApi)
+    try {
+      const snapshot = rpc.handle.mock.calls.find(([method]) => method === 'session.snapshot')![1]
+      await snapshot({ conversationId: 'none' })
+      expect(files.has(draft.path)).toBe(false)
+      for (const [file, text] of older) expect(decoder.decode(files.get(file))).toBe(text)
+    } finally { await dispose() }
+  })
+  it('keeps a configured attachment folder whose listing fails', async () => {
+    const attachment = await importAttachment({ fileName: 'flora.txt', kind: 'file', bytes: encoder.encode('original'), folder: 'Field notes', chatId: 'listing' })
+    await saveChat('/realm', { id: 'listing', title: 'listing', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: '', attachmentIds: [attachment.id!] }] })
+    files.set('Field notes/listing/own.txt', encoder.encode('the user\'s own file'))
+    const original = api.storage.list
+    const list = vi.spyOn(api.storage, 'list').mockImplementation(async location => { if (location.path === '' || location.path === 'listing') { const entries = await original(location); if (entries.some(entry => entry.name === 'own.txt')) throw new Error('Storage directory exceeds its entry limit') } return original(location) })
+    await expect(deleteChat('/realm', 'listing')).rejects.toThrow('entry limit')
+    list.mockRestore()
+    expect(files.has('Field notes/listing/own.txt')).toBe(true)
+  })
   it('discards an unsent upload without deleting an attachment a message of its chat uses', async () => {
     const draft = await importAttachment({ fileName: 'draft.txt', kind: 'file', bytes: encoder.encode('draft') })
     expect(draft.path).toMatch(/^\.valley\/plugins\/data\/assistant\/state\/unclaimed\/[0-9a-f-]{36}\/draft\.txt$/)

@@ -79,7 +79,7 @@ async function readBytes(record: Attachment, api: OwnerApi = backendApi()): Prom
 
 /** Where an import lands: the chat's folder when the chat is known, else its own unclaimed folder. */
 async function destination(id: string, fileName: string, chatId: string | undefined, folder: string, api: OwnerApi): Promise<string> {
-  if (chatId) { await assertChatWritable(chatId, api); return freeFile(chatAttachmentFolder(chatId, folder), fileName, api) }
+  if (chatId) { await assertChatWritable(chatId, api); await chatStore(api).openDraft(chatId); return freeFile(chatAttachmentFolder(chatId, folder), fileName, api) }
   return path.join(unclaimedDir, id, attachmentFileName(fileName))
 }
 async function recordImport(record: Attachment, chatId: string | undefined, api: OwnerApi): Promise<void> {
@@ -271,7 +271,7 @@ async function finishDeletion(store: ChatStore, id: string, dir: string | null, 
   if (preserved.length) throw new Error(preserved.join('\n'))
 }
 
-/** At start: finishes chat removals cut short, drops chat folders never saved and unclaimed imports older than a day. */
+/** At start: finishes chat removals cut short, drops this version's own unsaved drafts and unclaimed imports older than a day. */
 export async function resumeAttachmentCleanup(api: OwnerApi = backendApi(), now = Date.now()): Promise<void> {
   const store = chatStore(api), failures: string[] = []
   await runExclusive('attachment-ownership', async () => {
