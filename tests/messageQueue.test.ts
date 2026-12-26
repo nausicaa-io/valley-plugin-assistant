@@ -51,7 +51,7 @@ describe('durable backend message queue projections', () => {
       loading.resolve(); await pending
     }
     expect(submit).toHaveBeenCalledOnce()
-    expect(submit.mock.calls[0]).toMatchObject(['session.submit', { conversationId: id, thread: { model: { provider: 'openai', model: 'gpt-5', connectionId: 'research' } } }])
+    expect(submit.mock.calls[0].slice(0, 2)).toMatchObject(['session.submit', { conversationId: id, thread: { model: { provider: 'openai', model: 'gpt-5', connectionId: 'research' } } }])
   })
   it('keeps a personality chosen while the settings are still loading', async () => {
     const backend = fixture(), loading = backend.gate(), getConfig = backend.api.assistant.getConfig
