@@ -35,6 +35,7 @@ import type { StoreFiles } from './files'
 //   - `state/import-2x.json` names every imported chat, so one deleted here afterwards does not come back.
 //   - Where the file and the datasets of a chat differ, the file is taken, unless it is damaged, missing or an exact
 //     beginning of what the datasets hold; the difference is logged there.
+//   - An attachment that cannot be copied yet is fetched at a later start; its chat does not wait for it.
 //   - Nothing is sent: messages that still waited in a queue wait for the user, and no approval of 2.x is carried over.
 
 type OwnerApi = PluginBackendOperationContext['api']
@@ -45,8 +46,8 @@ interface OldSession { thread?: OldMeta & { messages?: AiMessage[] }; messageRow
 /** A chat of 2.x: its folder below the data folder, or `sessions/<id>` for one only the datasets hold. */
 interface Source { key: string; folder: boolean; meta: OldMeta }
 
-/** What `chat.json` says about where an imported chat came from. */
-export interface ImportMark { from: string; id: string; version: '2.x' }
+/** What `chat.json` says about where an imported chat came from; `files` are the attachments that could not be copied with it, by id, with their old place. */
+export interface ImportMark { from: string; id: string; version: '2.x'; files?: Record<string, string> }
 export interface ImportLedger {
   schemaVersion: 1
   importedAt: number
@@ -54,7 +55,7 @@ export interface ImportLedger {
   sessions: number
   /** Every imported chat by its 2.x folder: the id it had and the id it has now. */
   chats: Record<string, { id: string; chat: string }>
-  /** Chats, notes and whole parts that could not be read or written, with the reason; they are tried again at the next start. */
+  /** Chats, attachments, notes and whole parts that could not be read or written, with the reason; they are tried again at every start. */
   failed: Record<string, string>
   /** What a person may want to know: content that was not valid, copies that differed, names that changed. */
   log: string[]
@@ -66,8 +67,6 @@ const emptyLedger = (): ImportLedger => ({ schemaVersion: 1, importedAt: Date.no
 /** Any of these in the data folder means Assistant 2.x ran here; this version writes none of them. */
 const TRACES = new Set(['settings.md', 'config', 'runtime', 'rules'])
 const RECEIPT_MS = 7 * 86_400_000
-/** How the reason starts when a chat failed over an attachment that is there but cannot be opened. */
-const UNREADABLE = 'An attachment cannot be opened: '
 /** The text 2.x puts into every chat's `settings.md`: it is no instruction. */
 const PLACEHOLDER = /^# Conversation instructions\s+Add instructions for this conversation here, or use includes to link a Markdown note\. [^\n]*$/
 const loose = z.object({}).passthrough()
@@ -124,6 +123,7 @@ class Import {
     const configuration: Array<[string, () => Promise<void>]> = [['settings.md', () => this.settings()], ['rules', () => this.rules()], ['personalities', () => this.personalities()],
       ['projects', () => this.projects()], ['config/channels', () => this.connections()], ['commands.md', () => this.commands()]]
     for (const [name, work] of configuration) if (!this.prior || Object.keys(this.prior.failed).some(key => key === name || key.startsWith(`${name}/`))) await this.part(name, work)
+    for (const id of new Set(Object.keys(this.prior?.failed ?? {}).flatMap(key => key.startsWith('attachments/') ? [key.split('/')[1]] : []))) await this.part(`attachments/${id}`, () => this.fetch(id))
     await this.part('chats', () => this.chats())
     await this.part('inbound_receipts', () => this.receipts())
     this.ledger.sessions = sessions
@@ -399,7 +399,10 @@ class Import {
 
   private async chat(source: Source): Promise<string> {
     const { key, folder } = source, { id, present } = await this.target(source)
-    if (present) return id
+    if (present) { await this.fetch(id); return id }
+    // A chat whose project is not here loses the link to it with its first save, so it waits for the project.
+    const { projectId } = source.meta
+    if (projectId && ('projects' in this.ledger.failed || `projects/${projectId}` in this.ledger.failed)) throw new Error(`Its project ${projectId} could not be copied yet`)
     const session = await this.session(source.meta.id), messages = structuredClone(await this.messages(source, session))
     const { instructionsPath: _path, quiz: _quiz, question: _question, pendingMessages, messages: _messages, ...meta } = structuredClone(source.meta) as OldMeta & { messages?: unknown }
     let instructions: string | null = null
@@ -422,7 +425,7 @@ class Import {
     // A plan of 2.x cannot be approved here (its files belong to 2.x): one that waited for approval is open for changes again.
     if (meta.plan?.status === 'review') meta.plan.status = 'changes'
     const queue = this.queue(source, id, session, pendingMessages)
-    const { events, moved } = await this.copyAttachments(source, id, [...messages.flatMap(message => message.attachmentFiles ?? []), ...queue.flatMap(turn => turn.attachments)] as InboundAttachment[], messages.flatMap(message => message.attachmentIds ?? []))
+    const { events, moved, later } = await this.copyAttachments(source, id, [...messages.flatMap(message => message.attachmentFiles ?? []), ...queue.flatMap(turn => turn.attachments)] as InboundAttachment[], messages.flatMap(message => message.attachmentIds ?? []))
     for (const file of [...messages.flatMap(message => message.attachmentFiles ?? []), ...queue.flatMap(turn => turn.attachments)]) file.path = moved.get(file.path) ?? file.path
     // An answer without a delivery mark is sent at the next change of its chat: what 2.x wrote counts as delivered.
     if (conversationOf(source.meta)) for (const [index, message] of messages.entries()) if (message.role === 'assistant') message.channelDeliveryId ??= `imported:${message.id ?? index}`
@@ -435,7 +438,7 @@ class Import {
     for (const file of queue.flatMap(turn => turn.attachments)) if (file.id && !copied.has(file.id)) delete file.id
 
     const file = chatFileOf({ ...meta, id, title: meta.title ?? '', createdAt: meta.createdAt ?? meta.updatedAt ?? 0, updatedAt: meta.updatedAt ?? meta.createdAt ?? 0, messages } as AiChatThread)
-    const imported: ImportMark = { from: key, id: source.meta.id, version: '2.x' }
+    const imported: ImportMark = { from: key, id: source.meta.id, version: '2.x', ...(later.length ? { files: Object.fromEntries(later.map(value => [value.id, value.from])) } : {}) }
     await this.store.commit(id, {
       messages,
       events: [...events, ...queue.map(turn => ({ type: 'turn' as const, record: { turn, state: 'PENDING' as const } }))],
@@ -443,6 +446,7 @@ class Import {
     })
     if (instructions) await this.place(chatInstructionsNote(id).slice(ASSISTANT_DATA.length + 1), instructions)
     await this.store.writeMeta(id, { ...file, ...settingsRevision(null, file), imported } as ChatFile)
+    for (const value of later) this.ledger.failed[`attachments/${id}/${value.id}`] = value.problem
     return id
   }
 
@@ -460,10 +464,14 @@ class Import {
     return queue
   }
 
-  /** Copies the chat's files into its `attachments/` folder. A file that is gone stays a reference to where it was. */
+  /**
+   * Copies the chat's files into its `attachments/` folder. A file that is gone stays a reference to where it was. One
+   * that cannot be read or copied now does not hold back its chat: its record already names its place in the folder, and
+   * every later start tries to put it there (`fetch`).
+   */
   private async copyAttachments({ key, meta }: Source, id: string, mentions: InboundAttachment[], ids: string[]) {
     const wanted = new Map<string, OldAttachment>(), moved = new Map<string, string>(), names = new Set<string>()
-    const events: Array<{ type: 'attachment'; attachment: ChatAttachment }> = []
+    const events: Array<{ type: 'attachment'; attachment: ChatAttachment }> = [], later: Array<{ id: string; from: string; problem: string }> = []
     for (const record of [...this.references.get(meta.id) ?? [], ...ids.flatMap(value => this.attachments.get(value) ?? [])]) wanted.set(record.id, record)
     const paths = new Set([...wanted.values()].map(record => record.path))
     for (const mention of mentions) {
@@ -475,39 +483,57 @@ class Import {
       wanted.set(known.id, known); paths.add(known.path)
     }
     for (const record of [...wanted.values()].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || (a.id < b.id ? -1 : 1))) {
-      const from = path.join(this.root, record.path), found = await this.locate(key, record.path)
-      if (!found) continue
-      const name = attachmentFileName(record.fileName || path.basename(record.path)), ext = path.extname(name)
-      let free = name
-      for (let n = 2; names.has(free.toLocaleLowerCase()); n++) free = `${name.slice(0, name.length - ext.length)} (${n})${ext}`
-      names.add(free.toLocaleLowerCase())
-      const to = `${this.store.attachmentsDir(id)}/${free}`
-      await fs.copyFile(from, to, this.api)
-      if ((await this.files.stat(to))?.size !== found.size) throw new Error(`The copy of ${record.path} is not complete`)
-      const target = path.relative(this.root, to)
+      const name = attachmentFileName(record.fileName || path.basename(record.path)), ext = path.extname(name), stem = name.slice(0, name.length - ext.length)
+      let free = name, sha256 = record.sha256 ?? ''
+      for (let n = 2; names.has(free.toLocaleLowerCase()); n++) free = `${stem} (${n})${ext}`
+      try {
+        const copied = await this.copy(key, record.path, `${this.store.attachmentsDir(id)}/${free}`, sha256)
+        if (copied === null) continue
+        sha256 = copied
+        names.add(free.toLocaleLowerCase())
+      } catch (error) {
+        // A name of its own, so that no file added to the chat meanwhile takes its place.
+        free = attachmentFileName(`${stem.slice(0, 80)} ${record.id}${ext}`)
+        later.push({ id: record.id, from: record.path, problem: reason(error) })
+      }
+      const target = path.relative(this.root, `${this.store.attachmentsDir(id)}/${free}`)
       moved.set(record.path, target)
-      events.push({ type: 'attachment', attachment: { id: record.id, path: target, fileName: record.fileName || free, mime: record.mime || 'application/octet-stream', kind: record.kind, sha256: record.sha256 || await this.hash(to), createdAt: record.createdAt ?? 0, state: 'ready' } })
+      events.push({ type: 'attachment', attachment: { id: record.id, path: target, fileName: record.fileName || name, mime: record.mime || 'application/octet-stream', kind: record.kind, sha256, createdAt: record.createdAt ?? 0, state: 'ready' } })
     }
-    return { events, moved }
+    return { events, moved, later }
   }
 
-  /**
-   * An attachment's file; null when it is gone or lies where no attachment can. Any other error may pass (a busy file, a
-   * drive that is not connected), so it fails the chat once; if the next start meets one again, the chat comes without the file.
-   */
-  private async locate(key: string, relative: string): Promise<{ size: number } | null> {
-    if (!relative.startsWith(`${ASSISTANT_DATA}/`)) {
-      const blobs = relative.lastIndexOf('/blobs/')
-      try { fs.bindAttachmentFolder(blobs >= 0 ? relative.slice(0, blobs) : path.dirname(path.dirname(relative))) } catch { this.note(`${key}: the attachment ${relative} lies outside the folders this version reads.`); return null }
+  /** Copies one file and returns its hash; null when it is gone or lies where no attachment can. An error names the file. */
+  private async copy(key: string, from: string, to: string, sha256: string): Promise<string | null> {
+    if (!from.startsWith(`${ASSISTANT_DATA}/`)) {
+      const blobs = from.lastIndexOf('/blobs/')
+      try { fs.bindAttachmentFolder(blobs >= 0 ? from.slice(0, blobs) : path.dirname(path.dirname(from))) } catch { this.note(`${key}: the attachment ${from} lies outside the folders this version reads.`); return null }
     }
     try {
-      const found = await this.files.stat(path.join(this.root, relative))
-      if (!found) this.note(`${key}: the attachment ${relative} is missing.`)
-      return found
+      const source = path.join(this.root, from), found = await this.files.stat(source)
+      if (!found) { this.note(`${key}: the attachment ${from} is missing.`); return null }
+      await fs.copyFile(source, to, this.api)
+      if ((await this.files.stat(to))?.size !== found.size) throw new Error('the copy is not complete')
+      return sha256 || await this.hash(to)
     } catch (error) {
-      if (!this.prior?.failed[key]?.startsWith(UNREADABLE)) throw new Error(`${UNREADABLE}${relative} (${reason(error)})`)
-      this.note(`${key}: ${relative} could not be opened at two starts (${reason(error)}); the chat was imported without it.`)
-      return null
+      await this.files.remove(to).catch(() => undefined)
+      throw new Error(`${from}: ${reason(error)}`)
+    }
+  }
+
+  /** Puts the files an earlier start could not copy into their chat. One the user removed from it meanwhile is left out. */
+  private async fetch(id: string): Promise<void> {
+    const imported = (await this.store.meta(id) as (ChatFile & { imported?: ImportMark }) | null)?.imported
+    if (!imported?.files) return
+    const { attachments } = await this.store.log(id)
+    for (const [name, from] of Object.entries(imported.files)) {
+      const record = attachments.get(name), entry = `attachments/${id}/${name}`
+      if (record) await this.part(entry, async () => {
+        const to = path.join(this.root, record.path)
+        if (!(this.prior && entry in this.prior.failed) && await this.files.stat(to)) return
+        const sha256 = await this.copy(imported.from, from, to, record.sha256)
+        if (sha256 && sha256 !== record.sha256) await this.store.append(id, [{ type: 'attachment', attachment: { ...record, sha256 } }])
+      })
     }
   }
 

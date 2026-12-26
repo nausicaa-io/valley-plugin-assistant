@@ -10,7 +10,7 @@ import { readProject } from '../src/backend/configuration/conversations'
 import { dropInInstructionNotes } from '../src/backend/configuration/instructions'
 import { formatMarkdown } from '../src/backend/configuration/markdown'
 import { effectiveSettings, readSettingsDocument, saveSettings } from '../src/backend/configuration/settings'
-import { resumeAttachmentCleanup } from '../src/backend/attachments'
+import { importAttachment, readConversationAttachment, resumeAttachmentCleanup, unmarkChatDeleting } from '../src/backend/attachments'
 import { SessionCoordinator } from '../src/backend/engine/coordinator'
 import { channelStore } from '../src/backend/persistence/channelStore'
 import { chatStore, type ChatFile } from '../src/backend/persistence/chatStore'
@@ -23,6 +23,8 @@ import { datasetFixture } from './backendDatasetFixture'
 
 const DATA = '.valley/plugins/data/assistant'
 const files = new Map<string, Uint8Array>(), grants = new Map<string, string>(), revisions = new Map<string, { content: string | null; revision: number }>()
+/** Files that cannot be looked at now, and files that can be seen but not read. */
+const busy = new Set<string>(), locked = new Set<string>()
 const encoder = new TextEncoder(), decoder = new TextDecoder()
 const locate = (location: { handle: string; path: string }) => `${grants.get(location.handle)}/${location.path}`.replace(/\/$/, '')
 const snapshot = (path: string) => {
@@ -42,13 +44,13 @@ const storage = {
     for (const entry of entries) if (snapshot(locate(entry.location)).revision !== entry.expectedRevision) throw Object.assign(new Error('Revision conflict'), { code: 'REVISION_CONFLICT' })
     return { revisions: entries.map(entry => { const path = locate(entry.location); if (entry.content === null) files.delete(path); else files.set(path, encoder.encode(entry.content)); return snapshot(path).revision }) }
   },
-  stat: async (location: { handle: string; path: string }) => { const path = locate(location), value = files.get(path); return value ? { name: path.split('/').at(-1)!, kind: 'file', size: value.length, mtimeMs: 1 } : below(path).length ? { name: path.split('/').at(-1)!, kind: 'directory', size: 0, mtimeMs: 1 } : null },
+  stat: async (location: { handle: string; path: string }) => { const path = locate(location), value = files.get(path); if (busy.has(path)) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return value ? { name: path.split('/').at(-1)!, kind: 'file', size: value.length, mtimeMs: 1 } : below(path).length ? { name: path.split('/').at(-1)!, kind: 'directory', size: 0, mtimeMs: 1 } : null },
   list: async (location: { handle: string; path: string }) => { const path = locate(location); return [...new Set(below(path).map(file => file.slice(path.length + 1).split('/')[0]))].map(name => ({ name, kind: files.has(`${path}/${name}`) ? 'file' : 'directory', size: 0, mtimeMs: 1 })) },
   readBytes: async (location: { handle: string; path: string }, { offset = 0, maxBytes = 1024 } = {}) => { const value = files.get(locate(location)); if (!value) throw new Error('missing'); const bytes = value.subarray(offset, offset + maxBytes); return { base64: Buffer.from(bytes).toString('base64'), nextOffset: offset + bytes.length, done: offset + bytes.length >= value.length } },
   write: async (location: { handle: string; path: string }, text: string, append?: boolean) => join(locate(location), encoder.encode(text), append),
   writeBytes: async (location: { handle: string; path: string }, base64: string, append?: boolean) => join(locate(location), Buffer.from(base64, 'base64'), append),
   mkdir: async () => {},
-  copy: vi.fn(async (from: { handle: string; path: string }, to: { handle: string; path: string }) => { const value = files.get(locate(from)); if (!value) throw new Error('missing'); files.set(locate(to), value.slice()) }),
+  copy: vi.fn(async (from: { handle: string; path: string }, to: { handle: string; path: string }) => { const value = files.get(locate(from)); if (locked.has(locate(from))) throw new Error('EACCES'); if (!value) throw new Error('missing'); files.set(locate(to), value.slice()) }),
   move: async (from: { handle: string; path: string }, to: { handle: string; path: string }) => {
     const source = locate(from), target = locate(to), inside = files.has(source) ? [source] : below(source)
     if (!inside.length) throw new Error('missing')
@@ -58,7 +60,7 @@ const storage = {
 }
 let api: PluginBackendApi
 beforeEach(() => {
-  files.clear(); grants.clear(); revisions.clear(); storage.copy.mockClear()
+  files.clear(); grants.clear(); revisions.clear(); busy.clear(); locked.clear(); storage.copy.mockClear()
   api = { storage, data: datasetFixture(), settings: { get: () => ({}) }, policy: { checkFile: async () => {} }, process: { shutdown: async () => {} }, rpc: { emit: vi.fn() }, cache: { clear: async () => ({ deleted: 0 }), delete: async () => false, keys: async () => ({ keys: [], more: false }), get: async () => undefined, set: async () => {} } } as unknown as PluginBackendApi
   initBackend(api)
 })
@@ -335,23 +337,68 @@ describe('the import of Assistant 2.x', () => {
     expect((await readChat('/realm', MOSS))!.messages).toHaveLength(2)
   })
 
-  it('tries a chat again whose attachment could not be opened, and then takes it without the file', async () => {
+  it('takes a chat over without waiting for a file that cannot be read, and fetches the file at every start until it is there', async () => {
     settings()
-    const paths = ['fern.txt', 'moss.txt'].map(name => `${DATA}/attachment/${MOSS}/${name}`)
-    for (const path of paths) text(path, 'content')
-    await put('attachments', ...paths.map((path, index) => ({ id: [PICTURE, BLOB][index], path, fileName: path.split('/').at(-1)!, mime: 'text/plain', kind: 'file', owned: true, sha256: '', state: 'ready', createdAt: index })))
-    await oldChat(`chats/${MOSS}`, { id: MOSS }, [{ ...said('a', 'One'), attachmentIds: [PICTURE, BLOB] }])
-    const busy = new Set(paths), stat = storage.stat
-    api.storage.stat = (async (location: { handle: string; path: string }) => { if (busy.has(locate(location))) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return stat(location) }) as never
-    try {
-      expect((await import21())!.failed).toEqual({ [`chats/${MOSS}`]: `An attachment cannot be opened: ${paths[0]} (EBUSY)` })
-      expect(await readChat('/realm', MOSS)).toBeNull()
-      busy.delete(paths[0])
-      const second = (await import21())!
-      expect(second.failed).toEqual({})
-      expect(second.log).toContain(`chats/${MOSS}: ${paths[1]} could not be opened at two starts (EBUSY); the chat was imported without it.`)
-      expect((await readChat('/realm', MOSS))!.messages[0].attachmentIds).toEqual([PICTURE])
-    } finally { storage.stat = stat }
+    const ids = [PICTURE, BLOB, GRANT], paths = ['fern.txt', 'moss.txt', 'bark.txt'].map(name => `${DATA}/attachment/${MOSS}/${name}`), folder = `${DATA}/chats/${MOSS}/attachments`
+    paths.forEach((path, index) => text(path, `content ${index}`))
+    await put('attachments', ...paths.map((path, index) => ({ id: ids[index], path, fileName: path.split('/').at(-1)!, mime: 'text/plain', kind: 'file', owned: true, sha256: '', state: 'ready', createdAt: index })))
+    const mention = (index: number) => ({ id: ids[index], path: paths[index], fileName: paths[index].split('/').at(-1)!, kind: 'file' })
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [{ ...said('a', 'One'), attachmentIds: ids, attachmentFiles: [0, 1, 2].map(mention) }],
+      { queue: [{ id: TURN, conversationId: MOSS, text: 'Later', attachments: [mention(0)], createdAt: 1, priority: 0, editing: false }] })
+    const entry = (index: number) => `attachments/${MOSS}/${ids[index]}`, places = [`${folder}/fern ${PICTURE}.txt`, `${folder}/moss.txt`, `${folder}/bark ${GRANT}.txt`]
+    busy.add(paths[0]); locked.add(paths[2])
+    expect((await import21())!.failed).toEqual({ [entry(0)]: `${paths[0]}: EBUSY`, [entry(2)]: `${paths[2]}: EACCES` })
+    const thread = (await readChat('/realm', MOSS))!
+    expect(thread.messages[0].attachmentIds).toEqual(ids)
+    expect(thread.messages[0].attachmentFiles!.map(file => file.path)).toEqual(places)
+    expect((await chatStore().run(MOSS))!.queue[0].attachments[0].path).toBe(places[0])
+    expect(below(folder)).toEqual([places[1]])
+    // The chat is used meanwhile: with a new message, and with a new file of the same name.
+    thread.messages.push({ id: 'b', role: 'assistant', content: 'Two', ts: 2 })
+    await saveChat('/realm', thread)
+    const added = await importAttachment({ fileName: 'fern.txt', kind: 'file', bytes: encoder.encode('new fern'), chatId: MOSS })
+    // Now the other file is readable and the first is still not: nothing is given up.
+    locked.clear()
+    expect((await import21())!.failed).toEqual({ [entry(0)]: `${paths[0]}: EBUSY` })
+    busy.clear()
+    expect((await import21())!.failed).toEqual({})
+    for (const [index, id] of ids.entries()) expect(decoder.decode((await readConversationAttachment(id, MOSS)).bytes)).toBe(`content ${index}`)
+    expect(decoder.decode((await readConversationAttachment(added.id!, MOSS)).bytes)).toBe('new fern')
+    expect((await readChat('/realm', MOSS))!.messages.map(message => message.attachmentIds)).toEqual([ids, undefined])
+    for (const path of paths) expect(files.has(path)).toBe(true)
+  })
+
+  it('does not fetch a file for a chat deleted here, and finds a missing one again when the first start was cut short', async () => {
+    settings()
+    for (const [index, chat] of [MOSS, EMPTY].entries()) {
+      const path = `${DATA}/attachment/${chat}/fern.txt`, id = [PICTURE, BLOB][index]
+      text(path, 'fern'); locked.add(path)
+      await put('attachments', { id, path, fileName: 'fern.txt', mime: 'text/plain', kind: 'file', owned: true, sha256: '', state: 'ready', createdAt: 1 })
+      await oldChat(`chats/${chat}`, { id: chat }, [{ ...said('a', 'One'), attachmentIds: [id] }])
+    }
+    const failed = Object.fromEntries([MOSS, EMPTY].map((chat, index) => [`attachments/${chat}/${[PICTURE, BLOB][index]}`, `${DATA}/attachment/${chat}/fern.txt: EACCES`]))
+    expect((await import21())!.failed).toEqual(failed)
+    // The chats were saved, the ledger was not.
+    files.delete(`${DATA}/state/import-2x.json`)
+    expect((await import21())!.failed).toEqual(failed)
+    await deleteChat('/realm', MOSS)
+    locked.clear()
+    expect((await import21())!.failed).toEqual({})
+    expect(below(`${DATA}/chats/${MOSS}`)).toEqual([])
+    expect(decoder.decode((await readConversationAttachment(BLOB, EMPTY)).bytes)).toBe('fern')
+  })
+
+  it('keeps a chat back until its project is here, so it is never saved without it', async () => {
+    await oldRealm('2.2.0')
+    busy.add(`${DATA}/config/projects/${PROJECT}.md`)
+    expect((await import21())!.failed).toEqual({ [`projects/${PROJECT}`]: 'EBUSY', [`chats/${MOSS}`]: `Its project ${PROJECT} could not be copied yet` })
+    expect(await readChat('/realm', MOSS)).toBeNull()
+    busy.clear()
+    expect((await import21())!.failed).toEqual({})
+    const thread = (await readChat('/realm', MOSS))!
+    thread.messages.push({ id: 'n', role: 'user', content: 'And today?', ts: 90 })
+    await saveChat('/realm', thread)
+    expect(await readChat('/realm', MOSS)).toMatchObject({ projectId: PROJECT, messages: [{ id: 'm1' }, { id: 'm2' }, { id: 'n' }] })
   })
 
   it('does not send an old answer again, neither at the first start nor at a change of the chat', async () => {
@@ -455,8 +502,10 @@ describe('the import of Assistant 2.x', () => {
     text(picture, 'fern')
     await put('attachments', { id: PICTURE, path: picture, fileName: 'fern.txt', mime: 'text/plain', kind: 'file', owned: true, sha256: 'h', state: 'ready', createdAt: 1 })
     await put('attachment_refs', { attachmentId: PICTURE, chatId: OLD_CHANNEL })
-    storage.copy.mockRejectedValueOnce(new Error('Disk is full'))
-    const first = (await import21())!
+    // All but the last file is written: `chat.json` makes it a chat.
+    const move = storage.move
+    storage.move = async (from, to) => { if (locate(to) === `${DATA}/chats/${id}/chat.json`) throw new Error('Disk is full'); return move(from, to) }
+    const first = (await import21().finally(() => { storage.move = move }))!
     expect(first.failed).toEqual({ [`channels/${BOT}/${OLD_CHANNEL}`]: 'Disk is full' })
     // The older one leaves the conversation's id to the newer one.
     expect(await readChat('/realm', id)).toBeNull()
@@ -473,14 +522,9 @@ describe('the import of Assistant 2.x', () => {
     const channel = { source: 'telegram' as const, channelId: BOT, chatRef: '9001' }, id = channelConversationId(BOT, '9001')
     await oldChat(`channels/${BOT}/${id}`, { id, ...channel }, [said('a', 'Old channel')])
     await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('b', 'Old app')])
-    for (const [index, chat] of [id, MOSS].entries()) {
-      const path = `${DATA}/attachment/${chat}/fern.txt`, record = [PICTURE, BLOB][index]
-      text(path, 'fern')
-      await put('attachments', { id: record, path, fileName: 'fern.txt', mime: 'text/plain', kind: 'file', owned: true, sha256: 'h', state: 'ready', createdAt: 1 })
-      await put('attachment_refs', { attachmentId: record, chatId: chat })
-    }
-    storage.copy.mockRejectedValueOnce(new Error('Disk is full')).mockRejectedValueOnce(new Error('Disk is full'))
+    busy.add(`${DATA}/channels/${BOT}/${id}/thread.jsonl`).add(`${DATA}/chats/${MOSS}/thread.jsonl`)
     expect(Object.keys((await import21())!.failed)).toHaveLength(2)
+    busy.clear()
     for (const chat of [{ id, ...channel }, { id: MOSS }]) await saveChat('/realm', { title: 'New', createdAt: 1, updatedAt: 99, model: null, messages: [{ id: 'n', role: 'user', content: 'New here', ts: 99 }], ...chat })
 
     const ledger = (await import21())!
