@@ -14,7 +14,7 @@ vi.mock('../src/backend/filesystem', () => {
 vi.mock('../src/backend/runtime', () => ({ backendApi: () => ({}), REALM_ROOT: '/realm' }))
 import { BUNDLED_SKILLS, SKILL_LIMITS, bundledSkills, invokedSkillText, listSkills, modelSkills, parseSkill, readSkillFile, skillCatalog, skillContent, userSkills, type Skill } from '../src/backend/skills'
 
-const folder = '/realm/.valley/plugins/data/assistant/skills'
+const folder = '/realm/.valley/plugins/data/nausicaa.assistant/skills'
 const skill = (name: string, extra = '') => `---\nname: ${name}\ndescription: Count ${name} in the survey plots.\n${extra}---\n# ${name}\n\nCount carefully.\n`
 beforeEach(() => files.clear())
 
@@ -57,8 +57,8 @@ describe('skills', () => {
     files.set(`${folder}/empty/notes.md`, 'not a skill')
     const { skills, issues } = await listSkills('/realm', ['lichen'])
     expect(skills.map(value => [value.name, value.source, value.enabled])).toEqual([['lichen', 'user', false], ['realm-notes', 'bundled', true], ['research', 'bundled', true], ['review', 'bundled', true], ['summarize', 'user', true], ['write', 'bundled', true]])
-    expect(skills.find(value => value.name === 'summarize')).toMatchObject({ shadows: true, folder: '.valley/plugins/data/assistant/skills/summarize', description: 'Count summarize in the survey plots.' })
-    expect(issues).toEqual([{ path: '.valley/plugins/data/assistant/skills/broken/SKILL.md', message: expect.stringContaining('description') }])
+    expect(skills.find(value => value.name === 'summarize')).toMatchObject({ shadows: true, folder: '.valley/plugins/data/nausicaa.assistant/skills/summarize', description: 'Count summarize in the survey plots.' })
+    expect(issues).toEqual([{ path: '.valley/plugins/data/nausicaa.assistant/skills/broken/SKILL.md', message: expect.stringContaining('description') }])
   })
 
   it('offers a skill only where what it requires is there', async () => {
@@ -87,7 +87,7 @@ describe('skills', () => {
     files.set(`${folder}/lichen/key.md`, '# Lichen key')
     const { skills } = await listSkills('/realm')
     const lichen = skills.find(value => value.name === 'lichen')!
-    expect(skillContent(lichen)).toMatch(/^<skill_content name="lichen">\n<skill_resources>Files this skill mentions are in \.valley\/plugins\/data\/assistant\/skills\/lichen\/[\s\S]*<skill_instructions>\n# lichen/)
+    expect(skillContent(lichen)).toMatch(/^<skill_content name="lichen">\n<skill_resources>Files this skill mentions are in \.valley\/plugins\/data\/nausicaa\.assistant\/skills\/lichen\/[\s\S]*<skill_instructions>\n# lichen/)
     expect(await readSkillFile('/realm', lichen, 'key.md')).toBe('# Lichen key')
     await expect(readSkillFile('/realm', lichen, '../summarize/SKILL.md')).rejects.toThrow('inside the skill folder')
     await expect(readSkillFile('/realm', skills.find(value => value.name === 'write')!, 'x.md')).rejects.toThrow('no files of its own')

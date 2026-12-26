@@ -43,7 +43,7 @@ it('cancels a project draft with Escape without creating it', async () => {
 it('expands a project without creating a chat and exposes folders only through settings', async () => {
   const { api } = createMockValleyApi()
   const project = { id: 'forest', name: 'Forest', instructions: 'Observe moss.', folders: [], createdAt: 1, updatedAt: 1 }
-  api.backend.call = vi.fn(async (operation, { method }) => operation === 'configuration.status' ? { notes: [{ id: 'project', group: 'instructions', path: '.valley/plugins/data/assistant/config/projects/forest.md' }], diagnostics: [] } : method === 'list' ? [project] : { project, roots: [] }) as unknown as typeof api.backend.call
+  api.backend.call = vi.fn(async (operation, { method }) => operation === 'configuration.status' ? { notes: [{ id: 'project', group: 'instructions', path: '.valley/plugins/data/nausicaa.assistant/config/projects/forest.md' }], diagnostics: [] } : method === 'list' ? [project] : { project, roots: [] }) as unknown as typeof api.backend.call
   initRuntime(api); initLocalization(api)
   const select = vi.fn(), newChat = vi.fn(), open = vi.fn()
   render(<ProjectMode chats={[{ id: 'canopy', title: 'Canopy report', projectId: 'forest', updatedAt: 1 }]} busy={false} onSelect={select} onNewChat={newChat} onOpen={open} />)
@@ -59,7 +59,7 @@ it('expands a project without creating a chat and exposes folders only through s
   expect(items.map(item => item.label)).toEqual(['New conversation', 'Edit project', 'Project settings'])
   expect(items.every(item => item.icon)).toBe(true)
   items[2].onSelect!()
-  expect(api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#projects')
+  expect(api.workspace.openSettings).toHaveBeenCalledWith('plugin:nausicaa.assistant#projects')
   expect(screen.queryByDisplayValue('Observe moss.')).toBeNull()
   render(<ProjectsPane />)
   expect(await screen.findByText('Project instructions')).toBeInTheDocument()
@@ -70,7 +70,7 @@ it('expands a project without creating a chat and exposes folders only through s
   expect(api.backend.call).toHaveBeenCalledWith('projects.request', { method: 'update', payload: { id: 'forest', name: 'Forest', instructions: 'Verify moss observations.' } })
   fireEvent.click(screen.getByRole('button', { name: 'Manage project' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Open' }))
-  expect(api.workspace.openFile).toHaveBeenCalledWith('.valley/plugins/data/assistant/config/projects/forest.md')
+  expect(api.workspace.openFile).toHaveBeenCalledWith('.valley/plugins/data/nausicaa.assistant/config/projects/forest.md')
   expect(screen.getByRole('button', { name: 'Add folder' })).toBeTruthy()
 })
 

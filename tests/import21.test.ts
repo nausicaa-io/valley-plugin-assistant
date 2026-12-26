@@ -21,7 +21,7 @@ import { datasetFixture } from './backendDatasetFixture'
 
 // ── A realm in memory ─────────────────────────────────────────────────────────
 
-const DATA = '.valley/plugins/data/assistant'
+const DATA = '.valley/plugins/data/nausicaa.assistant'
 const files = new Map<string, Uint8Array>(), grants = new Map<string, string>(), revisions = new Map<string, { content: string | null; revision: number }>()
 /** Files that cannot be looked at now, and files that can be seen but not read. */
 const busy = new Set<string>(), locked = new Set<string>()
@@ -45,7 +45,7 @@ const storage = {
     return { revisions: entries.map(entry => { const path = locate(entry.location); if (entry.content === null) files.delete(path); else files.set(path, encoder.encode(entry.content)); return snapshot(path).revision }) }
   },
   stat: async (location: { handle: string; path: string }) => { const path = locate(location), value = files.get(path); if (busy.has(path)) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return value ? { name: path.split('/').at(-1)!, kind: 'file', size: value.length, mtimeMs: 1 } : below(path).length ? { name: path.split('/').at(-1)!, kind: 'directory', size: 0, mtimeMs: 1 } : null },
-  list: async (location: { handle: string; path: string }) => { const path = locate(location); return [...new Set(below(path).map(file => file.slice(path.length + 1).split('/')[0]))].map(name => ({ name, kind: files.has(`${path}/${name}`) ? 'file' : 'directory', size: 0, mtimeMs: 1 })) },
+  list: async (location: { handle: string; path: string }) => { const path = locate(location); return [...new Set(below(path).map(file => file.slice(path.length + 1).split('/')[0]))].map(name => ({ name, kind: files.has(`${path}/${name}`) ? 'file' : 'directory', size: 0, mtimeMs: 0 })) },
   readBytes: async (location: { handle: string; path: string }, { offset = 0, maxBytes = 1024 } = {}) => { const value = files.get(locate(location)); if (!value) throw new Error('missing'); const bytes = value.subarray(offset, offset + maxBytes); return { base64: Buffer.from(bytes).toString('base64'), nextOffset: offset + bytes.length, done: offset + bytes.length >= value.length } },
   write: async (location: { handle: string; path: string }, text: string, append?: boolean) => join(locate(location), encoder.encode(text), append),
   writeBytes: async (location: { handle: string; path: string }, base64: string, append?: boolean) => join(locate(location), Buffer.from(base64, 'base64'), append),
@@ -175,7 +175,9 @@ describe.each(['2.1.9', '2.2.0'] as const)('a realm Assistant %s wrote', version
     const thread = (await readChat('/realm', MOSS))!, meta = await saved(MOSS)
     // `settings.md` of the chat was the truth of 2.x for the model, not `settings.json`.
     expect(thread).toMatchObject({ title: 'Moss survey', titleOrigin: 'manual', pinned: true, projectId: PROJECT, model, reasoningEffort: 'high', updatedAt: 40 })
-    expect(meta).toMatchObject({ messageCount: 2, preview: 'Twelve cushions – größer als gestern.', harness: 'deepseek', attachmentParser: 'markitdown', imported: { from: `chats/${MOSS}`, id: MOSS, version: '2.x' } })
+    expect(meta).toMatchObject({ messageCount: 2, preview: 'Twelve cushions – größer als gestern.', harness: 'deepseek', imported: { from: `chats/${MOSS}`, id: MOSS, version: '2.x' } })
+    // 3.0 has no choice of a document converter; the old note keeps it.
+    expect(meta).not.toHaveProperty('attachmentParser')
     expect(thread).not.toHaveProperty('harness')
     expect(thread).not.toHaveProperty('imported')
     expect(read(`${DATA}/chats/${MOSS}/instructions.md`)).toBe(formatMarkdown({ includes: [`${DATA}/chats/${MOSS}/notes.md`] }, 'Answer with a table.'))
@@ -439,6 +441,28 @@ describe('the import of Assistant 2.x', () => {
     json(layers, { [BOT]: { defaultWrite: 'deny' } })
     expect((await import21())!.failed).toEqual({})
     expect(await readChannelConfigurations('/realm', {})).toEqual({ other, [BOT]: { type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true, guard: { defaultWrite: 'deny' } } })
+  })
+
+  it('imports a connection that had no Guard layers so that it runs, and none beside connections that lost theirs', async () => {
+    settings()
+    text(`${DATA}/config/channels.md`, formatMarkdown({ connections: [BOT] }, '# Connections'))
+    text(`${DATA}/config/channels/${BOT}.md`, formatMarkdown({ type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true, includes: [] }, '# Meadow bot'))
+    json(`${DATA}/runtime/configuration/channel-policies.json`, {})
+    const layers = `${DATA}/channels/policies.json`, index = `${DATA}/channels/index.md`
+    text(index, formatMarkdown({ connections: ['other'] }, '# Connections'))
+    expect((await import21())!.failed).toEqual({ 'config/channels': expect.stringContaining('Guard layers of the connections are missing') })
+    expect(files.has(layers)).toBe(false)
+    files.delete(index)
+    expect((await import21())!.failed).toEqual({})
+    expect(JSON.parse(read(layers))).toEqual({})
+    expect(await readChannelConfigurations('/realm', {})).toEqual({ [BOT]: { type: 'telegram', name: 'Meadow bot', allowFrom: ['9001'], enabled: true } })
+  })
+
+  it('carries a setting it cannot read over as it is, so its stricter side holds', async () => {
+    text(`${DATA}/settings.md`, formatMarkdown({ schemaVersion: 1, showTelegram: false, automaticChatNaming: 'no', defaultProfileId: null }, '# Assistant settings'))
+    const ledger = (await import21())!
+    expect(ledger.log).toContain('settings.md: the value of automaticChatNaming is not valid here. It was copied as it is and has to be set again.')
+    expect(await effectiveSettings('/realm')).toMatchObject({ showTelegram: false, automaticChatNaming: false, refused: expect.arrayContaining(['automaticChatNaming', 'defaultProfileId']) })
   })
 
   it('copies the rest when one part cannot be read, and only that part again', async () => {

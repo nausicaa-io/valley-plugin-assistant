@@ -158,7 +158,7 @@ describe('durable backend message queue projections', () => {
     await store.whenReady
     await store.startPlanning()
     backend.model.mockImplementation(async (_session, _turn, controls) => {
-      await controls.update(thread => { thread.plan = { id: 'plan-moss', revision: 2, artifactHash: 'a'.repeat(64), instructionSnapshotId: 'b'.repeat(64), directory: '.valley/plugins/data/assistant/plans/moss', status: 'review', text: 'Inspect moss' } })
+      await controls.update(thread => { thread.plan = { id: 'plan-moss', revision: 2, artifactHash: 'a'.repeat(64), instructionSnapshotId: 'b'.repeat(64), directory: '.valley/plugins/data/nausicaa.assistant/plans/moss', status: 'review', text: 'Inspect moss' } })
     })
     await store.send('Inspect moss')
     await until(() => backend.coordinator.snapshot(store.getSnapshot().active!.id)?.state === 'AWAITING_QUESTION')

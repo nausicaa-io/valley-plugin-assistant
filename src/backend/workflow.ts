@@ -6,47 +6,47 @@ type Handler = (input: unknown, context: PluginBackendOperationContext) => unkno
 type Binding = { method: string; constants?: Record<string, unknown>; inputProperty?: string; result?: string; wrap: boolean; effect: string }
 const bindings: Record<string, Binding> = {
   "session.snapshot": {
-    "method": "command.session.snapshot",
+    "method": "sessionSnapshotCommand",
     "wrap": true,
     "effect": "read"
   },
   "session.submit": {
-    "method": "command.session.submit",
+    "method": "sessionSubmitCommand",
     "wrap": false,
     "effect": "execute"
   },
   "session.stop": {
-    "method": "command.session.stop",
+    "method": "sessionStopCommand",
     "wrap": true,
     "effect": "write"
   },
   "session.resume": {
-    "method": "command.session.resume",
+    "method": "sessionResumeCommand",
     "wrap": true,
     "effect": "execute"
   },
   "session.queue": {
-    "method": "command.session.queue",
+    "method": "sessionQueueCommand",
     "wrap": true,
     "effect": "write"
   },
   "session.steer": {
-    "method": "command.session.steer",
+    "method": "sessionSteerCommand",
     "wrap": true,
     "effect": "execute"
   },
   "session.plan": {
-    "method": "command.session.plan",
+    "method": "sessionPlanCommand",
     "wrap": true,
     "effect": "write"
   },
   "listChats": {
-    "method": "command.listChats",
+    "method": "listChatsCommand",
     "wrap": false,
     "effect": "read"
   },
   "readChat": {
-    "method": "command.readChat",
+    "method": "readChatCommand",
     "wrap": false,
     "effect": "read"
   },

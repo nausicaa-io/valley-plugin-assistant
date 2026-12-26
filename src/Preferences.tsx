@@ -1,5 +1,6 @@
 import { React, api } from './runtime'
 import { uiText } from './localization'
+import { ASSISTANT_DATA } from './identity'
 import { flattenModels } from './models'
 import { FolderOpen, Warning } from './icons'
 import type { AiConnectionStatus, AiPersonality } from './types'
@@ -136,7 +137,7 @@ export function ChatPreferences() {
       <Row title={words('attachmentFolder')} description={words('attachmentFolderHelp')}><SavedText label={words('attachmentFolder')} value={settings.attachmentFolder} disabled={state.pending} onSave={value => save('attachmentFolder', value.trim())} /></Row>
       <Row title={words('importMaxBytes')} description={words('importMaxBytesHelp')}><SavedText label={words('importMaxBytes')} value={String(settings.importMaxBytes / 1048576)} disabled={state.pending} onSave={value => save('importMaxBytes', Number(value) * 1048576)} /></Row>
     </Section>
-    <Section title={words('history')}><Storage path=".valley/plugins/data/assistant/chats" /></Section>
+    <Section title={words('history')}><Storage path={`${ASSISTANT_DATA}/chats`} /></Section>
   </>}</>
 }
 
@@ -163,8 +164,8 @@ export function ChannelVisibility({ type }: { type: 'telegram' | 'whatsapp' }) {
 
 export function AttachmentFolder({ compact }: { compact?: boolean }) {
   const state = useMarkdownSettings()
-  return <div className={compact ? 'assistant-attachment-defaults' : undefined}><Status loading={!state.value && !state.error} pending={state.pending} error={state.error} />{state.settings && <><p className="settings-description">{words('sharedAttachmentFolder')}</p><SavedText label={words('attachmentFolder')} value={state.settings.attachmentFolder} disabled={state.pending} onSave={value => state.set('attachmentFolder', value.trim())} /><p className="assistant-instruction-path">{state.settings.attachmentFolder || '.valley/plugins/data/assistant/chats/<chat>/attachments'}</p></>}</div>
+  return <div className={compact ? 'assistant-attachment-defaults' : undefined}><Status loading={!state.value && !state.error} pending={state.pending} error={state.error} />{state.settings && <><p className="settings-description">{words('sharedAttachmentFolder')}</p><SavedText label={words('attachmentFolder')} value={state.settings.attachmentFolder} disabled={state.pending} onSave={value => state.set('attachmentFolder', value.trim())} /><p className="assistant-instruction-path">{state.settings.attachmentFolder || `${ASSISTANT_DATA}/chats/<chat>/attachments`}</p></>}</div>
 }
 
-export const Storage = ({ path = '.valley/plugins/data/assistant' }: { path?: string }) => <Row title={words('storage')} description={path}><Button variant="ghost" onClick={() => api.files.revealInFinder(path)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{words('openFolder')}</span></Button></Row>
+export const Storage = ({ path = ASSISTANT_DATA }: { path?: string }) => <Row title={words('storage')} description={path}><Button variant="ghost" onClick={() => api.files.revealInFinder(path)}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FolderOpen />{words('openFolder')}</span></Button></Row>
 

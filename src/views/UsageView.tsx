@@ -51,7 +51,6 @@ export const UsageView: FC<{ onOpenChat?: (id: string) => void; onBack?: () => v
   }
 
   const checkProviderBalances = async (): Promise<void> => {
-    if (!api.ai.balance) return
     setLoadingBalances(true)
     try {
       const connections = await api.ai.connections()
@@ -198,11 +197,9 @@ export const UsageView: FC<{ onOpenChat?: (id: string) => void; onBack?: () => v
                 )}
 
                 <div className="assistant-ws-footer-bar">
-                  {api.ai.balance && (
-                    <button type="button" className="assistant-btn assistant-btn-ghost" disabled={loadingBalances} onClick={() => void checkProviderBalances()}>
-                      {loadingBalances ? uiText('assistant.utility.loading') : uiText('assistant.utility.checkBalances')}
-                    </button>
-                  )}
+                  <button type="button" className="assistant-btn assistant-btn-ghost" disabled={loadingBalances} onClick={() => void checkProviderBalances()}>
+                    {loadingBalances ? uiText('assistant.utility.loading') : uiText('assistant.utility.checkBalances')}
+                  </button>
                   <span className="assistant-ws-spacer" />
                   {confirmReset ? (
                     <>

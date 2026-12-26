@@ -1,5 +1,7 @@
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 
+export * from './commandHandlers'
+
 // Each guest turn may use 1000 ms of CPU. Loading the whole backend and registering it in the start turn can exceed that
 // on slower cores, so a host timer ends the turn between the large libraries, the backend graph and registration.
 // valley-plugin: timeout of one task tick, only while a call yields to the next one

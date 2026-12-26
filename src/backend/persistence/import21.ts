@@ -5,15 +5,16 @@ import { z } from 'zod'
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { DatasetRecord, DatasetWhere } from '@valley/plugin-sdk/datasets'
 import type { QueuedTurn } from '../../contracts/execution'
+import { presentPath } from '../../identity'
 import type { AiChatThread, AiMessage, InboundAttachment } from '../../types'
 import { attachmentFileName } from '../attachments'
 import { channelConversationId } from '../channels/conversation'
-import { CHANNEL_INDEX, channelSchema } from '../configuration/channels'
+import { CHANNEL_INDEX, channelSchema, LAYERS_MISSING } from '../configuration/channels'
 import { projectSchema } from '../configuration/conversations'
 import { readDocument, writeDocument } from '../configuration/documents'
 import { isBuiltInInstructionNote } from '../configuration/instructions'
 import { configurationPath, formatMarkdown, NOTE_LIMIT, noteReference, parseMarkdown, relativeAssistantNote, utf8Size } from '../configuration/markdown'
-import { conversationSettingsSchema, routingSchema } from '../configuration/schemas'
+import { accepted, conversationSettingsSchema, routingSchema, withRefused } from '../configuration/schemas'
 import { savedSettingsSchema, SETTINGS_NOTE, settingsSeed } from '../configuration/settings'
 import * as fs from '../filesystem'
 import { isSafeName } from '../paths'
@@ -94,19 +95,6 @@ function relocated(source: string, from: string): string {
   } catch { return source }
 }
 
-/** The values a schema accepts; a value it refuses is left out (and so gets its default) and named in `dropped`. */
-function accepted<S extends z.ZodTypeAny>(schema: S, input: Record<string, unknown>): { value: z.output<S>; dropped: string[] } {
-  const value = structuredClone(input), dropped: string[] = []
-  for (;;) {
-    const parsed = schema.safeParse(value)
-    if (parsed.success) return { value: parsed.data as z.output<S>, dropped }
-    const [key, nested] = parsed.error.issues[0].path.map(String), inner = key === undefined ? undefined : value[key]
-    if (key === undefined || !(key in value)) throw parsed.error
-    if (nested !== undefined && inner && typeof inner === 'object' && !Array.isArray(inner) && nested in inner) { delete (inner as Record<string, unknown>)[nested]; dropped.push(`${key}.${nested}`) }
-    else { delete value[key]; dropped.push(key) }
-  }
-}
-
 class Import {
   private readonly files: StoreFiles
   private readonly base: string
@@ -178,8 +166,9 @@ class Import {
     }
     const { schemaVersion: _version, ...values } = metadata
     const { value, dropped } = accepted(savedSettingsSchema, values)
-    for (const key of dropped) this.note(`settings.md: the value of ${key} is not valid here and was left at its default.`)
-    await this.replace('settings.md', SETTINGS_NOTE, formatMarkdown(value, body || '# Assistant settings'), settingsSeed(this.api))
+    // It stays refused in the new note, so its stricter side holds until the person sets it again (`settingsOf`).
+    for (const { path: key } of dropped) this.note(`settings.md: the value of ${key} is not valid here. It was copied as it is and has to be set again.`)
+    await this.replace('settings.md', SETTINGS_NOTE, formatMarkdown(withRefused(value, values, dropped), body || '# Assistant settings'), settingsSeed(this.api))
   }
 
   /** `rules/*.md` applied to every conversation; here such a note is a drop-in note in `instructions/`. */
@@ -264,7 +253,9 @@ class Import {
     const own = await readDocument(layersFile, this.api), listed = await readDocument(indexFile, this.api)
     const present = listed.content ? parseMarkdown(listed.content, listedConnections, CHANNEL_INDEX) : null
     const added = connections.filter(id => !present?.metadata.connections.includes(id)), limited = added.filter(id => policies[id] !== undefined)
-    if (limited.length) {
+    if (added.length && !own.content && present?.metadata.connections.length) throw new Error(LAYERS_MISSING)
+    // Written for connections without layers too: a list without this file counts as one that lost them.
+    if (limited.length || added.length && !own.content) {
       const merged = { ...(own.content ? z.record(z.unknown()).parse(JSON.parse(own.content)) : {}), ...Object.fromEntries(limited.map(id => [id, policies[id]])) }
       await writeDocument(layersFile, JSON.stringify(merged, null, 2) + '\n', own.revision, this.api)
     }
@@ -422,8 +413,8 @@ class Import {
       let body = note.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim(), includes: string[] = []
       try {
         const parsed = parseMarkdown(relocated(note, file), loose, file), { value, dropped } = accepted(oldChatSettings, parsed.metadata)
-        for (const setting of dropped) this.note(`${key}/settings.md: the value of ${setting} is not valid here and was left at its default.`)
-        for (const setting of [...CHAT_SETTING_KEYS, 'attachmentParser'] as const) { delete (meta as Record<string, unknown>)[setting]; if (value[setting] !== undefined) (meta as Record<string, unknown>)[setting] = value[setting] }
+        for (const { path: setting } of dropped) this.note(`${key}/settings.md: the value of ${setting} is not valid here and was left at its default.`)
+        for (const setting of CHAT_SETTING_KEYS) { delete (meta as Record<string, unknown>)[setting]; if (value[setting] !== undefined) (meta as Record<string, unknown>)[setting] = value[setting] }
         body = parsed.body; includes = value.includes
       } catch (error) { this.note(`${key}/settings.md could not be read (${reason(error)}); the chat keeps the settings of settings.json.`) }
       const text = PLACEHOLDER.test(body) ? '' : body
@@ -487,7 +478,7 @@ class Import {
       if (!mention.path || paths.has(mention.path)) continue
       // Without a record only a file in the Assistant's own or this chat's folder is the chat's; any other is the user's.
       const record = mention.id ? this.attachments.get(mention.id) : undefined
-      if (!record && !mention.path.startsWith(`${ASSISTANT_DATA}/`) && !mention.path.includes(`/${meta.id}/`)) continue
+      if (!record && !presentPath(mention.path).startsWith(`${ASSISTANT_DATA}/`) && !mention.path.includes(`/${meta.id}/`)) continue
       const known = record?.path === mention.path ? record : { ...mention, id: mention.id && !wanted.has(mention.id) ? mention.id : stableId(`${id}:${mention.path}`) }
       wanted.set(known.id, known); paths.add(known.path)
     }
@@ -513,7 +504,8 @@ class Import {
   }
 
   /** Copies one file and returns its hash; null when it is gone or lies where no attachment can. An error names the file. */
-  private async copy(key: string, from: string, to: string, sha256: string): Promise<string | null> {
+  private async copy(key: string, saved: string, to: string, sha256: string): Promise<string | null> {
+    const from = presentPath(saved)
     if (!from.startsWith(`${ASSISTANT_DATA}/`)) {
       const blobs = from.lastIndexOf('/blobs/')
       try { fs.bindAttachmentFolder(blobs >= 0 ? from.slice(0, blobs) : path.dirname(path.dirname(from))) } catch { this.note(`${key}: the attachment ${from} lies outside the folders this version reads.`); return null }

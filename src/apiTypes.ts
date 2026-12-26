@@ -16,7 +16,7 @@ export interface AiModelsResult extends DriverResult {
   data?: { models: AiModelInfo[] }
 }
 
-/** `DriverResult` whose `data` carries the full `.valley/assistant` config. */
+/** `DriverResult` whose `data` carries the plugin's whole configuration. */
 export interface AiConfigResult extends DriverResult {
   data?: AssistantConfig
 }
@@ -83,8 +83,8 @@ export interface AiOllamaStatusResult extends DriverResult {
  * Multi-provider LLM capability. All network I/O and API keys live in the main
  * process; the renderer plugin starts a streamed run and subscribes via
  * `onStream` (chunks keyed by `requestId`). Keys are write-only — they are never
- * returned to the renderer. Also owns the `.valley/assistant/` config + chat
- * store so the "Orchestra" (rules, routing, and chats) has one legible home on
+ * returned to the renderer. Also owns the configuration and chats
+ * in the plugin's data folder so the "Orchestra" (rules, routing, and chats) has one legible home on
  * disk.
  */
 export interface AiDriver {

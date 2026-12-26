@@ -4,7 +4,7 @@ import { backendApi } from '../runtime'
 
 type OwnerApi = Pick<PluginBackendOperationContext['api'], 'storage'>
 
-/** The file operations the Assistant's stores need. Paths are absolute virtual paths (`<realm>/.valley/plugins/data/assistant/…`). */
+/** The file operations the Assistant's stores need. Paths are absolute virtual paths (`<realm>/.valley/plugins/data/<plugin id>/…`). */
 export interface StoreFiles {
   read(file: string): Promise<string | null>
   /** The text from byte `offset` to the end and the end offset; null when the file is missing. */
@@ -12,7 +12,8 @@ export interface StoreFiles {
   /** Replaces the file through a temporary file and a rename, so a reader never sees half of it. */
   write(file: string, text: string): Promise<void>
   append(file: string, text: string): Promise<void>
-  list(dir: string): Promise<Array<{ name: string; kind: 'file' | 'directory' | 'symlink' }>>
+  /** The entries of a folder. The time of a folder in it changes when one of its own entries is replaced, added or removed. */
+  list(dir: string): Promise<Array<{ name: string; kind: 'file' | 'directory' | 'symlink'; mtimeMs?: number }>>
   stat(file: string): Promise<{ size: number; mtimeMs: number } | null>
   move(from: string, to: string): Promise<void>
   /** Removes a file or folder; a missing one is not an error. */
@@ -35,7 +36,7 @@ export function hostFiles(api: OwnerApi = backendApi()): StoreFiles {
     // A folder that does not exist yet lists as empty. One that cannot be read is an error: callers remove empty folders.
     list: async dir => {
       try {
-        return (await fs.readdir(dir, { withFileTypes: true }, api)).map(entry => ({ name: entry.name, kind: entry.isDirectory() ? 'directory' as const : entry.isSymbolicLink() ? 'symlink' as const : 'file' as const }))
+        return (await fs.readdir(dir, { withFileTypes: true }, api)).map(entry => ({ name: entry.name, mtimeMs: entry.mtimeMs, kind: entry.isDirectory() ? 'directory' as const : entry.isSymbolicLink() ? 'symlink' as const : 'file' as const }))
       } catch (error) { if (missing(error) || !await stat(dir)) return []; throw error }
     },
     stat,

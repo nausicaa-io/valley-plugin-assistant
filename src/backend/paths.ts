@@ -1,8 +1,8 @@
 import path from 'path-browserify'
-import { CONFIG_DIR } from './constants'
+import { ASSISTANT_DATA } from '../identity'
 
 export function assistantDir(realmRoot: string): string {
-  return path.join(realmRoot, CONFIG_DIR, 'plugins', 'data', 'assistant')
+  return path.join(realmRoot, ASSISTANT_DATA)
 }
 
 export function chorusDir(realmRoot: string): string {

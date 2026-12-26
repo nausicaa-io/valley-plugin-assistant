@@ -57,12 +57,12 @@ Assistant also lives in the right sidebar, with its chat list, search, projects 
 
 ## Your data and access
 
-- **Chats are files in your realm.** Each chat is a folder in `.valley/plugins/data/assistant/chats/` that holds its settings, messages, attachments, plans and the recorded steps of each turn. Projects and personalities are Markdown notes beside it.
+- **Chats are files in your realm.** Each chat is a folder in `.valley/plugins/data/nausicaa.assistant/chats/` that holds its settings, messages, attachments, plans and the recorded steps of each turn. Projects and personalities are Markdown notes beside it.
 - **You choose the reach.** Under the composer, **Realm only** keeps file and terminal work inside the realm; **Full access** also allows files, folders and terminal commands outside it. Valley's Guards and unsaved-editor protection apply in both.
 - **Projects share context.** A project gives its chats shared instructions and working folders, which can be outside the realm. Removing a folder revokes access; deleting a project keeps its files and turns its chats into standalone chats.
 - **Instructions and personalities.** Every Markdown file in the `instructions/` folder of Assistant's data is applied to every chat; **Personalities** set the tone and instructions a new chat starts from.
 - **Works with your plugins.** Assistant calls the commands other plugins register (To-Do, Calendar, Workflow and more), offers its chats to Workflow as blocks, and can add chats to Global Content Search: turn on **Assistant** under Settings → **Search** → **Content Search** (off by default).
-- **Network use.** Assistant sends your messages, and the notes and tool results of a turn, to the AI provider you connect: `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.deepseek.com`, `api.moonshot.ai`, `api.x.ai`, a local Ollama server on `localhost`, or an endpoint you enter. Telegram (`api.telegram.org`) and WhatsApp (`graph.facebook.com`, `lookaside.fbsbx.com`) are contacted only when you set up those channels; WhatsApp also listens for its webhook on a local port (**Webhook port**, default 8787).
+- **Network use.** Assistant sends your messages, and the notes and tool results of a turn, to the AI provider you connect: `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.deepseek.com`, `api.moonshot.ai`, `api.x.ai`, a local Ollama server on `localhost`, or an endpoint you enter. Valley itself makes these requests, only to the connection you set up; the plugin's own network permission names nothing but the channels. Telegram (`api.telegram.org`) and WhatsApp (`graph.facebook.com`, `lookaside.fbsbx.com`) are contacted only when you set up those channels; WhatsApp also listens for its webhook on a local port (**Webhook port**, default 8787).
 - **Desktop only.** Conversations run inside the plugin with the model you choose; no other program is installed or started for them.
 
 ## Getting started
@@ -113,22 +113,25 @@ These settings sit in main Settings beside Accounts. Core owns provider requests
 
 Every turn runs inside the plugin backend (`src/backend/runtimes/`): a model step through core AI, its tool calls one after another, the next step, until a step makes no tool calls. A turn stops after 40 model steps or 15 minutes, a transient provider failure that streamed nothing is retried twice with backoff, and an empty answer once. Turns of different conversations run concurrently and Stop cancels only its own. A turn needs no open Valley window: a command that does is answered with "nothing was run, this needs an open window" and the turn goes on. A command a person or a Guard refused is not put to anybody again in the same turn. The loop follows the DeepSeek Harness agent loop (MIT, see `THIRD_PARTY_NOTICES.md`); nothing native ships and no process starts per turn. New chats remain in memory until their first submitted message or queued turn; empty stored conversations are hidden without deleting their data.
 
-Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Every Markdown file in `instructions/` other than the built-in notes is a drop-in instruction (a rule) applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
+Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses plugin format 6 and the vendored SDK 9.1.0: views, routes, commands, bookmarks, search and Properties are declared in `config.json`, and its commands run in the backend, also while no window shows the Assistant. Every Markdown file in `instructions/` other than the built-in notes is a drop-in instruction (a rule) applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
 
 ## Data
 
-Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK dataset it writes is `chat_search`, a cache rebuilt from the chat files; the eight datasets of Assistant 2.x are declared so they can be read (see Coming from Assistant 2).
+Everything lives under `.valley/plugins/data/nausicaa.assistant/`, in files. The only SDK dataset it writes is `chat_search`, a cache rebuilt from the chat files; the eight datasets of Assistant 2.x are declared so they can be read (see Coming from Assistant 2).
 
 ```text
-assistant/
-├── settings.v2.md                 all plugin settings (frontmatter) and instruction links
+nausicaa.assistant/
+├── settings.v2.md                 all plugin settings (frontmatter) and instruction links; a value this version refuses is
+│                                  named in Settings and stays in the note; the last valid one applies, else its stricter
+│                                  side (no turn without the default personality, no skill, no automatic names)
 ├── instructions/                  built-in instruction notes plus drop-in notes (rules) applied to every conversation
 ├── personalities/<id>.md          one note per personality (frontmatter name and routing, body = instructions)
 ├── commands/<name>.md             custom slash commands: the file name is the command, frontmatter description and
 │                                  arguments (the menu's hint), the body is the prompt (`{args}` or `$ARGUMENTS`)
 ├── skills/<name>/SKILL.md         the user's own skills (and files they reference); a name of a bundled skill replaces it
 ├── projects/<project id>.md       name, source-folder grant ids and times in frontmatter, shared instructions in the body
-├── channels/index.md, policies.json   the enabled connections and their Guard layers
+├── channels/index.md, policies.json   the enabled connections and their Guard layers; no connection runs without the second
+│                                  file, and one taken out of the list by hand keeps its layers
 ├── channels/<channel id>/
 │   ├── channel.md                 connection settings and instructions (credentials stay in core)
 │   ├── inbound.jsonl              provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
@@ -163,7 +166,7 @@ assistant/
     └── uploads/                   the composer upload spool
 ```
 
-A conversation is read only when it is used: the chat list comes from the `chat.json` files, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
+A conversation is read only when it is used: the chat list comes from the `chat.json` files, each read once and again only when it changed, a start reads only the chats with a `state/running/` marker, and a chat's history is read once and then kept for the few chats used last. `chat.json` and `run.json` are replaced through a temporary file and a rename; `events.jsonl` and `trajectory.jsonl` are only appended to, each change in one write. A line cut short by a crash is skipped and reported once; the next write starts on a new line. Streamed text is published to the open views and never written.
 
 ### Coming from Assistant 2
 

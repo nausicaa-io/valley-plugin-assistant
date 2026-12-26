@@ -3,6 +3,7 @@ import { parseDocument, stringify } from 'yaml'
 import { z } from 'zod'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
+import { ASSISTANT_DATA, presentPath } from '../../identity'
 import * as fs from '../filesystem'
 import { backendApi } from '../runtime'
 import { assistantDir } from '../paths'
@@ -45,8 +46,8 @@ export function noteReference(reference: string, parent = ''): string {
   if (!value || value.includes('\\') || value.includes('\0') || value.includes('#') || /^[a-z]+:/i.test(value) || value.startsWith('/')) throw new Error(`Invalid instruction note link: ${reference}`)
   const resolved = path.normalize(value.startsWith('./') || value.startsWith('../') ? path.join(path.dirname(parent), value) : value)
   if (resolved === '..' || resolved.startsWith('../')) throw new Error(`Instruction note escapes the realm: ${reference}`)
-  const result = resolved.endsWith('.md') ? resolved : `${resolved}.md`
-  if (result.startsWith('.valley/') && !result.startsWith('.valley/plugins/data/assistant/')) throw new Error('Instruction notes cannot read another plugin’s metadata')
+  const result = presentPath(resolved.endsWith('.md') ? resolved : `${resolved}.md`)
+  if (result.startsWith('.valley/') && !ownNote(result)) throw new Error('Instruction notes cannot read another plugin’s metadata')
   return result
 }
 
@@ -57,7 +58,7 @@ export async function readOptional(file: string, api: ConfigurationApi = backend
 
 export async function readInstructionNote(root: string, reference: string, api: ConfigurationApi = backendApi()): Promise<string> {
   const relative = noteReference(reference)
-  if (relative.startsWith('.valley/plugins/data/assistant/')) {
+  if (ownNote(relative)) {
     const result = await fs.stat(path.join(root, relative), api)
     if (!result.isFile() || result.size > NOTE_LIMIT) throw new Error(`${relative}: expected a Markdown file of at most ${NOTE_LIMIT} bytes`)
     return fs.readFile(path.join(root, relative), 'utf8', api)
@@ -76,7 +77,7 @@ export async function readInstructionNote(root: string, reference: string, api: 
 
 export async function readInstructionDocument(root: string, reference: string, api: ConfigurationApi = backendApi()): Promise<{ content: string; revision: number }> {
   const relative = noteReference(reference)
-  if (relative.startsWith('.valley/plugins/data/assistant/')) return readDocument(path.join(root, relative), api)
+  if (ownNote(relative)) return readDocument(path.join(root, relative), api)
   await checkInstructionAccess(relative, api)
   const grant = await api.storage.open({ area: 'realm', path: relative, kind: 'file', mode: 'read' })
   try { return await api.storage.readDocument({ handle: grant.handle, path: '' }) } finally { await api.storage.close(grant.handle) }
@@ -84,7 +85,7 @@ export async function readInstructionDocument(root: string, reference: string, a
 
 export async function writeInstructionDocument(root: string, reference: string, content: string, expectedRevision: number, api: ConfigurationApi = backendApi()): Promise<{ revision: number }> {
   const relative = noteReference(reference)
-  if (relative.startsWith('.valley/plugins/data/assistant/')) return writeDocument(path.join(root, relative), content, expectedRevision, api)
+  if (ownNote(relative)) return writeDocument(path.join(root, relative), content, expectedRevision, api)
   await api.policy.checkFile(relative, 'write')
   const grant = await api.storage.open({ area: 'realm', path: relative, kind: 'file', mode: 'write' })
   try { return await api.storage.writeDocument({ handle: grant.handle, path: '' }, { content, expectedRevision }) } finally { await api.storage.close(grant.handle) }
@@ -92,10 +93,11 @@ export async function writeInstructionDocument(root: string, reference: string, 
 
 export async function checkInstructionAccess(reference: string, api: ConfigurationApi = backendApi()): Promise<void> {
   const relative = noteReference(reference)
-  if (!relative.startsWith('.valley/plugins/data/assistant/')) await api.policy.checkFile(relative, 'read')
+  if (!ownNote(relative)) await api.policy.checkFile(relative, 'read')
 }
 
-export const relativeAssistantNote = (name: string): string => `.valley/plugins/data/assistant/${name}`
+const ownNote = (reference: string): boolean => reference.startsWith(`${ASSISTANT_DATA}/`)
+export const relativeAssistantNote = (name: string): string => `${ASSISTANT_DATA}/${name}`
 export const configurationPath = (root: string, name: string): string => path.join(assistantDir(root), name)
 
 export async function trySeed(file: string, content: string, api: ConfigurationApi = backendApi()): Promise<boolean> {

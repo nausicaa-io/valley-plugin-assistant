@@ -6,7 +6,7 @@ import { applyGeneratedTitle, readChat } from './threads'
 import { backendApi, withBackgroundOperation } from './runtime'
 import { compileInstructionRoots } from './configuration/instructions'
 import { readInstructionNote } from './configuration/markdown'
-import { effectiveSettings } from './configuration/settings'
+import { effectiveSettings, linkRefused } from './configuration/settings'
 import { providerRequest } from './runtimes/model'
 
 const active = new WeakMap<object, Set<string>>()
@@ -27,7 +27,7 @@ export function normalizeGeneratedTitle(value: string): string | null {
 
 export async function generateChatName(root: string, chatId: string, model?: AiModelRef, api: PluginBackendOperationContext['api'] = backendApi()): Promise<boolean> {
   const backend = backendApi(), settings = await effectiveSettings(root, api)
-  if (!settings.automaticChatNaming || !model) return false
+  if (!settings.automaticChatNaming || !model || linkRefused(settings, 'chatNaming')) return false
   const thread = await readChat(root, chatId, api)
   if (!thread || thread.titleOrigin !== 'fallback') return false
   const content = meaningfulNamingContent(thread)

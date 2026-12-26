@@ -380,11 +380,10 @@ describe('host Markdown and live titles', () => {
 })
 
 it('follows the gallery through the chat page: open in Trajectory selects the step and shows the Trajectory view', async () => {
-  const { register } = await import('../src/index')
+  const { PageView, register } = await import('../src/index')
   const { getStore } = await import('../src/store')
-  const config = (await import('../config.json')).default
   const { selectionStore } = await import('../src/trajectory/selection')
-  const page = createMockValleyApi({ manifest: { id: 'assistant' } })
+  const page = createMockValleyApi()
   page.chatThreads.set('gallery', { id: 'gallery', title: 'Fern survey', createdAt: 1, updatedAt: 1, messages: galleryMessages.slice(0, 22) })
   const original = page.api.backend.call
   const record = { id: 'gallery:run-1:3', conversationId: 'gallery', turnId: 'run-1', turnStartedAt: 1, position: 3, kind: 'tool', state: 'completed', text: 'read', callId: 'call-read', toolName: 'read' }
@@ -394,7 +393,7 @@ it('follows the gallery through the chat page: open in Trajectory selects the st
     const store = getStore(page.api)
     await store.whenReady
     await store.openChat('gallery')
-    const Page = new Map(vi.mocked(page.api.registerView).mock.calls).get(config.uiSlots.main_workspace) as React.ComponentType<{ navigation: { setController(): void } }>
+    const Page = PageView as React.ComponentType<{ navigation: { setController(): void } }>
     const view = render(<Page navigation={{ setController: vi.fn() }} />)
     const control = await view.findByRole('button', { name: 'Worked for 1m 12s' })
     fireEvent.click(control)

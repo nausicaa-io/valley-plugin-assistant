@@ -18,7 +18,7 @@ it('has one loop that lets a model act: only it asks for model steps, and only t
 })
 
 it('keeps the one-shot question without tools', () => {
-  expect(using(/\bstreamOnce\(/)).toEqual(['src/index.tsx', 'src/oneShot.ts'])
-  const text = files.find(file => file.name === 'src/index.tsx')!.text, start = text.indexOf('await streamOnce(')
-  expect(text.slice(start, text.indexOf('if (result.error)', start))).not.toMatch(/\btools\b/)
+  const text = files.find(file => file.name === 'src/backend/commands.ts')!.text, start = text.indexOf('askCommand: async')
+  expect(start).toBeGreaterThan(0)
+  expect(text.slice(start, text.indexOf('providersReloadCommand', start))).not.toMatch(/\btools\b/)
 })

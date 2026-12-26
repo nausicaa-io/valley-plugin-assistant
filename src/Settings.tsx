@@ -5,6 +5,7 @@ import type { AiChatSummary, AiChatThread, AiConnectionStatus, AiPersonality, As
 import { useAssistant, useChannels } from './hooks'
 import { Chat, Folder, ChevronLeft, ChevronRight, Telegram, WhatsApp, Trash, X, Plus, FolderOpen } from './icons'
 import { uiText } from './localization'
+import { PLUGIN_ID } from './identity'
 import { fileOpenHandlers } from './tabs'
 import { ChatPreferences, ChannelVisibility, AttachmentFolder, Storage, Section, Status, ErrorNotice, cleanErrorMessage, SavedText, Select, words, useChoices, modelOptions, profileOptions, coalesced, useSettingsResource, useMarkdownSettings } from './Preferences'
 import { modelValue, parseModelValue } from './models'
@@ -406,7 +407,7 @@ const Overview: FC = () => {
     const offs = [api.backend.on('configuration.changed', () => { void readNotes() }), api.backend.on('projects.changed', () => { void readProjects() }), api.backend.on('channels.changed', () => { void readChannels() }), api.backend.on('configuration.changed', () => { void readSkills() }), api.data.files.onChanged(path => { if (path.endsWith('.md')) { void readNotes(); void readProjects(); void readChannels() } })]
     return () => { live = false; for (const off of offs) off() }
   }, [])
-  const settings = prefs.settings, profiles = choices.value?.profiles, open = (section: string) => () => api.workspace.openSettings(`plugin:assistant#${section}`)
+  const settings = prefs.settings, profiles = choices.value?.profiles, open = (section: string) => () => api.workspace.openSettings(`plugin:${PLUGIN_ID}#${section}`)
   const model = settings && (settings.defaultModel ? modelOptions(choices.value?.connections ?? [], settings.defaultModel).find(option => option.value === settings.defaultModel)?.label ?? settings.defaultModel : uiText('assistant.settings.automatic'))
   const personality = settings && (profiles?.find(profile => profile.id === (settings.defaultProfileId || 'default'))?.name ?? settings.defaultProfileId)
   const channel = (type: 'telegram' | 'whatsapp') => {

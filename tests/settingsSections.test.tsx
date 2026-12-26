@@ -8,12 +8,11 @@ import { initRuntime } from '../src/runtime'
 import { getStore, disposeStore } from '../src/store'
 import { settingsSchema } from '../src/backend/configuration/settings'
 import { ChatDetail, Settings } from '../src/Settings'
-import { registerAssistantCommands } from '../src/commands'
 import { registerAssistantSurfaces } from '../src/surfaces'
-import { METADATA_PANEL_SEGMENT_V1, PLUGIN_SURFACE_V1 } from '@valley/plugin-sdk'
+import { PLUGIN_SURFACE_V1 } from '@valley/plugin-sdk'
 import { initLocalization, uiText } from '../src/localization'
 
-const root = '.valley/plugins/data/assistant'
+const root = '.valley/plugins/data/nausicaa.assistant'
 function createMockValleyApi(options: Parameters<typeof createBaseMock>[0] = {}) {
   const mock = createBaseMock(options), original = mock.api.backend.call.bind(mock.api.backend)
   mock.api.backend.call = vi.fn(async (method: string, input?: unknown) => {
@@ -84,10 +83,10 @@ describe('assistant settings — skills', () => {
   it('lists the included and the own skills with a switch each, switches one off through the backend and opens both folders', async () => {
     const mock = createMockValleyApi({})
     let enabled = true
-    const listing = () => ({ folder: '.valley/plugins/data/assistant/skills', commandsFolder: '.valley/plugins/data/assistant/commands', issues: [{ path: '.valley/plugins/data/assistant/skills/broken/SKILL.md', message: 'description: Required' }], skills: [
+    const listing = () => ({ folder: '.valley/plugins/data/nausicaa.assistant/skills', commandsFolder: '.valley/plugins/data/nausicaa.assistant/commands', issues: [{ path: '.valley/plugins/data/nausicaa.assistant/skills/broken/SKILL.md', message: 'description: Required' }], skills: [
       { name: 'realm-notes', description: 'Find, create and link notes', argument: '[what]', source: 'bundled', enabled, requires: [] },
       { name: 'research', description: 'Research with sources', source: 'bundled', enabled: true, requires: ['web'] },
-      { name: 'lichen', description: 'Count lichen on the plots', source: 'user', enabled: true, requires: [], folder: '.valley/plugins/data/assistant/skills/lichen' }
+      { name: 'lichen', description: 'Count lichen on the plots', source: 'user', enabled: true, requires: [], folder: '.valley/plugins/data/nausicaa.assistant/skills/lichen' }
     ] })
     const original = mock.api.backend.call
     const call = vi.fn(async (method: string, payload: unknown) => method === 'skills.list' ? listing() : method === 'skills.setEnabled' ? (enabled = (payload as { enabled: boolean }).enabled, { enabled }) : method === 'skills.folder' ? { path: '' } : original(method, payload))
@@ -108,7 +107,7 @@ describe('assistant settings — skills', () => {
     await waitFor(() => expect(call).toHaveBeenCalledWith('skills.setEnabled', { name: 'realm-notes', enabled: false }))
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Use realm-notes' })).not.toBeChecked())
     fireEvent.click(screen.getAllByRole('button', { name: /Show folder/ })[0])
-    await waitFor(() => expect(reveal).toHaveBeenCalledWith('.valley/plugins/data/assistant/skills'))
+    await waitFor(() => expect(reveal).toHaveBeenCalledWith('.valley/plugins/data/nausicaa.assistant/skills'))
     expect(call).toHaveBeenCalledWith('skills.folder', { kind: 'skills' })
   })
 })
@@ -127,9 +126,9 @@ describe('assistant settings — parent pane', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByLabelText('Read images with')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Telegram/ }))
-    expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#telegram')
+    expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:nausicaa.assistant#telegram')
     fireEvent.keyDown(rows[1], { key: 'Enter' })
-    expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:assistant#personalities')
+    expect(mock.api.workspace.openSettings).toHaveBeenCalledWith('plugin:nausicaa.assistant#personalities')
   })
 
   it('marks a channel hidden from the sidebar in the overview', async () => {
@@ -314,7 +313,7 @@ describe('assistant settings — chat pane', () => {
   })
 
   it('embeds the host field access control without saving an empty chat or mutating Guards', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     initRuntime(mock.api)
     initLocalization(mock.api)
     const store = getStore(mock.api)
@@ -332,34 +331,29 @@ describe('assistant settings — chat pane', () => {
     expect(mock.chatThreads.size).toBe(0)
   })
 
-  it('saves human conversation edits directly while commands use the same domain helpers, without a Delete chat button', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+  it('saves human conversation edits directly instead of through a command, without a Delete chat button', async () => {
+    const mock = createMockValleyApi()
     const thread = { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: 1, messages: [] }
     mock.chatThreads.set(thread.id, thread)
     initRuntime(mock.api)
     initLocalization(mock.api)
     await getStore(mock.api).whenReady
-    const offCommands = registerAssistantCommands(mock.api)
     const dispatch = vi.spyOn(mock.api.commands, 'executeOwn')
     const execute = vi.spyOn(mock.api.commands, 'execute')
     const onBack = vi.fn()
-    try {
-      render(<ChatDetail summary={thread} personalities={[]} connections={[]} backTo="Chat" onBack={onBack} onChanged={async () => {}} />)
-      const title = await screen.findByRole('textbox', { name: uiText('assistant.surface.title') })
-      fireEvent.change(title, { target: { value: 'Meadow report' } })
-      await act(async () => { fireEvent.blur(title) })
-      expect(mock.chatThreads.get(thread.id)?.title).toBe('Meadow report')
-      expect(dispatch).not.toHaveBeenCalled()
-      expect(execute).not.toHaveBeenCalled()
-      await act(async () => { expect(await mock.api.commands.executeOwn('update-chat', { id: thread.id, patch: { pinned: true } })).toMatchObject({ ok: true }) })
-      expect(mock.chatThreads.get(thread.id)?.pinned).toBe(true)
-      expect(screen.queryByRole('button', { name: uiText('auto.db9121e79c1c') })).toBeNull()
-      expect(onBack).not.toHaveBeenCalled()
-    } finally { offCommands() }
+    render(<ChatDetail summary={thread} personalities={[]} connections={[]} backTo="Chat" onBack={onBack} onChanged={async () => {}} />)
+    const title = await screen.findByRole('textbox', { name: uiText('assistant.surface.title') })
+    fireEvent.change(title, { target: { value: 'Meadow report' } })
+    await act(async () => { fireEvent.blur(title) })
+    expect(mock.chatThreads.get(thread.id)?.title).toBe('Meadow report')
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: uiText('auto.db9121e79c1c') })).toBeNull()
+    expect(onBack).not.toHaveBeenCalled()
   })
 
   it('awaits history navigation and keeps the current conversation and history position when its target is missing', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const canopy = { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: 1, messages: [] }
     mock.chatThreads.set('canopy', canopy)
     mock.chatThreads.set('meadow', { ...canopy, id: 'meadow', title: 'Meadow report' })
@@ -378,38 +372,22 @@ describe('assistant settings — chat pane', () => {
     expect(store.getSnapshot().active?.id).toBe('meadow')
   })
 
-  it('restores an explicit conversation and edits its Properties without exposing human-only policy fields', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+  it('restores a saved conversation in the background and refuses one that is gone', async () => {
+    const mock = createMockValleyApi()
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: 1, messages: [] })
     mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow report', createdAt: 2, updatedAt: 2, messages: [] })
     initRuntime(mock.api)
     const store = getStore(mock.api)
-    const offCommands = registerAssistantCommands(mock.api)
     const offSurfaces = registerAssistantSurfaces(mock.api)
     const surface = mock.api.interop.extensions.providers(PLUGIN_SURFACE_V1).find((provider) => provider.extension.surface === 'main_workspace')!.extension
     await surface.restore({ chatId: 'canopy' }, undefined, { background: true })
     expect(store.getSnapshot().active?.id).toBe('canopy')
     expect(mock.api.workspace.openMainTab).not.toHaveBeenCalled()
-    const snapshot = surface.getSnapshot()!
-    const subject = { pluginId: 'assistant', surface: 'main_workspace' as const, view: snapshot.view, item: snapshot.item }
-    const segments = mock.api.interop.extensions.providers(METADATA_PANEL_SEGMENT_V1).map(entry => entry.extension)
-    expect(segments.map(segment => [segment.id, segment.label, segment.icon])).toEqual([['assistant.info', 'Info', 'info'], ['assistant.properties', 'Conversation', 'chat'], ['assistant.usage', 'Usage', 'layers'], ['assistant.step', 'Step', 'workflow']])
-    const properties = segments.find(segment => segment.id === 'assistant.properties')!
-    const info = await segments[0].inspect?.({ relPath: '', kind: 'unsupported', subject })
-    expect(info?.map(field => field.id)).toEqual(['title', 'status', 'source', 'access', 'model', 'messages', 'turns', 'steps', 'toolCalls', 'failedSteps', 'cancelledSteps', 'attachments'])
-    expect(info?.filter(field => field.id === 'title' || field.id === 'messages').map(field => field.value)).toEqual(['Canopy report', null])
-    expect(await properties.inspect?.({ relPath: '', kind: 'unsupported', subject })).toEqual(expect.arrayContaining([{ id: 'pinned', label: expect.any(String), value: false, type: 'boolean' }]))
-    expect(await mock.api.commands.executeOwn('update-properties', { subject, values: { title: 'Canopy 2026', pinned: true } })).toMatchObject({ ok: true })
-    expect(mock.chatThreads.get('canopy')).toMatchObject({ title: 'Canopy 2026', pinned: true })
-    expect(mock.chatThreads.get('meadow')?.title).toBe('Meadow report')
-    for (const values of [{ guard: { defaultWrite: { decision: 'allow' } } }, { dangerousMode: { enabled: true } }, { approvalToken: 'injected' }]) {
-      expect(await mock.api.commands.executeOwn('update-properties', { subject, values })).toMatchObject({ ok: false })
-      expect(await mock.api.commands.executeOwn('update-chat', { id: 'canopy', patch: values })).toMatchObject({ ok: false })
-    }
+    expect(surface.getSnapshot()).toMatchObject({ title: 'Canopy report', item: { id: 'canopy', state: { chatId: 'canopy' } } })
     await expect(surface.restore({ chatId: 'deleted' })).rejects.toThrow('no longer exists')
     expect(store.getSnapshot().active?.id).toBe('canopy')
     expect(mock.driverCalls.some((call) => /Guard|Dangerous|Approval/.test(call.method) && !call.method.startsWith('get'))).toBe(false)
-    offSurfaces(); offCommands()
+    offSurfaces()
   })
 
   it('edits new-chat defaults without duplicating General instruction groups', async () => {

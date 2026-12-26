@@ -67,8 +67,8 @@ export const galleryMessages: AiMessage[] = [
   // Turn 1: attachments, reasoning, every tool kind, an intermediate reply and the long Markdown reply.
   { id: 'u1', role: 'user', content: 'Survey the fern beds and update the notes [gallery:1]', displayContent: 'Survey the fern beds and update the notes', ts: at(0),
     attachmentFiles: [
-      { fileName: 'survey.docx', path: '.valley/plugins/data/assistant/chats/gallery/attachments/survey.docx', kind: 'file', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
-      { fileName: 'fern.png', path: '.valley/plugins/data/assistant/chats/gallery/attachments/fern.png', kind: 'image', mime: 'image/png' }
+      { fileName: 'survey.docx', path: '.valley/plugins/data/nausicaa.assistant/chats/gallery/attachments/survey.docx', kind: 'file', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+      { fileName: 'fern.png', path: '.valley/plugins/data/nausicaa.assistant/chats/gallery/attachments/fern.png', kind: 'image', mime: 'image/png' }
     ] },
   { id: 'a1', role: 'assistant', content: "I'll look at the bed notes first.", ts: at(2), activityRunId: 'run-1',
     continuation: { provider: 'scripted', model: 'scripted-model', reasoningContent: 'The user wants the beds surveyed.\n\n**Plan:** read the north bed, then search every bed for fern counts.' },
@@ -153,7 +153,7 @@ export const galleryCompactions: CompactionMarker[] = [
   { id: 'cmp-1', reason: 'manual', startedAt: at(300), endedAt: at(305), outcome: 'completed', contextBefore: 18400, contextAfter: 6100, trimmed: 6, summarized: 42, summary: '## Primary Request and Intent\n- Survey every synthetic fern bed and keep the counts.\n\n## Current Work\n- Counting the north bed.' }
 ]
 
-export const galleryPlan = { status: 'review' as const, directory: '.valley/plugins/data/assistant/chats/gallery/plans/r1', revision: 1 }
+export const galleryPlan = { status: 'review' as const, directory: '.valley/plugins/data/nausicaa.assistant/chats/gallery/plans/r1', revision: 1 }
 
 /** A running turn after the gallery: a group with a live command, streaming text and a retry waiting. */
 export const galleryLive = {

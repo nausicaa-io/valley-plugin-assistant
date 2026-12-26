@@ -1,11 +1,11 @@
 import * as React from 'react'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MainWorkspaceNavigation, MainWorkspaceViewProps, MarkdownViewProps, UiScrollPanelProps } from '@valley/plugin-sdk'
-import { PLUGIN_SURFACE_V1, SEARCH_RESULT_ACTION_V1, WORKSPACE_DETAILS_V1 } from '@valley/plugin-sdk'
+import type { MainWorkspaceNavigation, MarkdownViewProps, UiScrollPanelProps } from '@valley/plugin-sdk'
+import { PLUGIN_SURFACE_V1 } from '@valley/plugin-sdk'
 import { createMockValleyApi } from './mock'
 import config from '../config.json'
-import { register } from '../src/index'
+import { PageView as Main, PanelView as Panel, SidebarView as Sidebar, register } from '../src/index'
 import { getStore, type AssistantSnapshot } from '../src/store'
 import { updateConversation } from '../src/commands'
 
@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); dispose?.(); dispose = undefined })
 
 describe('declared Assistant view slots', () => {
   it('navigates chats and both channels entirely inside the right sidebar while retaining drafts', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     for (const [id, title, source] of [['canopy', 'Canopy survey', undefined], ['river', 'River observations', 'telegram'], ['meadow', 'Meadow observations', 'whatsapp']] as const) {
       mock.chatThreads.set(id, { id, title, source, createdAt: 1, updatedAt: 1, messages: [{ role: 'assistant', content: `${title} summary` }] })
     }
@@ -23,7 +23,6 @@ describe('declared Assistant view slots', () => {
     await store.whenReady
     await store.openChat('canopy')
     const openMain = vi.spyOn(mock.api.workspace, 'openMainTab')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     const sources = () => within(view.getByRole('navigation', { name: 'Chat sources' }))
     fireEvent.change(view.getByRole('textbox', { name: 'Message Assistant' }), { target: { value: 'Compare canopy layers' } })
@@ -64,12 +63,11 @@ describe('declared Assistant view slots', () => {
   }, 15000)
 
   it('has no voice controls and removes disabled channel navigation', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' }, settings: { showTelegram: false, showWhatsApp: false } })
+    const mock = createMockValleyApi({ settings: { showTelegram: false, showWhatsApp: false } })
     dispose = register(mock.api)
     const store = getStore(mock.api)
     await store.whenReady
     const openMain = vi.spyOn(mock.api.workspace, 'openMainTab')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
     expect(view.queryByRole('button', { name: 'Telegram' })).toBeNull()
@@ -80,7 +78,7 @@ describe('declared Assistant view slots', () => {
   })
 
   it('creates a project chat and edits its draft properties without leaving the sidebar or saving an empty chat', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const project = { id: 'forest', name: 'Forest survey', instructions: '', folders: [], createdAt: 1, updatedAt: 1 }
     const call = mock.api.backend.call
     mock.api.backend.call = (async (method: string, payload?: unknown) => {
@@ -92,7 +90,6 @@ describe('declared Assistant view slots', () => {
     const store = getStore(mock.api)
     await store.whenReady
     const openMain = vi.spyOn(mock.api.workspace, 'openMainTab')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     fireEvent.click(view.getByRole('button', { name: 'Back to chats' }))
     fireEvent.click(await view.findByRole('button', { name: 'Forest survey' }))
@@ -113,8 +110,8 @@ describe('declared Assistant view slots', () => {
     expect(openMain).not.toHaveBeenCalled()
   }, 15000)
 
-  it('exposes live footer details for the selected chat and unregisters the provider', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+  it('publishes live footer details for the selected chat and stops with the plugin', async () => {
+    const mock = createMockValleyApi()
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy survey', createdAt: 1, updatedAt: 1, model: { provider: 'forest', model: 'canopy-model' }, messages: [
       { role: 'user', content: 'Describe the canopy.' },
       { role: 'assistant', content: '', toolCalls: [{ id: 'inspect', name: 'inspect', arguments: {} }] },
@@ -125,12 +122,10 @@ describe('declared Assistant view slots', () => {
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const provider = mock.api.interop.extensions.providers(WORKSPACE_DETAILS_V1)[0].extension
-    expect(config.provides).toContainEqual({ id: 'workspace.details', kind: 'extension', version: '1.0.0' })
-    expect(provider.defaultItems).toEqual(['title', 'status'])
-    expect(provider.items.map(item => item.id)).toEqual(['title', 'status', 'model', 'messages', 'queued', 'running', 'access', 'source'])
-    const context = { selectedItemIds: provider.items.map(item => item.id) }
-    expect(provider.getSnapshot(context).items).toMatchObject({ title: { text: 'Canopy survey' }, status: { text: 'Finished' }, model: { text: 'canopy-model' }, messages: { text: 'Messages: 2' }, queued: { text: 'Queued messages: 0' }, running: { text: 'Running chats: 0' } })
+    const items = () => (mock.readPublished('footer') as { items: Record<string, { text: string }> }).items
+    const shows = (expected: Record<string, { text: string }>) => waitFor(() => expect(items()).toMatchObject(expected))
+    await shows({ title: { text: 'Canopy survey' }, status: { text: 'Finished' }, model: { text: 'canopy-model' }, messages: { text: 'Messages: 2' }, queued: { text: 'Queued messages: 0' }, running: { text: 'Running chats: 0' } })
+    expect(Object.keys(items())).toEqual(config.ui.footerDetails[0].items.map(item => item.id))
     const base = store.getSnapshot()
     const snapshot = vi.spyOn(store, 'getSnapshot')
     const cases: Array<[Partial<AssistantSnapshot>, string]> = [
@@ -148,35 +143,74 @@ describe('declared Assistant view slots', () => {
     ]
     for (const [patch, label] of cases) {
       snapshot.mockReturnValue({ ...base, ...patch })
-      expect(provider.getSnapshot(context).items.status.text).toBe(label)
+      await store.reloadThreads()
+      await shows({ status: { text: label } })
     }
     snapshot.mockReturnValue({ ...base, runningChatCount: 2, active: { ...base.active!, source: 'telegram', pendingMessages: [{ id: 'next', text: 'Describe ferns' }] } })
-    expect(provider.getSnapshot(context).items).toMatchObject({ running: { text: 'Running chats: 2' }, queued: { text: 'Queued messages: 1' }, source: { text: 'Telegram' } })
+    await store.reloadThreads()
+    await shows({ running: { text: 'Running chats: 2' }, queued: { text: 'Queued messages: 1' }, source: { text: 'Telegram' } })
     snapshot.mockRestore()
-    const changed = vi.fn(), unsubscribe = provider.subscribe(changed)
     store.newChat()
-    expect(changed).toHaveBeenCalled()
-    expect(provider.getSnapshot(context).items.status.text).toBe('Ready')
-    expect(provider.getSnapshot(context).items.model.text).toBe('Auto')
-    unsubscribe()
+    await shows({ status: { text: 'Ready' }, model: { text: 'Auto' } })
+    const published = vi.mocked(mock.api.published.set)
+    for (const { value } of published.mock.results) expect(await value).toEqual({ ok: true })
     await dispose?.(); dispose = undefined
-    expect(mock.api.interop.extensions.providers(WORKSPACE_DETAILS_V1)).toEqual([])
+    published.mockClear()
+    await act(async () => {})
+    expect(published).not.toHaveBeenCalled()
+  })
+
+  it('publishes the facts of the Properties tabs, the counts once they are read', async () => {
+    const mock = createMockValleyApi()
+    mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Count.' }] })
+    const original = mock.api.backend.call
+    const call = vi.fn(async (method: string, payload: unknown) => method === 'trajectory.stats' ? { messages: 4, turns: 2, steps: 9, toolCalls: 3, failedSteps: 0, cancelledSteps: 0, attachments: 1 } : original(method, payload))
+    mock.api.backend.call = call as typeof mock.api.backend.call
+    dispose = register(mock.api)
+    const store = getStore(mock.api)
+    await store.whenReady
+    await store.openChat('canopy')
+    const facts = (key: string) => mock.readPublished(key) as Array<{ id: string; value: unknown; readOnly?: boolean }>
+    await waitFor(() => expect(facts('info').find(field => field.id === 'messages')).toMatchObject({ value: 4 }))
+    expect(facts('info').map(field => field.id)).toEqual(['title', 'status', 'source', 'access', 'model', 'messages', 'turns', 'steps', 'toolCalls', 'failedSteps', 'cancelledSteps', 'attachments'])
+    expect(facts('info')[0]).toMatchObject({ value: 'Canopy report', readOnly: true })
+    expect(facts('properties')).toEqual(expect.arrayContaining([{ id: 'pinned', label: expect.any(String), value: false, type: 'boolean' }]))
+    expect(mock.readPublished('conversation')).toEqual({ title: 'Canopy report', itemId: 'canopy', chatId: 'canopy' })
+    await store.reloadThreads(); await store.reloadThreads()
+    expect(call.mock.calls.filter(([method]) => method === 'trajectory.stats')).toHaveLength(1)
+    for (const { value } of vi.mocked(mock.api.published.set).mock.results) expect(await value).toEqual({ ok: true })
+  })
+
+  it('shows a command\'s change of a stored conversation and leaves one it deleted', async () => {
+    const mock = createMockValleyApi()
+    mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: 1, messages: [] })
+    const on = vi.spyOn(mock.api.backend, 'on')
+    dispose = register(mock.api)
+    const store = getStore(mock.api)
+    await store.whenReady
+    await store.openChat('canopy')
+    const edited = on.mock.calls.find(([name]) => name === 'conversations.edited')![1] as (payload: unknown) => void
+    mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy 2026', createdAt: 1, updatedAt: 1, messages: [] })
+    edited({ id: 'canopy', operation: 'changed' })
+    await waitFor(() => expect(store.getSnapshot().active?.title).toBe('Canopy 2026'))
+    mock.chatThreads.delete('canopy')
+    edited({ id: 'canopy', operation: 'deleted' })
+    await waitFor(() => expect(store.getSnapshot().active?.id).not.toBe('canopy'))
+    await waitFor(() => expect(store.getSnapshot().threads.map(thread => thread.id)).not.toContain('canopy'))
   })
 
   it('delegates transcript math, links, embeds and code to the native read-only Markdown view', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const value = '# Canopy\n\n$a^2+b^2=c^2$\n\n[[Forest canopy]]\n\n![[Media/fern.png]]\n\n```ts\nconst canopy = 2\n```'
     const NativeMarkdown = mock.api.ui.MarkdownView
     const markdown = vi.fn((props: MarkdownViewProps) => <NativeMarkdown {...props} />)
     Object.assign(mock.api.ui, { MarkdownView: markdown })
     const renderHtml = vi.spyOn(mock.api.markdown, 'render')
-    mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [{ role: 'assistant', content: value }], mode: 'plan', plan: { id: 'plan-canopy', revision: 1, status: 'review', text: value, directory: '.valley/plugins/data/assistant/plans/canopy' } })
+    mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [{ role: 'assistant', content: value }], mode: 'plan', plan: { id: 'plan-canopy', revision: 1, status: 'review', text: value, directory: '.valley/plugins/data/nausicaa.assistant/plans/canopy' } })
     dispose = register(mock.api)
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const views = new Map(vi.mocked(mock.api.registerView).mock.calls)
-    const Sidebar = views.get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
     expect(markdown).toHaveBeenCalledWith(expect.objectContaining({ value, context: {} }), expect.anything())
@@ -189,38 +223,55 @@ describe('declared Assistant view slots', () => {
     expect(dock.querySelector('.assistant-plan-review')).toBeNull()
     expect(dock.querySelector('.assistant-voice-entry')).toBeNull()
   })
-  it('opens the chat from Content Search without sending a message and releases its opener', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+  it('opens the chat of a search card, bookmark or link through the page route without sending a message', async () => {
+    const mock = createMockValleyApi()
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Rare orchid habitat.' }] })
     mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow report', createdAt: 2, updatedAt: 2, messages: [] })
     dispose = register(mock.api)
     const store = getStore(mock.api)
     const send = vi.spyOn(store, 'send')
-    const open = vi.spyOn(mock.api.workspace, 'openMainTab')
-    const card = mock.api.interop.extensions.providers(SEARCH_RESULT_ACTION_V1)[0].extension
-    expect(card).not.toHaveProperty('render')
-    expect(await card.open({ id: 'canopy' }, { newTab: true })).toBe(true)
-    expect(open).toHaveBeenCalledWith({ instanceId: 'canopy', title: 'Canopy report', newTab: true })
-    expect(store.getSnapshot().active?.id).not.toBe('canopy')
-    expect(await card.open({ id: 'canopy' }, {})).toBe(true)
-    expect(store.getSnapshot().active).toMatchObject({ id: 'canopy' })
+    expect(config.ui.searchCards).toEqual([{ cardKind: config.searchSources[0].cardKind, route: 'page', state: { chatId: { from: 'record.id' } } }])
     const surface = mock.api.interop.extensions.providers(PLUGIN_SURFACE_V1).find(({ extension }) => extension.surface === 'main_workspace')!.extension
+    await surface.restore({ chatId: 'canopy' }, undefined, { route: 'page' })
+    expect(store.getSnapshot().active).toMatchObject({ id: 'canopy' })
     await surface.restore({ chatId: 'meadow' }, undefined, { background: true })
     expect(store.getSnapshot().active).toMatchObject({ id: 'canopy' })
-    await surface.restore({ chatId: 'meadow' })
+    await surface.restore({ chatId: 'meadow' }, undefined, { route: 'page' })
     expect(store.getSnapshot().active).toMatchObject({ id: 'meadow' })
-    expect(open).toHaveBeenLastCalledWith()
+    await expect(surface.restore({ chatId: 'missing' }, undefined, { route: 'page' })).rejects.toThrow()
+    expect(store.getSnapshot().active).toMatchObject({ id: 'meadow' })
+    // The route alone brings the page to the front and keeps its chat; the "new" route starts one.
+    await surface.restore({}, undefined, { route: 'page' })
+    expect(store.getSnapshot().active).toMatchObject({ id: 'meadow' })
+    await surface.restore({}, undefined, { route: 'new' })
+    expect(store.getSnapshot().active).toMatchObject({ messages: [] })
+    expect(store.getSnapshot().active?.id).not.toBe('meadow')
     expect(send).not.toHaveBeenCalled()
-    open.mockClear()
-    expect(await card.open({ id: 'missing' }, {})).toBe(false)
-    expect(open).not.toHaveBeenCalled()
     await dispose?.()
     dispose = undefined
-    expect(mock.api.interop.extensions.providers(SEARCH_RESULT_ACTION_V1)).toEqual([])
+    expect(mock.api.interop.extensions.providers(PLUGIN_SURFACE_V1)).toEqual([])
+  })
+
+  it('starts a new chat from a pinned tab although the page tab it moves to still brings back its own chat', async () => {
+    const mock = createMockValleyApi()
+    for (const id of ['canopy', 'meadow']) mock.chatThreads.set(id, { id, title: id, createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: id }] })
+    dispose = register(mock.api)
+    const store = getStore(mock.api)
+    await store.whenReady
+    await store.openChat('meadow')
+    const focus = (instanceId?: string) => mock.emitState({ activePluginTab: { pluginId: mock.api.pluginId, ...(instanceId ? { instanceId } : {}) } })
+    focus('canopy')
+    await waitFor(() => expect(store.getSnapshot().active?.id).toBe('canopy'))
+    const surface = mock.api.interop.extensions.providers(PLUGIN_SURFACE_V1).find(({ extension }) => extension.surface === 'main_workspace')!.extension
+    focus()
+    await surface.restore({}, undefined, { route: 'new' })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    expect(store.getSnapshot().active?.id).not.toBe('meadow')
+    expect(store.getSnapshot().active?.messages).toEqual([])
   })
 
   it('renders the shared chat in the sidebar while only the main view owns navigation', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: 1, messages: [] })
     mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow report', createdAt: 2, updatedAt: 2, messages: [] })
     dispose = register(mock.api)
@@ -228,11 +279,6 @@ describe('declared Assistant view slots', () => {
     await store.whenReady
     await store.openChat('canopy')
     await store.openChat('meadow')
-    const views = new Map(vi.mocked(mock.api.registerView).mock.calls)
-    const Sidebar = views.get(config.uiSlots.right_sidebar) as React.ComponentType
-    const Main = views.get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
-    expect(Sidebar).toBeDefined()
-    expect(Main).toBeDefined()
 
     const sidebar = render(<Sidebar />)
     expect(sidebar.container.querySelector('.assistant-page-title')).toHaveTextContent('Meadow report')
@@ -254,7 +300,7 @@ describe('declared Assistant view slots', () => {
     expect(setController).toHaveBeenLastCalledWith(null)
   })
   it('saves the exact model connection and rejects a legacy harness edit', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [] })
     dispose = register(mock.api)
     await getStore(mock.api).whenReady
@@ -264,11 +310,10 @@ describe('declared Assistant view slots', () => {
   })
 
   it('greets an empty chat with one centred line and no starters', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     dispose = register(mock.api)
     const store = getStore(mock.api)
     await store.whenReady
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
     expect(view.getByRole('heading', { name: "What's on your mind today?" })).toBeInTheDocument()
@@ -277,13 +322,12 @@ describe('declared Assistant view slots', () => {
   })
 
   it('attaches uploads to the selected chat after switching conversations', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     for (const id of ['canopy', 'meadow']) mock.chatThreads.set(id, { id, title: id, createdAt: 1, updatedAt: 1, messages: [] })
     dispose = register(mock.api)
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => { await store.openChat('meadow') })
     const attachment = { kind: 'image', fileName: 'moss.png', path: 'attachments/moss.png', mime: 'image/png' }
@@ -301,7 +345,7 @@ describe('declared Assistant view slots', () => {
   })
 
   it('keeps the chosen connection when models share an id', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const result = await mock.api.assistant.getConfig()
     const configValue = result.data!
     configValue.connections = ['forest', 'meadow'].map(id => ({
@@ -314,8 +358,6 @@ describe('declared Assistant view slots', () => {
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const views = new Map(vi.mocked(mock.api.registerView).mock.calls)
-    const Sidebar = views.get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
     const openMenu = vi.spyOn(mock.api.ui, 'openMenu').mockResolvedValue(null)
@@ -333,7 +375,7 @@ describe('declared Assistant view slots', () => {
   })
 
   it('shows the context ring only for metered tokens against a known model window and has no composer microphone', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const configValue = (await mock.api.assistant.getConfig()).data!
     configValue.connections = [{
       id: 'forest', provider: 'openai', label: 'forest', providerName: 'OpenAI', providerDescription: '', providerIcon: '',
@@ -349,7 +391,6 @@ describe('declared Assistant view slots', () => {
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
     const ring = view.getByRole('button', { name: 'Context window 25% used · 50,000 of 200,000 tokens' })
@@ -370,7 +411,7 @@ describe('declared Assistant view slots', () => {
   })
 
   it('updates existing message dates when core preferences change', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     mock.emitState({ dateFormat: 'dd.mm.yyyy', timeFormat: '24h' })
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [
       { role: 'user', content: 'Describe the canopy.', ts: new Date(2025, 0, 2, 15, 4).getTime() }
@@ -379,7 +420,6 @@ describe('declared Assistant view slots', () => {
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
     expect(view.container.querySelector('time')).toHaveTextContent('02.01.2025 · 15:04')
@@ -388,13 +428,12 @@ describe('declared Assistant view slots', () => {
   })
 
   it('keeps a file drop overlay across child transitions and attaches once from the transcript', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [] })
     dispose = register(mock.api)
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
     const body = view.container.querySelector('.assistant-chat-body')!
@@ -425,7 +464,7 @@ describe('declared Assistant view slots', () => {
   })
 
   it('lets the host own transcript scrolling and requests the latest message without stealing reading position', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const NativePanel = mock.api.ui.ScrollPanel
     const panel = vi.fn((props: UiScrollPanelProps) => <NativePanel {...props} />)
     mock.api.ui.ScrollPanel = panel
@@ -434,7 +473,6 @@ describe('declared Assistant view slots', () => {
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     await act(async () => {})
     const props = () => panel.mock.calls.at(-1)![0]
@@ -452,7 +490,7 @@ describe('declared Assistant view slots', () => {
   })
 
   it('unmounts the Markdown inside folded process rows and keeps replies outside the fold', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy', createdAt: 1, updatedAt: 1, messages: [
       { role: 'user', content: 'Describe moss.', ts: 1 },
       { role: 'assistant', content: 'Inspecting the canopy.', ts: 2, continuation: { provider: 'fixture', model: 'fixture', reasoningContent: 'Moss holds **water** in its leaves.' }, toolCalls: [{ id: 'look', name: 'read', arguments: { file_path: 'moss.md' } }] },
@@ -463,7 +501,6 @@ describe('declared Assistant view slots', () => {
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const Sidebar = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.right_sidebar) as React.ComponentType
     const view = render(<Sidebar />)
     expect(view.getByText('Inspecting the canopy.')).toBeInTheDocument()
     expect(view.getByText('Moss retains water.')).toBeInTheDocument()
@@ -479,7 +516,7 @@ describe('declared Assistant view slots', () => {
   })
 
   it('renders message prose with the note reading view typography while work details stay compact', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const NativeMarkdown = mock.api.ui.MarkdownView
     const markdown = vi.fn((props: MarkdownViewProps) => <NativeMarkdown {...props} />)
     Object.assign(mock.api.ui, { MarkdownView: markdown })
@@ -495,9 +532,6 @@ describe('declared Assistant view slots', () => {
     const store = getStore(mock.api)
     await store.whenReady
     await store.openChat('canopy')
-    const views = new Map(vi.mocked(mock.api.registerView).mock.calls)
-    const Sidebar = views.get(config.uiSlots.right_sidebar) as React.ComponentType
-    const Main = views.get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
     for (const view of [render(<Sidebar />), render(<Main navigation={{ setController: vi.fn() }} />)]) {
       await act(async () => {})
       // Every reply, intermediate or final, is prose outside the fold; tool output stays an unrendered card in its group.
@@ -549,13 +583,12 @@ describe('declared Assistant view slots', () => {
   })
 
   it('switches between project navigation and searchable date groups with saved time mode', async () => {
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const now = new Date(), yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12)
     mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy report', createdAt: 1, updatedAt: now.getTime(), messages: [{ role: 'assistant', content: 'Moss stores water.' }] })
     mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow report', createdAt: 1, updatedAt: yesterday.getTime(), messages: [{ role: 'assistant', content: 'Flowers attract insects.' }] })
     dispose = register(mock.api)
     await getStore(mock.api).whenReady
-    const Panel = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.left_sidebar) as React.ComponentType
     const view = render(<Panel />)
     await act(async () => {})
     expect(view.getByRole('button', { name: 'Projects' })).toBeVisible()

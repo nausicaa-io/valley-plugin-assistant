@@ -1,11 +1,11 @@
 import { t } from './runtime'
 import { z } from 'zod'
-import { ensureMarkdownConfiguration, effectiveSettings, savedSettingsSchema, SETTINGS_NOTE, settingsSchema } from './configuration/settings'
+import { ensureMarkdownConfiguration, defaultMarkdownSettings, defaultProfileOf, effectiveSettings, SETTINGS_NOTE, settingsOf } from './configuration/settings'
 import { formatMarkdown, parseMarkdown, readInstructionNote, relativeAssistantNote, configurationPath } from './configuration/markdown'
 import { defaultPersonalitySeed } from './configuration/seeds'
 import { isBuiltInInstructionNote } from './configuration/instructions'
 import { validatedNote } from './configuration/snapshots'
-import { routingSchema, includesSchema } from './configuration/schemas'
+import { foreignKeys, includesSchema, routingSchema, savedRoutingSchema } from './configuration/schemas'
 import { normalizeCommands } from './commandConfig'
 import * as fs from './filesystem'
 import path from 'path-browserify'
@@ -114,8 +114,10 @@ export async function writeRule(realmRoot: string, name: string, content: string
   if (!isSafeName(name) || isBuiltInInstructionNote(`${name}.md`)) throw new Error(t('assistant.backend.invalidRule', { value: name }))
   await writeDocument(path.join(rulesDir(realmRoot), `${name}.md`), content, expectedRevision, api)
 }
+/** The revision a save of this rule must name; a note that is not there has one too. */
+export const ruleRevision = async (realmRoot: string, name: string, api?: ConfigurationApi): Promise<number | null> => isSafeName(name) ? (await readDocument(path.join(rulesDir(realmRoot), `${name}.md`), api)).revision : null
 
-// ── Personalities (plugins/data/assistant/personalities/<id>.md) ─────────────────────
+// ── Personalities (personalities/<id>.md in the data folder) ─────────────────────
 // Reusable profiles: name · default flag · instructions · routing.
 
 export const DEFAULT_PROFILE_ID = 'default'
@@ -123,10 +125,29 @@ export const DEFAULT_PROFILE_ID = 'default'
 function profileInstructionsPath(realmRoot: string, id: string): string {
   return path.join(personalitiesDir(realmRoot), `${id}.md`)
 }
+export const profileRevision = async (realmRoot: string, id: string, api?: ConfigurationApi): Promise<number | null> => isSafeName(id) ? (await readDocument(profileInstructionsPath(realmRoot, id), api)).revision : null
 
-export const personalitySchema = z.object({
-  schemaVersion: z.literal(1).default(1), id: z.string(), name: z.string().min(1), isDefault: z.boolean(), routing: routingSchema, includes: includesSchema
-}).strict()
+const personalityKeys = z.object({
+  schemaVersion: z.number().int().min(1).default(1), id: z.string(), name: z.string().min(1), isDefault: z.boolean(), routing: savedRoutingSchema, includes: includesSchema
+})
+export const personalitySchema = personalityKeys.passthrough()
+/**
+ * The routing a save writes. Every part whose known values are the same (the default model, the fast one, each rule) stays as
+ * the note has it, so what another version keeps in it stays; a part that was chosen anew is only what was chosen.
+ */
+function routingToSave(routing: RoutingConfig, source: string): unknown {
+  const saved = source.startsWith('---') ? parseMarkdown(source, z.object({ routing: z.unknown() }).passthrough()).metadata.routing : undefined
+  const chosen = savedRoutingSchema.parse(routingSchema.parse(routing)), before = savedRoutingSchema.safeParse(saved)
+  if (!before.success) return chosen
+  const text = saved as Record<string, unknown> & { rules: unknown[] }, same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const left = before.data.rules.map((rule, index) => ({ rule, text: text.rules[index] }))
+  const rules = chosen.rules.map(rule => { const index = left.findIndex(entry => same(entry.rule, rule)); return index < 0 ? rule : left.splice(index, 1)[0].text })
+  return {
+    ...chosen, ...foreignKeys(savedRoutingSchema, text), rules,
+    default: same(chosen.default, before.data.default) ? text.default : chosen.default,
+    ...(chosen.fast ? { fast: same(chosen.fast, before.data.fast) ? text.fast : chosen.fast } : {})
+  }
+}
 
 export async function readPersonality(realmRoot: string, id: string, api?: ConfigurationApi): Promise<AiPersonality | null> {
   if (!isSafeName(id)) return null
@@ -142,7 +163,8 @@ export async function readPersonality(realmRoot: string, id: string, api?: Confi
   const note = api ? parseMarkdown(source!, personalitySchema, file) : await validatedNote(realmRoot, file, source!, personalitySchema, metadata => { if (metadata.id !== id) throw new Error(`${file}: personality ID cannot change`) })
   if (note.metadata.id !== id) throw new Error(`${file}: personality ID cannot change`)
   const relative = path.relative(realmRoot, file)
-  return { ...note.metadata, configurationRevision: document.revision, instructions: note.body, instructionsPath: relative, routingPath: relative }
+  // The answer has the form the commands declare (version 1), whatever version wrote the note.
+  return { ...personalityKeys.parse({ ...note.metadata, schemaVersion: 1 }), configurationRevision: document.revision, instructions: note.body, instructionsPath: relative, routingPath: relative }
 }
 
 export async function listPersonalities(realmRoot: string, api?: ConfigurationApi): Promise<AiPersonality[]> {
@@ -178,13 +200,14 @@ export async function savePersonality(realmRoot: string, p: AiPersonality, api?:
   const notes = await Promise.all(profiles.map(async profile => {
     requireRevision(profile.configurationRevision)
     const file = profileInstructionsPath(realmRoot, profile.id), document = await readDocument(file, api)
-    const includes = document.content.startsWith('---') ? parseMarkdown(document.content, personalitySchema, file).metadata.includes : []
-    return { file, content: formatMarkdown(personalitySchema.parse({ schemaVersion: 1, id: profile.id, name: profile.name, isDefault: profile.isDefault, routing: profile.routing, includes }), profile.instructions), expectedRevision: profile.configurationRevision }
+    const saved = document.content.startsWith('---') ? parseMarkdown(document.content, personalitySchema, file).metadata : undefined
+    const metadata = personalitySchema.parse({ schemaVersion: saved?.schemaVersion ?? 1, id: profile.id, name: profile.name, isDefault: profile.isDefault, routing: profile.routing, includes: saved?.includes ?? [], ...foreignKeys(personalityKeys, saved ?? {}) })
+    return { file, content: formatMarkdown({ ...metadata, routing: routingToSave(profile.routing, document.content) }, profile.instructions), expectedRevision: profile.configurationRevision }
   }))
   if (promoting) {
     const expectedRevision = p.configurationRevisions?.[SETTINGS_NOTE]; requireRevision(expectedRevision)
     const file = configurationPath(realmRoot, SETTINGS_NOTE), document = await readDocument(file, api)
-    const note = document.content ? parseMarkdown(document.content, savedSettingsSchema, file) : { metadata: savedSettingsSchema.parse({}), body: '# Assistant settings' }
+    const note = document.content ? parseMarkdown(document.content, z.object({}).passthrough(), file) : { metadata: defaultMarkdownSettings, body: '# Assistant settings' }
     notes.push({ file, content: formatMarkdown({ ...note.metadata, defaultProfileId: p.id }, note.body), expectedRevision })
   }
   await writeDocuments(notes, api)
@@ -196,13 +219,24 @@ export async function deletePersonality(realmRoot: string, id: string, expectedR
   await writeDocument(profileInstructionsPath(realmRoot, id), null, expectedRevision, api)
 }
 
-// ── Custom slash commands (plugins/data/assistant/commands/<name>.md) ───────
+// ── Custom slash commands (commands/<name>.md in the data folder) ───────
 // One note per command, named by its file: frontmatter `description` and `arguments` (the menu's hint), optional
 // `includes`; the body is the prompt. `commands.md` is no longer read (20 Nov). Narrowed by per-connection and per-chat
 // command lists at dispatch time.
 
 const COMMAND_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
-export const commandNoteSchema = z.object({ name: z.string().optional(), description: z.string().optional(), arguments: z.string().max(80).optional(), includes: includesSchema }).strict()
+const commandKeys = z.object({ name: z.string().optional(), description: z.string().optional(), arguments: z.string().max(80).optional(), includes: includesSchema })
+export const commandNoteSchema = commandKeys.passthrough()
+
+async function compiledCommand(realmRoot: string, name: string, source: string, api?: ConfigurationApi): Promise<CustomCommand> {
+  const { compileInstructionRoots } = await import('./configuration/instructions')
+  const relative = `commands/${name}.md`, file = configurationPath(realmRoot, relative), note = parseMarkdown(source, commandNoteSchema, file)
+  if (note.metadata.name !== undefined && note.metadata.name !== name) throw new Error(`${file}: the name in the frontmatter must match the file name`)
+  if (!note.body.trim()) throw new Error(`${file}: the command has no prompt`)
+  const reference = relativeAssistantNote(relative)
+  const prompt = note.metadata.includes.length ? (await compileInstructionRoots([reference], target => target === reference ? Promise.resolve(source) : readInstructionNote(realmRoot, target, api))).text : note.body.trim()
+  return { name, ...(note.metadata.description ? { description: note.metadata.description.trim() } : {}), ...(note.metadata.arguments?.trim() ? { argument: note.metadata.arguments.trim() } : {}), prompt }
+}
 
 async function commandNames(realmRoot: string, api?: ConfigurationApi): Promise<string[]> {
   try {
@@ -218,7 +252,6 @@ export async function readCommands(realmRoot: string, api?: ConfigurationApi): P
 }
 
 export async function readCommandsSnapshot(realmRoot: string, api?: ConfigurationApi): Promise<{ commands: CustomCommand[]; configurationRevisions: Record<string, number> }> {
-  const { compileInstructionRoots } = await import('./configuration/instructions')
   const { reportConfigurationError, clearConfigurationError } = await import('./configuration/settings')
   const configurationRevisions: Record<string, number> = {}, commands: CustomCommand[] = []
   for (const name of await commandNames(realmRoot, api)) {
@@ -226,12 +259,7 @@ export async function readCommandsSnapshot(realmRoot: string, api?: Configuratio
     configurationRevisions[relative] = document.revision
     if (!document.content) continue
     try {
-      const note = parseMarkdown(document.content, commandNoteSchema, file)
-      if (note.metadata.name !== undefined && note.metadata.name !== name) throw new Error(`${file}: the name in the frontmatter must match the file name`)
-      if (!note.body.trim()) throw new Error(`${file}: the command has no prompt`)
-      const reference = relativeAssistantNote(relative), source = document.content
-      const prompt = note.metadata.includes.length ? (await compileInstructionRoots([reference], target => target === reference ? Promise.resolve(source) : readInstructionNote(realmRoot, target, api))).text : note.body.trim()
-      commands.push({ name, ...(note.metadata.description ? { description: note.metadata.description.trim() } : {}), ...(note.metadata.arguments?.trim() ? { argument: note.metadata.arguments.trim() } : {}), prompt })
+      commands.push(await compiledCommand(realmRoot, name, document.content, api))
       clearConfigurationError(file)
     } catch (error) { reportConfigurationError(file, error, false, api ?? backendApi()) }
   }
@@ -255,13 +283,16 @@ export async function saveCommands(realmRoot: string, commands: CustomCommand[],
       const relative = `commands/${command.name}.md`, file = configurationPath(realmRoot, relative), document = await readDocument(file, api)
       const expectedRevision = expectedRevisions?.[relative] ?? (!document.content ? document.revision : undefined)
       requireRevision(expectedRevision)
-      const includes = document.content ? parseMarkdown(document.content, commandNoteSchema, file).metadata.includes : []
+      const saved = document.content ? parseMarkdown(document.content, commandNoteSchema, file).metadata : undefined
       // Assistant 2.x reads the same notes and refuses one without its name.
-      notes.push({ file, content: formatMarkdown({ name: command.name, description: command.description, arguments: command.argument, includes }, command.prompt), expectedRevision })
+      notes.push({ file, content: formatMarkdown({ name: command.name, description: command.description, arguments: command.argument, includes: saved?.includes ?? [], ...foreignKeys(commandKeys, saved ?? {}) }, command.prompt), expectedRevision })
     }
     for (const name of present.filter(name => !clean.some(command => command.name === name))) {
-      const relative = `commands/${name}.md`, expectedRevision = expectedRevisions?.[relative]; requireRevision(expectedRevision)
-      notes.push({ file: configurationPath(realmRoot, relative), content: null, expectedRevision })
+      const relative = `commands/${name}.md`, file = configurationPath(realmRoot, relative), expectedRevision = expectedRevisions?.[relative]; requireRevision(expectedRevision)
+      // A note this version cannot read was never in the list the caller saw, so its absence is no wish to remove it.
+      const source = (await readDocument(file, api)).content
+      if (source && !await compiledCommand(realmRoot, name, source, api).then(() => true, () => false)) continue
+      notes.push({ file, content: null, expectedRevision })
     }
     await writeDocuments(notes, api)
   })
@@ -271,8 +302,8 @@ export async function saveCommands(realmRoot: string, commands: CustomCommand[],
 
 export async function readConfig(realmRoot: string, api?: ConfigurationApi): Promise<AssistantConfig> {
   if (!api) await ensureScaffold(realmRoot)
-  const settings = api ? await readDocument(configurationPath(realmRoot, SETTINGS_NOTE), api).then(document => document.content ? parseMarkdown(document.content, settingsSchema, SETTINGS_NOTE).metadata : settingsSchema.parse({})) : await effectiveSettings(realmRoot)
-  const profile = await readPersonality(realmRoot, settings.defaultProfileId || DEFAULT_PROFILE_ID, api)
+  const settings = api ? await readDocument(configurationPath(realmRoot, SETTINGS_NOTE), api).then(document => document.content ? settingsOf(realmRoot, document.content, api).then(note => ({ ...note.values, refused: note.refused })) : defaultMarkdownSettings) : await effectiveSettings(realmRoot)
+  const profile = await readPersonality(realmRoot, defaultProfileOf(settings), api)
   const [instructions, rules, routing, guard, connections] = await Promise.all([
     Promise.resolve(profile?.instructions ?? DEFAULT_INSTRUCTIONS),
     readRules(realmRoot, api),
@@ -287,7 +318,6 @@ export async function readConfig(realmRoot: string, api?: ConfigurationApi): Pro
 
 export async function saveInstructions(realmRoot: string, content: string, expectedRevision: number, api?: ConfigurationApi): Promise<void> {
   requireRevision(expectedRevision)
-  const settings = await effectiveSettings(realmRoot, api)
-  const profile = await readPersonality(realmRoot, settings.defaultProfileId || DEFAULT_PROFILE_ID, api)
+  const profile = await readPersonality(realmRoot, defaultProfileOf(await effectiveSettings(realmRoot, api)), api)
   if (profile) await savePersonality(realmRoot, { ...profile, instructions: content, configurationRevision: expectedRevision }, api)
 }

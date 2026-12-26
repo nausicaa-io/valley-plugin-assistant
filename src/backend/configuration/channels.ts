@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { backendApi } from '../runtime'
 import { writeSnapshot, configurationPath, formatMarkdown, parseMarkdown, readOptional, relativeAssistantNote } from './markdown'
-import { commandSchema, includesSchema, routingSchema } from './schemas'
+import { commandSchema, foreignKeys, includesSchema, routingSchema } from './schemas'
 import { clearConfigurationError, reportConfigurationError } from './settings'
 import { readDocument, requireRevision, writeDocuments, type ConfigurationApi } from './documents'
 
@@ -14,9 +14,7 @@ export const channelSchema = z.object({
   webhookPort: z.number().int().min(1).max(65535).optional(), publicCallbackUrl: z.string().url().optional(),
   includes: includesSchema,
 })
-/** Keys of a connection note this version does not know (an older or newer version's): never read, kept by every save. */
-const foreignKeys = (metadata: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(metadata).filter(([key]) => !Object.hasOwn(channelSchema.shape, key)))
-const indexSchema = z.object({ connections: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)).max(100) }).strict()
+const indexKeys = z.object({ connections: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)).max(100) }), indexSchema = indexKeys.passthrough()
 type StoredChannel = z.infer<typeof channelSchema> & { guard?: unknown }
 
 export function channelConfigurationNote(id: string): string {
@@ -30,6 +28,9 @@ const observed = new WeakMap<object, Record<string, number>>()
 export const CHANNEL_INDEX = 'channels/index.md'
 const indexPath = CHANNEL_INDEX
 const policiesPath = 'channels/policies.json'
+/** The Guard layers by connection, or null without a file. Every list of connections is written with one: a list without it lost its layers. */
+const savedPolicies = (source: string): Record<string, unknown> | null => source ? z.record(z.unknown()).parse(JSON.parse(source)) : null
+export const LAYERS_MISSING = `The Guard layers of the connections are missing (${relativeAssistantNote(policiesPath)}). Restore the file, or write {} into it if no connection had limits of its own.`
 export function channelConfigurationRevisions(record: object): Record<string, number> {
   const revisions = observed.get(record)
   if (!revisions) throw new Error('Read the channel configuration before changing it')
@@ -40,8 +41,11 @@ export async function writeChannelConfigurations<T extends Record<string, object
   const ids = Object.keys(record)
   indexSchema.parse({ connections: ids })
   const indexFile = configurationPath(root, indexPath), index = await readDocument(indexFile, api)
-  const priorIds = index.content ? parseMarkdown(index.content, indexSchema, indexFile).metadata.connections : []
-  const policies: Record<string, unknown> = {}
+  const listed = index.content ? parseMarkdown(index.content, indexSchema, indexFile).metadata : undefined, priorIds = listed?.connections ?? []
+  const saved = savedPolicies((await readDocument(configurationPath(root, policiesPath), api)).content)
+  if (!saved && priorIds.length) throw new Error(LAYERS_MISSING)
+  // A connection taken out of the list by hand keeps its Guard layers beside its note: put back, it runs under them again.
+  const policies: Record<string, unknown> = Object.fromEntries(Object.entries(saved ?? {}).filter(([id]) => !priorIds.includes(id)))
   const notes: Array<{ file: string; content: string; expectedRevision: number }> = []
   for (const [id, value] of Object.entries(record)) {
     const { guard, ...configuration } = value as StoredChannel
@@ -50,7 +54,7 @@ export async function writeChannelConfigurations<T extends Record<string, object
     const expectedRevision = expectedRevisions?.[relative] ?? (!priorIds.includes(id) && !existing.content ? existing.revision : undefined)
     requireRevision(expectedRevision)
     const prior = existing.content ? parseMarkdown(existing.content, channelSchema.passthrough(), file) : null
-    const metadata = { ...channelSchema.strict().parse({ ...configuration, includes: prior?.metadata.includes ?? [] }), ...foreignKeys(prior?.metadata ?? {}) }
+    const metadata = { ...channelSchema.strict().parse({ ...configuration, includes: prior?.metadata.includes ?? [] }), ...foreignKeys(channelSchema, prior?.metadata ?? {}) }
     const body = prior?.body ?? `# ${metadata.name}\n\nConnection configuration and additional instructions. Credentials and Guard policy are managed by core services. Edit includes to link additional instruction notes.`
     notes.push({ file, content: formatMarkdown(metadata, body), expectedRevision })
     if (guard !== undefined) policies[id] = guard
@@ -63,7 +67,7 @@ export async function writeChannelConfigurations<T extends Record<string, object
   const indexRevision = expectedRevisions?.[indexPath], policyRevision = expectedRevisions?.[policiesPath]
   requireRevision(indexRevision); requireRevision(policyRevision)
   const body = index.content ? parseMarkdown(index.content, indexSchema, indexFile).body : '# Connections\n\nEach connection is configured in its linked Markdown note. Removing an ID here disables it; retained notes preserve recovery data.'
-  notes.push({ file: configurationPath(root, policiesPath), content: JSON.stringify(policies, null, 2) + '\n', expectedRevision: policyRevision }, { file: indexFile, content: formatMarkdown({ connections: ids }, body), expectedRevision: indexRevision })
+  notes.push({ file: configurationPath(root, policiesPath), content: JSON.stringify(policies, null, 2) + '\n', expectedRevision: policyRevision }, { file: indexFile, content: formatMarkdown({ connections: ids, ...foreignKeys(indexKeys, listed ?? {}) }, body), expectedRevision: indexRevision })
   await writeDocuments(notes, api)
   ;(api ?? backendApi()).rpc.emit('configuration.changed', { path: relativeAssistantNote(indexPath) })
 }
@@ -81,10 +85,10 @@ export async function readChannelConfigurations<T extends Record<string, object>
   }
   const revisions: Record<string, number> = { [indexPath]: indexDocument.revision, [policiesPath]: policyDocument.revision }
   const cacheFile = configurationPath(root, 'state/channels.last-valid.json')
-  const policySource = policyDocument.content
-  const policies = policySource ? z.record(z.unknown()).parse(JSON.parse(policySource)) : {}
+  const layers = savedPolicies(policyDocument.content), policies = layers ?? {}
   try {
     const index = parseMarkdown(indexDocument.content, indexSchema, indexFile).metadata
+    if (!layers && index.connections.length) throw new Error(LAYERS_MISSING)
     const result: Record<string, object> = {}
     for (const id of index.connections) {
       const relative = channelConfigurationNote(id), file = configurationPath(root, relative), document = await readDocument(file, api), source = document.content
@@ -99,7 +103,8 @@ export async function readChannelConfigurations<T extends Record<string, object>
     return result as T
   } catch (error) {
     if (api) throw error
-    const source = await readOptional(cacheFile)
+    // The last valid connections never stand in for lost layers: they would run without them.
+    const source = layers ? await readOptional(cacheFile) : null
     let retained: T | undefined
     if (source) {
       try {

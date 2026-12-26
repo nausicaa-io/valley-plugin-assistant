@@ -15,11 +15,7 @@ describe('attachment folder declaration', () => {
     expect(field?.section).toBe('chat')
   })
 
-  it('keeps the override empty and resolves a separate internal destination', () => {
-    const source = readFileSync(join(root, 'src', 'Page.tsx'), 'utf8')
-    const declared = /export const DEFAULT_ATTACH_INBOX = '([^']+)'/.exec(source)?.[1]
-    expect(declared).toBeTruthy()
+  it('keeps the override empty, so files stay with their conversation', () => {
     expect(field?.default).toBe('')
-    expect(declared).toBe('.valley/plugins/data/assistant/attachment')
   })
 })

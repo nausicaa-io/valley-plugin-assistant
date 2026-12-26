@@ -42,6 +42,10 @@ let unpinned: { remember(id: string): void } | null = null
 /** The unpinned tab, restored in the background while a pinned tab is focused, keeps this chat for when it is focused. */
 export function rememberUnpinnedChat(id: string): void { unpinned?.remember(id) }
 
+let switching: Promise<void> = Promise.resolve()
+/** Resolves once the chat of the tab that was focused last is shown, so a route opened in that tab is not covered by it. */
+export const tabChatSettled = (): Promise<void> => switching
+
 export function registerAssistantTabs(pluginApi: ValleyPluginApi, store: Store): () => void {
   let unpinnedChat = store.getSnapshot().active?.id
   let shown = unpinnedChat
@@ -54,7 +58,7 @@ export function registerAssistantTabs(pluginApi: ValleyPluginApi, store: Store):
     const target = active.instanceId || unpinnedChat
     if (!target || target === store.getSnapshot().active?.id) return
     syncing = target
-    void store.whenReady.then(() => store.openChat(target, false)).catch(() => undefined)
+    switching = store.whenReady.then(() => store.openChat(target, false)).then(() => undefined, () => undefined)
   }
   const offStore = store.subscribe(() => {
     const id = store.getSnapshot().active?.id

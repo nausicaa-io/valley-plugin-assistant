@@ -1,9 +1,13 @@
 {
-  "apiVersion": 5,
-  "id": "assistant",
+  "apiVersion": 6,
+  "id": "nausicaa.assistant",
+  "publisher": "nausicaa",
+  "replaces": [
+    "assistant"
+  ],
   "name": "Assistant",
-  "version": "2.2.0",
-  "description": "Multi-provider agentic AI chat that can answer and act in the app: connect Anthropic, OpenAI, Gemini, DeepSeek, Kimi and local Ollama, orchestrate which model handles what, and reach it over Telegram and WhatsApp. Conducted by you via .valley/assistant.",
+  "version": "3.0.0",
+  "description": "Multi-provider agentic AI chat that can answer and act in the app: connect Anthropic, OpenAI, Gemini, DeepSeek, Kimi and local Ollama, orchestrate which model handles what, and reach it over Telegram and WhatsApp. Conducted by you via .valley/plugins/data/nausicaa.assistant.",
   "author": [
     "nausicaa"
   ],
@@ -12,6 +16,6 @@
   ],
   "license": "Apache-2.0",
   "minAppVersion": "1.0.0",
-  "isDesktopOnly": true,
-  "enabled": true
+  "enabled": true,
+  "sdk": "^9.1.0"
 }

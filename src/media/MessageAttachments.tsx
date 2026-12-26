@@ -1,4 +1,5 @@
 import { assetUrlForRelPath } from '@valley/plugin-sdk/fileTypes'
+import { ASSISTANT_DATA, PLUGIN_ID } from '../identity'
 import type { AiMessage } from '../types'
 import { React, api } from '../runtime'
 import { uiText } from '../localization'
@@ -19,7 +20,7 @@ export function attachmentPreview(file: AttachmentFile): 'image' | 'audio' | 'vi
   return 'file'
 }
 export function safeAttachmentPath(value: string): boolean {
-  return Boolean(value && !value.startsWith('/') && !value.includes('\\') && !/[\u0000-\u001f?#]/.test(value) && !/^[a-z][a-z0-9+.-]*:/i.test(value) && !value.split('/').some(part => part === '..' || part === '.') && (!value.startsWith('.valley/') || value.startsWith('.valley/plugins/data/assistant/')))
+  return Boolean(value && !value.startsWith('/') && !value.includes('\\') && !/[\u0000-\u001f?#]/.test(value) && !/^[a-z][a-z0-9+.-]*:/i.test(value) && !value.split('/').some(part => part === '..' || part === '.') && (!value.startsWith('.valley/') || value.startsWith(`${ASSISTANT_DATA}/`)))
 }
 const label = (key: string) => uiText(`assistant.media.${key}`)
 const Button: typeof api.ui.settings.Button = props => React.createElement(api.ui.settings.Button, props)
@@ -50,7 +51,7 @@ function AttachmentMedia({ file, kind, onError }: { file: AttachmentFile; kind: 
         setSnapshot(next)
         if (next.state.status === 'error') error.current()
       })
-      const next = await value.load({ key: `attachment:${file.path}`, providerId: 'assistant', sourceId: file.path, path: file.path,
+      const next = await value.load({ key: `attachment:${file.path}`, providerId: PLUGIN_ID, sourceId: file.path, path: file.path,
         kind, title: file.fileName, artists: [], feat: [] }, { autoplay: false, position: 0 })
       if (!alive) return
       setSnapshot(next)

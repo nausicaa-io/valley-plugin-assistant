@@ -3,6 +3,7 @@ import type { ProjectRoot } from '@valley/plugin-sdk/pluginExecution'
 import { api, React } from './runtime'
 import { LuSettings } from './settingsIcons'
 import { uiText } from './localization'
+import { PLUGIN_ID } from './identity'
 import { Folder, FolderOpen, FolderPlus, Plus, X, ChevronRight, Compose, More, Pencil, Trash } from './icons'
 import { opensInNewTab } from './tabs'
 
@@ -16,7 +17,7 @@ export const projectSelection = {
 }
 export function openProjectSettings(id: string): void {
   projectSelection.select(id)
-  api.workspace.openSettings('plugin:assistant#projects')
+  api.workspace.openSettings(`plugin:${PLUGIN_ID}#projects`)
 }
 const request = <T,>(method: string, payload?: unknown): Promise<T> => api.backend.call<T>('projects.request', { method, payload })
 /** Edit project: name and source folders. Removals and the name apply on Save; a folder added here is revoked again on Cancel. */

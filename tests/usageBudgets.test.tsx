@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MainWorkspaceViewProps } from '@valley/plugin-sdk'
 import { createMockValleyApi } from './mock'
 import { memoryStore } from './memoryFiles'
-import config from '../config.json'
-import { register } from '../src/index'
+import { PageView, register } from '../src/index'
 import { getStore } from '../src/store'
 import { setAssistantWorkspaceView } from '../src/workspaceView'
 import { budgetHold, keepUsage, recordRequest, usageBudgetHandlers, type AssistantUsageSummary } from '../src/backend/usageBudgets'
@@ -168,12 +167,12 @@ describe('usage and budgets from the chats\' own trajectory files', () => {
   it('shows a recorded turn in the budget view', async () => {
     const test = await fixture()
     await test.record(model('moss', 'r1', 1200, 80))
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const original = mock.api.backend.call
     mock.api.backend.call = vi.fn(async (method: string, payload: unknown) => test.handlers[method] ? test.handlers[method](payload) : original(method, payload)) as typeof mock.api.backend.call
     dispose = register(mock.api)
     await getStore(mock.api).whenReady
-    const Page = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
+    const Page = PageView as React.ComponentType<MainWorkspaceViewProps>
     const view = render(<Page navigation={{ setController: vi.fn() }} />)
     act(() => setAssistantWorkspaceView('budget'))
     await waitFor(() => expect(view.container.querySelector('.assistant-ws-mono')).toHaveTextContent('1.3K tok'))
@@ -185,12 +184,12 @@ describe('usage and budgets from the chats\' own trajectory files', () => {
   it('marks a model whose tokens are estimated in the usage view', async () => {
     const test = await fixture()
     await test.record({ ...model('moss', 'r1', 0, 0), estimated: { input: 900, output: 60 } })
-    const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+    const mock = createMockValleyApi()
     const original = mock.api.backend.call
     mock.api.backend.call = vi.fn(async (method: string, payload: unknown) => test.handlers[method] ? test.handlers[method](payload) : original(method, payload)) as typeof mock.api.backend.call
     dispose = register(mock.api)
     await getStore(mock.api).whenReady
-    const Page = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
+    const Page = PageView as React.ComponentType<MainWorkspaceViewProps>
     const view = render(<Page navigation={{ setController: vi.fn() }} />)
     act(() => setAssistantWorkspaceView('usage'))
     await waitFor(() => expect(view.container.querySelector('.assistant-ws-table-row .assistant-ws-row-sub')).toHaveTextContent('anthropic · 1 calls · tokens partly estimated'))

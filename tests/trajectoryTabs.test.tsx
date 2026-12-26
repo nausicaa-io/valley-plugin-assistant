@@ -3,8 +3,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import type { MainWorkspaceViewProps } from '@valley/plugin-sdk'
 import { createMockValleyApi } from './mock'
-import config from '../config.json'
-import { register } from '../src/index'
+import { PageView, register } from '../src/index'
 import { getStore } from '../src/store'
 import { composerHint } from '../src/Page'
 import type { ConversationStatistics, TrajectoryRecord } from '../src/trajectory/types'
@@ -20,7 +19,7 @@ const records: TrajectoryRecord[] = [
 const stats: ConversationStatistics = { turns: 1, steps: 1, inputTokens: 1200, outputTokens: 80, totalTokens: 1280, tokensPerSecond: 40, turnUsage: [{ turnId: 'run-1', userMessageId: 'u1', steps: 1, inputTokens: 1200, outputTokens: 80, totalTokens: 1280 }], messageUsage: { u1: 1280 } }
 
 async function mount(ui: Record<string, unknown> = {}) {
-  const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+  const mock = createMockValleyApi()
   Object.assign(mock.api.ui, ui)
   mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow notes', createdAt: 1, updatedAt: 1, messages: [{ id: 'u1', role: 'user', content: 'List the meadow grasses', ts: 1 }, { id: 'a1', role: 'assistant', content: 'Meadow grasses listed.', ts: 2 }] })
   const original = mock.api.backend.call
@@ -32,12 +31,15 @@ async function mount(ui: Record<string, unknown> = {}) {
   const store = getStore(mock.api)
   await store.whenReady
   await store.openChat('meadow')
-  const Page = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
+  const Page = PageView as React.ComponentType<MainWorkspaceViewProps>
   return { store, Page, call }
 }
 
 it('switches between Chat and Trajectory, unmounting the message list and keeping the composer', async () => {
   const { Page, call } = await mount()
+  // The published facts of the Properties panel read the statistics once, whether the page is open or not.
+  await waitFor(() => expect(call.mock.calls.filter(([method]) => method === 'trajectory.stats')).toHaveLength(1))
+  call.mockClear()
   const view = render(<Page navigation={{ setController: vi.fn() }} />)
   expect(await view.findByText('Meadow grasses listed.')).toBeVisible()
   const tabs = view.getAllByRole('tab')
