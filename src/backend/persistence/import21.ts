@@ -59,6 +59,8 @@ export interface ImportLedger {
   failed: Record<string, string>
   /** What a person may want to know: content that was not valid, copies that differed, names that changed. */
   log: string[]
+  /** Only from the start that found them, never saved: the old notes left out because this version's own was changed already. */
+  kept?: string[]
 }
 
 /** Where the ledger is, below the data folder. */
@@ -113,6 +115,7 @@ class Import {
   private readonly attachments = new Map<string, OldAttachment>()
   /** Telegram and WhatsApp conversations with a chat that failed: no older one may take their id meanwhile. */
   private readonly held = new Set<string>()
+  private readonly kept: string[] = []
 
   constructor(private readonly api: OwnerApi, private readonly root: string, private readonly store: ChatStore, private readonly prior: ImportLedger | null) {
     this.files = store.files; this.base = store.base
@@ -128,7 +131,7 @@ class Import {
     await this.part('inbound_receipts', () => this.receipts())
     this.ledger.sessions = sessions
     if (JSON.stringify(this.ledger) !== JSON.stringify(this.prior)) await this.files.write(`${this.base}/${LEDGER}`, JSON.stringify(this.ledger, null, 2))
-    return this.ledger
+    return this.kept.length ? { ...this.ledger, kept: this.kept } : this.ledger
   }
 
   private note(message: string): void { if (!this.ledger.log.includes(message)) this.ledger.log.push(message) }
@@ -143,6 +146,12 @@ class Import {
     if (current.content && current.content !== seed) return false
     await writeDocument(file, content, current.revision, this.api)
     return true
+  }
+  /** As `place`, for a note a person may have changed here before the old one could be copied: theirs stays, and they are told. */
+  private async replace(old: string, name: string, content: string, seed?: string): Promise<void> {
+    if (await this.place(name, content, seed) || await this.read(name) === content) return
+    this.note(`${old} was not taken over: ${name} was already changed here.`)
+    this.kept.push(old)
   }
   private async rows<T extends DatasetRecord>(name: string, where: DatasetWhere = {}, select?: string[]): Promise<T[]> {
     const rows: T[] = []
@@ -170,8 +179,7 @@ class Import {
     const { schemaVersion: _version, ...values } = metadata
     const { value, dropped } = accepted(savedSettingsSchema, values)
     for (const key of dropped) this.note(`settings.md: the value of ${key} is not valid here and was left at its default.`)
-    const content = formatMarkdown(value, body || '# Assistant settings')
-    if (!await this.place(SETTINGS_NOTE, content, settingsSeed(this.api)) && await this.read(SETTINGS_NOTE) !== content) this.note(`settings.md was not taken over: ${SETTINGS_NOTE} was already changed here.`)
+    await this.replace('settings.md', SETTINGS_NOTE, formatMarkdown(value, body || '# Assistant settings'), settingsSeed(this.api))
   }
 
   /** `rules/*.md` applied to every conversation; here such a note is a drop-in note in `instructions/`. */
@@ -201,7 +209,7 @@ class Import {
           const routing = routingSchema.safeParse(parseJson(await this.read(`${folder}/routing.json`)))
           content = formatMarkdown({ schemaVersion: 1, id, name: profile?.name || (id === DEFAULT_PROFILE_ID ? 'Default' : id), isDefault: profile?.isDefault ?? id === DEFAULT_PROFILE_ID, routing: routing.success ? routing.data : DEFAULT_ROUTING, includes: [] }, content)
         }
-        await this.place(`${folder}.md`, content, id === DEFAULT_PROFILE_ID ? defaultPersonalityNote() : undefined)
+        await this.replace(`${folder}/instructions.md`, `${folder}.md`, content, id === DEFAULT_PROFILE_ID ? defaultPersonalityNote() : undefined)
       })
     }
   }

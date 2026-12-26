@@ -64,10 +64,17 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   const PENDING_LIMIT = 64, TURN_RESERVE = 8
   // A failed start names its step and reaches the user as one plain message (the host drops backend logs); every request then gets the same message.
   // What Assistant 2.x left is copied before anything here cleans up, seeds a note or lists a chat.
-  let step = 'importing the chats of Assistant 2'
+  let step = 'importing the chats of Assistant 2', holdChannels = false
   const ready = import21(api).then(ledger => {
-    const failed = Object.keys(ledger?.failed ?? {}).length
-    if (failed) api.rpc.emit('backendError', t('assistant.backend.importIncomplete', { value: failed, file: `${ASSISTANT_DATA}/${LEDGER}` }))
+    const failed = ledger?.failed ?? {}, notice: string[] = []
+    if (Object.keys(failed).length) notice.push(t('assistant.backend.importIncomplete', { value: Object.keys(failed).length, file: `${ASSISTANT_DATA}/${LEDGER}` }))
+    if (ledger?.kept?.length) notice.push(t('assistant.backend.importKept', { value: ledger.kept.join(', ') }))
+    // Without the receipts of 2.x a message it answered already, delivered again, would be answered a second time.
+    const held = 'inbound_receipts' in failed || LEDGER in failed ? t('assistant.backend.importChannelsHeld') : undefined
+    channelManager.hold(held)
+    if (held) notice.push(held)
+    if (notice.length) api.rpc.emit('backendError', notice.join(' '))
+    holdChannels = Boolean(held)
     step = 'resuming cleanup'
     return Promise.all([resumeAttachmentCleanup(), resumeProjectCleanup()])
   }).then(() => { step = 'indexing chats'; return rebuildChatSearch(REALM_ROOT) }).then(() => { step = 'reading settings'; return readConfig(REALM_ROOT) }).then(() => { step = 'restoring conversations'; return runtime.restore() })
@@ -88,7 +95,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     return task
   }
   const offChannelKeepAlive = channelManager.onEnabledChange(count => { enabledChannels = count; syncKeepAlive() })
-  const startup = ready.then(() => { if (active) return channelManager.ensureStarted(REALM_ROOT).then(() => channelManager.recoverInbound()) }, () => undefined).catch((error) => { if (active) api.rpc.emit('backendError', String(error)) })
+  const startup = ready.then(() => { if (active && !holdChannels) return channelManager.ensureStarted(REALM_ROOT).then(() => channelManager.recoverInbound()) }, () => undefined).catch((error) => { if (active) api.rpc.emit('backendError', String(error)) })
   // Channel logs keep only the latest line of each record and seven days of receipts; a failed pass is repeated at the next start.
   const compaction = ready.then(async () => { const store = channelStore(); for (const channelId of await store.channels()) if (active) await store.compact(channelId) }, () => undefined).catch(error => console.warn('[assistant] channel log compaction stopped', error instanceof Error ? error.message : String(error)))
   const sessionInput = z.object({ conversationId: z.string().min(1).max(256) })

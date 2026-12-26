@@ -129,6 +129,19 @@ describe('channel manager (multi-instance, pluggable)', () => {
     } finally { credential.mockRestore(); finish?.('opaque-old'); await starting }
   })
 
+  it('starts no connection while held, whoever asks, and names the reason', async () => {
+    const id = await channelManager.add(root, 'fake', 'Forest', await revisions())
+    await setSecret(root, channelKey(id), 'TOK', [{ host: 'api.telegram.org', port: 443, security: 'tls' }])
+    channelManager.hold('Wait for the next start')
+    try {
+      await channelManager.start(root, id, await revisions())
+      await channelManager.refresh(root, id)
+      // Listing the connections (the Settings page) starts what is enabled.
+      expect((await channelManager.list(root)).find(channel => channel.id === id)).toMatchObject({ running: false, error: 'Wait for the next start' })
+    } finally { channelManager.hold() }
+    expect((await channelManager.list(root)).find(channel => channel.id === id)).toMatchObject({ running: true })
+  })
+
   it('reports the number of enabled channels after every configuration read and write, for the backend keep-alive (GODS G6)', async () => {
     const counts: number[] = []
     const off = channelManager.onEnabledChange(count => counts.push(count))

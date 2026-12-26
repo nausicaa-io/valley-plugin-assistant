@@ -10,6 +10,7 @@ import { getCredential, channelKey, setSecret, hasSecret } from '../src/backend/
 import { register } from '../src/backend/index'
 import { AssistantRuntime } from '../src/backend/engine/service'
 import type { CoordinatorPorts } from '../src/backend/engine/coordinator'
+import { channelManager } from '../src/backend/channels/manager'
 import { dispatchTelegram } from '../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../src/backend/channels/adapters/whatsapp'
 import { activityRequest, appendActivity } from '../src/backend/activity'
@@ -586,9 +587,42 @@ describe('Assistant package persistence', () => {
       const listChats = rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]
       await listChats({})
       const messages = rpc.emit.mock.calls.filter(([name]) => name === 'backendError').map(([, value]) => value)
-      expect(messages).toEqual([`Some chats or settings of Assistant 2 could not be copied (1). Your old files are unchanged, and the Assistant tries again at the next start. The reasons are in ${data}/state/import-2x.json.`])
+      expect(messages).toEqual([`Some chats, files or settings of Assistant 2 could not be copied (1). Your old files are unchanged, and the Assistant tries again at the next start. The reasons are in ${data}/state/import-2x.json.`])
       expect(JSON.parse(decoder.decode(files.get(`${data}/state/import-2x.json`))).failed).toEqual({ 'chats/fern': 'settings.json cannot be read' })
     } finally { await dispose() }
+  })
+
+  it('says that settings of Assistant 2 were left out because these were changed here already', async () => {
+    const data = '.valley/plugins/data/assistant', own = '---\nschemaVersion: 2\nshowTelegram: false\n---\n\n# Changed here\n'
+    files.set(`${data}/settings.md`, encoder.encode('---\nschemaVersion: 1\n---\n\n# Assistant settings\n'))
+    files.set(`${data}/settings.v2.md`, encoder.encode(own))
+    const dispose = register(api as unknown as PluginBackendApi)
+    try {
+      await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
+      expect(rpc.emit.mock.calls.filter(([name]) => name === 'backendError').map(([, value]) => value)).toEqual(['Already changed here, so the old version from Assistant 2 was not taken over: settings.md.'])
+      expect(decoder.decode(files.get(`${data}/settings.v2.md`))).toBe(own)
+    } finally { await dispose() }
+  })
+
+  it('starts no channel while the messages Assistant 2 answered already are not known', async () => {
+    const data = '.valley/plugins/data/assistant', datasets = api.data
+    files.set(`${data}/settings.md`, encoder.encode('---\nschemaVersion: 1\n---\n\n# Assistant settings\n'))
+    const ensureStarted = vi.spyOn(channelManager, 'ensureStarted').mockResolvedValue(), hold = vi.spyOn(channelManager, 'hold')
+    const start = async () => {
+      const dispose = register(api as unknown as PluginBackendApi)
+      try { await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({}) } finally { await dispose() }
+    }
+    try {
+      api.data = { ...datasets, dataset: ((name: string) => { if (name === 'inbound_receipts') throw new Error('The database is locked'); return datasets.dataset(name) }) as typeof datasets.dataset }
+      await start()
+      expect(ensureStarted).not.toHaveBeenCalled()
+      expect(hold).toHaveBeenLastCalledWith(expect.stringContaining('Telegram and WhatsApp stay off until the next start'))
+      expect(rpc.emit).toHaveBeenCalledWith('backendError', expect.stringContaining('Telegram and WhatsApp stay off until the next start'))
+      api.data = datasets; rpc.handle.mockClear(); initBackend(api as unknown as PluginBackendApi)
+      await start()
+      expect(hold).toHaveBeenLastCalledWith(undefined)
+      expect(ensureStarted).toHaveBeenCalledOnce()
+    } finally { ensureStarted.mockRestore(); hold.mockRestore() }
   })
 
   it('seeds only its own Markdown metadata and opens no realm-wide grant at startup', async () => {

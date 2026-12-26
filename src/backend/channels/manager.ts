@@ -118,6 +118,8 @@ class ChannelManager {
   private mediaQueue?: InboundMediaQueue
   private actions?: ChannelActions
   private enabledListeners = new Set<(enabled: number) => void>()
+  /** Why no connection may start until the next start of the backend; undefined when they may. */
+  private held?: string
   /** The command menu last registered per channel, so an unchanged menu is never sent again. */
   private menus = new Map<string, string>()
 
@@ -141,6 +143,9 @@ class ChannelManager {
     this.enabledListeners.add(listener)
     return () => { this.enabledListeners.delete(listener) }
   }
+
+  /** Keeps every connection from starting, whoever asks for it, and gives `reason` as its error; no reason lifts it. */
+  hold(reason?: string): void { this.held = reason }
 
   bindRuntime(runtime: ChannelRuntimeBinding): void {
     if (this.mediaQueue) throw new Error('Channel runtime is already bound')
@@ -338,6 +343,7 @@ class ChannelManager {
   }
 
   private async startChannel(realmRoot: string, channel: MessagingChannel, token: string, cfg: ChannelConfig, version: number): Promise<void> {
+    if (this.held) { channel.lastError = this.held; return }
     const owner = backendApi()
     const secrets = await this.channelSecrets(realmRoot, channel.id, cfg)
     const current = (): boolean => version === this.generation && backendApi() === owner && this.instances.get(channel.id) === channel

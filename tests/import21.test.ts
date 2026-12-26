@@ -473,6 +473,24 @@ describe('the import of Assistant 2.x', () => {
     } finally { storage.stat = stat }
   })
 
+  it('says which old notes were left out because they were changed here before they could be copied', async () => {
+    await oldRealm('2.2.0')
+    busy.add(`${DATA}/settings.md`).add(`${DATA}/personalities/default/instructions.md`)
+    await import21()
+    await ensureScaffold('/realm')
+    await saveSettings('/realm', { showTimestamps: false }, (await readSettingsDocument('/realm')).revision)
+    text(`${DATA}/personalities/default.md`, `${read(`${DATA}/personalities/default.md`)}\nMy own line.\n`)
+    busy.clear()
+    const ledger = (await import21())!
+    expect(ledger.failed).toEqual({})
+    expect(ledger.kept).toEqual(['settings.md', 'personalities/default/instructions.md'])
+    expect(ledger.log).toEqual(expect.arrayContaining(['settings.md was not taken over: settings.v2.md was already changed here.', 'personalities/default/instructions.md was not taken over: personalities/default.md was already changed here.']))
+    expect((await readSettingsDocument('/realm')).values).toMatchObject({ showTimestamps: false, showTelegram: true })
+    expect(read(`${DATA}/personalities/default.md`)).toContain('My own line.')
+    // Said once: the next start has nothing to repeat.
+    expect((await import21())!.kept).toBeUndefined()
+  })
+
   it('names the failure instead of stopping the start when the database cannot be read', async () => {
     settings()
     await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'One')])
