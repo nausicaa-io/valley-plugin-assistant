@@ -428,6 +428,10 @@ describe('the import of Assistant 2.x', () => {
       expect((await import21())!.failed).toEqual({ 'config/channels': 'The Guard layers of the connections cannot be read' })
       expect(files.has(`${DATA}/channels/index.md`)).toBe(false)
     }
+    // Nor one whose file is gone: 2.x writes it with every list of connections.
+    files.delete(layers)
+    expect((await import21())!.failed).toEqual({ 'config/channels': 'The Guard layers of the connections are missing' })
+    expect(files.has(`${DATA}/channels/index.md`)).toBe(false)
     // Meanwhile this version starts and gets a connection of its own; the repaired file then adds the old one beside it, with its layers.
     await readChannelConfigurations('/realm', {})
     const own = await readChannelConfigurations('/realm', {}, api as never), other = { type: 'telegram', name: 'Other bot', allowFrom: ['1'], enabled: true, guard: { defaultWrite: 'ask' } }

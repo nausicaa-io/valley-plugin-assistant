@@ -231,7 +231,8 @@ class Import {
     const index = await this.read('config/channels.md')
     if (!index) return
     const note = parseMarkdown(index, listedConnections, 'config/channels.md'), layers = await this.read('runtime/configuration/channel-policies.json')
-    // A file 2.x wrote is never empty: an empty one lost its layers, so it is no "without limits".
+    // 2.x writes this file with every list of connections, and never empty: a missing or empty one lost its layers, so it is no "without limits".
+    if (layers === null && note.metadata.connections.length) throw new Error('The Guard layers of the connections are missing')
     const policies = layers === null ? {} : parseJson(layers) as Record<string, unknown> | null
     if (!policies || typeof policies !== 'object' || Array.isArray(policies)) throw new Error('The Guard layers of the connections cannot be read')
     const connections: string[] = []
