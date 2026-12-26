@@ -57,7 +57,7 @@ const storage = {
 let api: PluginBackendApi
 beforeEach(() => {
   files.clear(); grants.clear(); revisions.clear(); storage.copy.mockClear()
-  api = { storage, data: datasetFixture(), settings: { get: () => ({}) }, policy: { checkFile: async () => {} }, rpc: { emit: vi.fn() }, cache: { clear: async () => ({ deleted: 0 }), delete: async () => false, keys: async () => ({ keys: [], more: false }), get: async () => undefined, set: async () => {} } } as unknown as PluginBackendApi
+  api = { storage, data: datasetFixture(), settings: { get: () => ({}) }, policy: { checkFile: async () => {} }, process: { shutdown: async () => {} }, rpc: { emit: vi.fn() }, cache: { clear: async () => ({ deleted: 0 }), delete: async () => false, keys: async () => ({ keys: [], more: false }), get: async () => undefined, set: async () => {} } } as unknown as PluginBackendApi
   initBackend(api)
 })
 
