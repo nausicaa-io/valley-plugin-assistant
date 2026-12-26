@@ -23,7 +23,8 @@ export function useCommandMenu(active: boolean, projectId: string | undefined, m
         .then(value => { if (live) setData({ key, value: { ...value, loaded: true } }) }).catch(() => undefined)
     }
     if (data?.key !== key) load()
-    const offs = [api.backend.on('configuration.changed', load), api.data.files.onChanged(path => { if (/\/plugins\/data\/assistant\/(skills|commands)\//.test(`/${path}`)) load() })]
+    // Valley names the file inside the plugin's own data folder.
+    const offs = [api.backend.on('configuration.changed', load), api.data.files.onChanged(path => { if (/^(skills|commands)\//.test(path)) load() })]
     return () => { live = false; for (const off of offs) off() }
   }, [active, key])
   return data?.key === key ? data.value : data ? { ...data.value, loaded: false } : EMPTY

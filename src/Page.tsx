@@ -41,9 +41,6 @@ function attachmentKind(file: File): InboundAttachment['kind'] | null {
   return 'file'
 }
 
-/** Where a picked/dropped attachment is written when Chat settings name no folder. */
-export const DEFAULT_ATTACH_INBOX = '.valley/plugins/data/assistant/attachment'
-
 /** Read a File's bytes as a base64 string (no data-URL prefix). */
 function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

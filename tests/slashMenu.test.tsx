@@ -100,6 +100,22 @@ it('filters by prefix and letters, moves with the arrows, completes with Tab and
   expect(input.value).toBe('/fld')
 })
 
+it('reads the skills and custom commands again when one of their notes changes', async () => {
+  const { mock, type, options, call } = await mount()
+  const onChanged = vi.spyOn(mock.api.data.files, 'onChanged')
+  type('/')
+  await waitFor(() => expect(options()).toContain('/summarize [note]'))
+  const reads = () => call.mock.calls.filter(([method]) => method === 'commands.menu').length, before = reads()
+  const changed = (path: string) => act(async () => { for (const [listener] of onChanged.mock.calls) listener(path) })
+  await changed('chats/meadow/chat.json')
+  expect(reads()).toBe(before)
+  await changed('skills/fieldwork/SKILL.md')
+  expect(reads()).toBeGreaterThan(before)
+  const again = reads()
+  await changed('commands/fieldlog.md')
+  expect(reads()).toBeGreaterThan(again)
+})
+
 it('runs built-ins in place, keeps refused ones in the composer with the reason, and sends skills as turns', async () => {
   const { view, type, input, store, call } = await mount()
   const send = vi.spyOn(store, 'send')
