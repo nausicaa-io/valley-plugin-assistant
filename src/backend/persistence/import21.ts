@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { DatasetRecord, DatasetWhere } from '@valley/plugin-sdk/datasets'
 import type { QueuedTurn } from '../../contracts/execution'
+import { presentPath } from '../../identity'
 import type { AiChatThread, AiMessage, InboundAttachment } from '../../types'
 import { attachmentFileName } from '../attachments'
 import { channelConversationId } from '../channels/conversation'
@@ -477,7 +478,7 @@ class Import {
       if (!mention.path || paths.has(mention.path)) continue
       // Without a record only a file in the Assistant's own or this chat's folder is the chat's; any other is the user's.
       const record = mention.id ? this.attachments.get(mention.id) : undefined
-      if (!record && !mention.path.startsWith(`${ASSISTANT_DATA}/`) && !mention.path.includes(`/${meta.id}/`)) continue
+      if (!record && !presentPath(mention.path).startsWith(`${ASSISTANT_DATA}/`) && !mention.path.includes(`/${meta.id}/`)) continue
       const known = record?.path === mention.path ? record : { ...mention, id: mention.id && !wanted.has(mention.id) ? mention.id : stableId(`${id}:${mention.path}`) }
       wanted.set(known.id, known); paths.add(known.path)
     }
@@ -503,7 +504,8 @@ class Import {
   }
 
   /** Copies one file and returns its hash; null when it is gone or lies where no attachment can. An error names the file. */
-  private async copy(key: string, from: string, to: string, sha256: string): Promise<string | null> {
+  private async copy(key: string, saved: string, to: string, sha256: string): Promise<string | null> {
+    const from = presentPath(saved)
     if (!from.startsWith(`${ASSISTANT_DATA}/`)) {
       const blobs = from.lastIndexOf('/blobs/')
       try { fs.bindAttachmentFolder(blobs >= 0 ? from.slice(0, blobs) : path.dirname(path.dirname(from))) } catch { this.note(`${key}: the attachment ${from} lies outside the folders this version reads.`); return null }

@@ -7,6 +7,7 @@ import type { ToolResult } from '../../contracts/tools'
 import type { Question } from '../questions'
 import type { OpenQuestion, QuestionAnswer } from '../../questions'
 import type { SavedPlan } from '../plans'
+import { ASSISTANT_DATA } from '../../identity'
 import { backendApi, REALM_ROOT } from '../runtime'
 import { hostFiles, KeyedQueue, type StoreFiles } from './files'
 import { jsonLines, readJsonl } from './jsonl'
@@ -287,7 +288,7 @@ export function chatCache(owner: object = backendApi(), root = REALM_ROOT): Chat
   return cache
 }
 
-export const ASSISTANT_DATA = '.valley/plugins/data/assistant'
+export { ASSISTANT_DATA }
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/
 export const isChatId = (id: string): boolean => SAFE_ID.test(id) && !id.includes('..') && id.length <= 256
 

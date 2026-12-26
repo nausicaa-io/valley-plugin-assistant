@@ -270,7 +270,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
       for (const [id, upload] of uploads) if (Date.now() - upload.createdAt > 600000) uploads.delete(id)
       if (uploads.size >= 4) throw new Error('Too many attachment uploads')
       const id = crypto.randomUUID()
-      const spool = `${REALM_ROOT}/.valley/plugins/data/assistant/cache/uploads/${id}.part`
+      const spool = `${REALM_ROOT}/${ASSISTANT_DATA}/cache/uploads/${id}.part`
       await fs.mkdir(spool.slice(0, spool.lastIndexOf('/')), { recursive: true }, api)
       uploads.set(id, { metadata, bytes: 0, spool, createdAt: Date.now() })
       return id
