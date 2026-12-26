@@ -378,10 +378,68 @@ describe('the import of Assistant 2.x', () => {
     storage.copy.mockRejectedValueOnce(new Error('Disk is full'))
     const first = (await import21())!
     expect(first.failed).toEqual({ [`channels/${BOT}/${OLD_CHANNEL}`]: 'Disk is full' })
+    // The older one leaves the conversation's id to the newer one.
+    expect(await readChat('/realm', id)).toBeNull()
+    expect(await readChat('/realm', 'tg-older')).toMatchObject({ messages: [{ content: 'Older' }] })
     const second = (await import21())!
     expect(second.failed).toEqual({})
     const contents = await Promise.all((await listChats('/realm', true)).map(async chat => (await readChat('/realm', chat.id))!.messages.map(message => message.content)))
     expect(contents.flat().sort()).toEqual(['Newer', 'Older'])
-    expect(await readChat('/realm', id)).not.toBeNull()
+    expect(await readChat('/realm', id)).toMatchObject({ messages: [{ content: 'Newer' }] })
+  })
+
+  it('imports a chat beside one this version made under its id after a failed first try', async () => {
+    settings()
+    const channel = { source: 'telegram' as const, channelId: BOT, chatRef: '9001' }, id = channelConversationId(BOT, '9001')
+    await oldChat(`channels/${BOT}/${id}`, { id, ...channel }, [said('a', 'Old channel')])
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('b', 'Old app')])
+    for (const [index, chat] of [id, MOSS].entries()) {
+      const path = `${DATA}/attachment/${chat}/fern.txt`, record = [PICTURE, BLOB][index]
+      text(path, 'fern')
+      await put('attachments', { id: record, path, fileName: 'fern.txt', mime: 'text/plain', kind: 'file', owned: true, sha256: 'h', state: 'ready', createdAt: 1 })
+      await put('attachment_refs', { attachmentId: record, chatId: chat })
+    }
+    storage.copy.mockRejectedValueOnce(new Error('Disk is full')).mockRejectedValueOnce(new Error('Disk is full'))
+    expect(Object.keys((await import21())!.failed)).toHaveLength(2)
+    for (const chat of [{ id, ...channel }, { id: MOSS }]) await saveChat('/realm', { title: 'New', createdAt: 1, updatedAt: 99, model: null, messages: [{ id: 'n', role: 'user', content: 'New here', ts: 99 }], ...chat })
+
+    const ledger = (await import21())!
+    expect(ledger.failed).toEqual({})
+    for (const [key, chat, content] of [[`channels/${BOT}/${id}`, id, 'Old channel'], [`chats/${MOSS}`, MOSS, 'Old app']]) {
+      expect((await readChat('/realm', chat))!.messages.map(message => message.content)).toEqual(['New here'])
+      expect(ledger.chats[key].chat).toMatch(/^import-/)
+      expect((await readChat('/realm', ledger.chats[key].chat))!.messages.map(message => message.content)).toEqual([content])
+      expect(ledger.log.some(line => line.startsWith(key) && line.includes(ledger.chats[key].chat))).toBe(true)
+    }
+  })
+
+  it('removes with a deleted chat only its own folder, never the files of another chat or a row of 2.x', async () => {
+    settings()
+    const channel = { source: 'telegram', channelId: BOT, chatRef: '9001' }, shared = `${DATA}/attachment/shared/fern.txt`
+    text(shared, 'fern')
+    await put('attachments', { id: PICTURE, path: shared, fileName: 'fern.txt', mime: 'text/plain', kind: 'file', owned: true, sha256: '', state: 'ready', createdAt: 1 })
+    await put('attachment_refs', { attachmentId: PICTURE, chatId: MOSS }, { attachmentId: PICTURE, chatId: OLD_CHANNEL })
+    await oldChat(`chats/${MOSS}`, { id: MOSS, updatedAt: 30 }, [{ ...said('a', 'One'), attachmentIds: [PICTURE] }])
+    // A copy of the folder, made by hand: it carries the same id and was used last.
+    await oldChat('chats/moss copy', { id: MOSS, updatedAt: 90 }, [said('b', 'Copy')])
+    await oldChat(`channels/${BOT}/${OLD_CHANNEL}`, { id: OLD_CHANNEL, ...channel }, [{ ...said('c', 'Three'), attachmentIds: [PICTURE] }])
+    const ledger = (await import21())!, chatOf = (key: string) => ledger.chats[key].chat
+    expect(ledger.failed).toEqual({})
+    expect(chatOf(`chats/${MOSS}`)).toBe(MOSS)
+    expect(chatOf('chats/moss copy')).toMatch(/^import-/)
+
+    for (const id of [chatOf('chats/moss copy'), chatOf(`channels/${BOT}/${OLD_CHANNEL}`), MOSS]) {
+      const before = hashes(), data = await rows()
+      await deleteChat('/realm', id)
+      const after = hashes()
+      expect([...before].filter(([path, hash]) => after.get(path) !== hash).map(([path]) => path).filter(path => !path.startsWith(`${DATA}/chats/${id}/`))).toEqual([])
+      expect(below(`${DATA}/chats/${id}`)).toEqual([])
+      expect(await rows()).toBe(data)
+    }
+    expect(read(shared)).toBe('fern')
+    // Nor does a later import bring one back.
+    await put('sessions', durable('later', 'later', 'IDLE', {}))
+    await import21()
+    expect(await listChats('/realm', true)).toEqual([])
   })
 })

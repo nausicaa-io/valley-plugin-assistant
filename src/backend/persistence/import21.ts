@@ -107,6 +107,8 @@ class Import {
   readonly ledger: ImportLedger
   private readonly references = new Map<string, OldAttachment[]>()
   private readonly attachments = new Map<string, OldAttachment>()
+  /** Telegram and WhatsApp conversations whose newest chat failed: no older one may take their id meanwhile. */
+  private readonly held = new Set<string>()
 
   constructor(private readonly api: OwnerApi, private readonly root: string, private readonly store: ChatStore, private readonly prior: ImportLedger | null) {
     this.files = store.files; this.base = store.base
@@ -281,7 +283,11 @@ class Import {
     // Two old chats can be one Telegram or WhatsApp conversation: the one used last continues it, so it comes first.
     for (const source of waiting.sort((a, b) => (b.meta.updatedAt ?? 0) - (a.meta.updatedAt ?? 0))) {
       try { this.ledger.chats[source.key] = { id: source.meta.id, chat: await this.chat(source) } }
-      catch (error) { this.ledger.failed[source.key] = reason(error) }
+      catch (error) {
+        this.ledger.failed[source.key] = reason(error)
+        const conversation = conversationOf(source.meta)
+        if (conversation) this.held.add(conversation)
+      }
     }
   }
 
@@ -342,15 +348,23 @@ class Import {
     return file.messages
   }
 
-  /** The id a chat gets: a Telegram or WhatsApp chat the one its next message looks for, any other its own. */
+  /**
+   * The id a chat gets: a Telegram or WhatsApp chat the one its next message looks for, any other its own, and one made
+   * from its old folder when those are taken: by a chat of this version, or by a folder that holds another chat of 2.x
+   * (deleting the one here would take that folder along). `present` means an earlier import already finished it.
+   */
   private async target({ key, meta }: Source): Promise<{ id: string; present: boolean }> {
-    const channel = conversationOf(meta)
-    for (const id of new Set([channel, meta.id, safeSegment(meta.id)])) {
+    const channel = conversationOf(meta), ids = new Set([channel, meta.id, safeSegment(meta.id), `import-${stableId(key)}`])
+    // The newer chat of this conversation failed and gets the id when it is tried again.
+    if (channel && this.held.has(channel)) ids.delete(channel)
+    for (const id of ids) {
       if (!id || !isChatId(id)) continue
       const saved = await this.store.meta(id) as (ChatFile & { imported?: ImportMark }) | null
-      if (saved && saved.imported?.from !== key && (channel || saved.imported)) continue
+      if (saved?.imported?.from === key) return { id, present: true }
+      if (saved || await this.files.stat(this.store.file(id, 'chat.json')) || key !== `chats/${id}` && await this.files.stat(`${this.store.dir(id)}/settings.json`)) continue
       if (channel && id !== channel) this.note(`${key} belongs to the same conversation as a newer chat and stays beside it as ${id}.`)
-      return { id, present: Boolean(saved) }
+      else if (!channel && id !== meta.id) this.note(`${key}: another chat has the id ${meta.id}, or it cannot be used here; this one was imported as ${id}.`)
+      return { id, present: false }
     }
     throw new Error('No conversation id is free for it')
   }
