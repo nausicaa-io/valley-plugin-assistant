@@ -300,7 +300,7 @@ it.each(['Telegram', 'WhatsApp'])('gives %s a chat-only view without a connectio
 })
 
 
-it.each(['telegram', 'whatsapp'] as const)('renders %s as a read-only mirror with per-chat connection status', async source => {
+it.each(['telegram', 'whatsapp'] as const)('gives a %s chat the composer: a turn in that chat, or the text as the bot without one', async source => {
   const mock = createMockValleyApi({ channels: [{ id: source, type: source, name: 'Canopy', displayName: 'Canopy', configured: true, running: true, connected: true }] })
   mock.chatThreads.set('remote', thread('remote', 'Canopy survey', source))
   initRuntime(mock.api)
@@ -308,11 +308,39 @@ it.each(['telegram', 'whatsapp'] as const)('renders %s as a read-only mirror wit
   await store.openChat('remote')
   const { container } = render(<Page navigation={{ setController: vi.fn() }} />)
   await waitFor(() => expect(screen.getByRole('status', { name: 'Connected' })).toBeTruthy())
-  expect(container.querySelector('textarea')).toBeNull()
-  expect(container.querySelector('.assistant-send-round')).toBeNull()
-  expect(container.querySelector('.assistant-channel-banner')).toHaveTextContent(`Read-only mirror · Reply in ${source === 'telegram' ? 'Telegram' : 'WhatsApp'}.`)
   expect(container.querySelector('.assistant-page-source-icon')).toBeTruthy()
-  expect(mock.driverCalls.filter(call => call.driver === 'channels' && call.method === 'send')).toHaveLength(0)
+  expect(container.querySelector('.assistant-channel-banner')).toBeNull()
+  const input = screen.getByRole('textbox', { name: 'Message Assistant' }), send = vi.spyOn(store, 'send').mockResolvedValue(undefined)
+  const asBot = vi.spyOn(store, 'sendAsChannel').mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValue(undefined)
+  fireEvent.change(input, { target: { value: 'Water the ferns' } })
+  await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+  expect(send).toHaveBeenCalledExactlyOnceWith('Water the ferns', undefined)
+  expect(store.getSnapshot().active?.id).toBe('remote')
+  const asMessage = screen.getByRole('switch', { name: 'Send as message' })
+  fireEvent.click(asMessage)
+  expect(asMessage).toHaveAttribute('aria-checked', 'true')
+  // A text that looks like a command is only text here, and a failed send keeps it.
+  fireEvent.change(input, { target: { value: '/clear the beds' } })
+  await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+  expect(input).toHaveValue('/clear the beds')
+  expect(container.querySelector('.assistant-composer')).toHaveTextContent('Connection lost')
+  await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+  expect(asBot.mock.calls).toEqual([['/clear the beds'], ['/clear the beds']])
+  expect(input).toHaveValue('')
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('sends a turn and a planning request in the open Telegram chat, never in a new one', async () => {
+  const mock = createMockValleyApi()
+  mock.chatThreads.set('remote', thread('remote', 'Canopy survey', 'telegram'))
+  initRuntime(mock.api)
+  const store = getStore(mock.api)
+  await store.openChat('remote')
+  const submit = vi.spyOn(mock.api.backend, 'callOperation').mockRejectedValue(new Error('Stop here'))
+  await store.send('Water the ferns')
+  expect(submit).toHaveBeenCalledWith('session.submit', expect.objectContaining({ conversationId: 'remote', text: 'Water the ferns' }), expect.anything())
+  await store.startPlanning()
+  expect(store.getSnapshot().active).toMatchObject({ id: 'remote', title: 'Canopy survey', mode: 'plan' })
 })
 
 
@@ -326,6 +354,7 @@ it('does not show a green connection dot just because a transport is running', a
   await waitFor(() => expect(mock.driverCalls.some(call => call.driver === 'channels' && call.method === 'list')).toBe(true))
   expect(container.querySelector('.assistant-connection-indicator.is-connected')).toBeNull()
   expect(screen.queryByRole('status', { name: 'Connected' })).toBeNull()
+  await waitFor(() => expect(container.querySelector('.assistant-channel-banner')).toHaveTextContent('Messages may not reach Telegram until it is connected.'))
 })
 
 it.each([false, true])('keeps stopped feedback with its current turn (has work: %s)', async hasWork => {

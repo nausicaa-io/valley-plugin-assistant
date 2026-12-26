@@ -26,7 +26,7 @@ export function questionCardStates(messages: readonly AiMessage[], openId: strin
  * The answer card under a message that asks a question (21 Nov). The recommended option comes first and is marked
  * Recommended; the options are one tab stop (↑ ↓ ← → Home End move, Enter or Space answers); typing in the composer still
  * answers. Once answered it shows the chosen option and has no active buttons; a question a newer turn passed is shown
- * with its options disabled. Read-only mirrors never get active buttons. It is drawn in the message flow, below the
+ * with its options disabled, and so is an open one while a turn runs. It is drawn in the message flow, below the
  * host-drawn reply, so it neither covers nor is covered by host Markdown widgets.
  */
 /**

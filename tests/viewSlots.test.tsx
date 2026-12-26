@@ -39,8 +39,8 @@ describe('declared Assistant view slots', () => {
       fireEvent.click(await view.findByRole('button', { name: new RegExp(`^${title}`) }))
       await waitFor(() => expect(view.container.querySelector('.assistant-page-title')).toHaveTextContent(title))
       expect(store.getSnapshot().active?.id).toBe(id)
-      expect(view.queryByRole('textbox', { name: 'Message Assistant' })).toBeNull()
-      expect(view.container.querySelector('.assistant-channel-banner')).toHaveTextContent(label)
+      expect(view.getByRole('textbox', { name: 'Message Assistant' })).toHaveValue('')
+      await waitFor(() => expect(view.container.querySelector('.assistant-channel-banner')).toHaveTextContent(label))
     }
     fireEvent.click(sources().getByRole('button', { name: 'Chat' }))
     fireEvent.click(view.getAllByRole('button', { name: 'New chat' })[0])

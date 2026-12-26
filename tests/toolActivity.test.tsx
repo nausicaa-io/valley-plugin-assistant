@@ -49,7 +49,7 @@ it('shows a running command\'s live output with Stop and pages the rest on reque
   const child: ActivityStep = { ...step, callId: 'approval', parentCallId: 'parent', state: 'approval', name: 'Guard approval', outputRef: undefined }
   const items = buildTranscript({ messages, steps: [step, child], busy: true })
   const searchable = searchableMessages(items)
-  const view = render(<Transcript items={items} messages={messages} conversationId="chat" busy phase="working" readOnly={false} showTimestamps questionStates={new Map()} searchIndex={new Map(searchable.map((message, index) => [message, index]))} onAnswer={() => {}} onStop={stop} />)
+  const view = render(<Transcript items={items} messages={messages} conversationId="chat" busy phase="working" showTimestamps questionStates={new Map()} searchIndex={new Map(searchable.map((message, index) => [message, index]))} onAnswer={() => {}} onStop={stop} />)
   const group = view.container.querySelector<HTMLElement>('.assistant-group')!
   fireEvent.click(within(group).getByRole('button', { name: /Running commands/ }))
   const row = group.querySelector<HTMLElement>('.assistant-tool')!
@@ -74,7 +74,7 @@ it('shows a finished command from its stored result without reading its output a
   ]
   const finished: ActivityStep = { ...step, state: 'failed', timestamp: 2500, result: { exitCode: 7, durationMs: 1500 }, diffRef: 'diff' }
   const items = buildTranscript({ messages, steps: [finished] })
-  const view = render(<Transcript items={items} messages={messages} conversationId="chat" busy={false} phase="working" readOnly={false} showTimestamps questionStates={new Map()} searchIndex={new Map()} onAnswer={() => {}} onStop={() => {}} />)
+  const view = render(<Transcript items={items} messages={messages} conversationId="chat" busy={false} phase="working" showTimestamps questionStates={new Map()} searchIndex={new Map()} onAnswer={() => {}} onStop={() => {}} />)
   fireEvent.click(view.getByRole('button', { name: /Worked for/ }))
   fireEvent.click(view.getByRole('button', { name: /Ran commands/ }))
   fireEvent.click(view.container.querySelector<HTMLElement>('.assistant-tool .assistant-row-head')!)

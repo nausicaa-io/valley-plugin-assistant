@@ -662,7 +662,7 @@ class AssistantStore {
   }
 
   async startPlanning(target?: AiChatThread): Promise<void> {
-    if (!target && (!this.state.active || this.state.active.source)) this.newChat()
+    if (!target && !this.state.active) this.newChat()
     const thread = target ?? this.state.active!
     thread.mode = 'plan'
     if (this.sessions.has(thread.id)) await this.api.backend.call('session.mode', { conversationId: thread.id, mode: 'plan' })
@@ -682,17 +682,17 @@ class AssistantStore {
     await this.api.backend.call('plan.approve', { conversationId: thread.id, planId: plan.id, revision: plan.revision, artifactHash: plan.artifactHash, instructionSnapshotId: plan.instructionSnapshotId })
   }
 
-  /** Send a message from the in-app chat UI. A read-only remote thread starts a fresh chat. */
+  /** Send a message from the in-app chat UI. In a Telegram or WhatsApp chat it runs a turn there too; the backend shows both in the channel. */
   send(text: string, attachments?: InboundAttachment[], submissionId: string = crypto.randomUUID(), answer?: { questionId: string; answerOption: number }): Promise<void> {
     if (this.preparing || this.disposed || (!text.trim() && !attachments?.length)) return Promise.resolve()
-    if (!this.state.active || this.state.active.source) this.newChat()
+    if (!this.state.active) this.newChat()
     const thread = this.state.active!
     this.conversationErrors.delete(thread.id)
     const controller = new AbortController(), admissions = this.admissions.get(thread.id) ?? new Set<AbortController>()
     admissions.add(controller); this.admissions.set(thread.id, admissions); this.notify()
     return this.trackWork(admitTurn(async admission => {
       await admission.step('loading conversation settings', () => this.whenReady)
-      if (!thread.messages.length && thread.titleOrigin !== 'manual') { thread.title = titleFrom(text.trim() || attachments?.map(item => item.fileName).join(', ') || 'New chat'); thread.titleOrigin = 'fallback' }
+      if (!thread.source && !thread.messages.length && thread.titleOrigin !== 'manual') { thread.title = titleFrom(text.trim() || attachments?.map(item => item.fileName).join(', ') || 'New chat'); thread.titleOrigin = 'fallback' }
       const session = await admission.step('submitting the instruction', () => this.api.backend.callOperation<SessionSnapshot>('session.submit', transportValue({ id: submissionId, conversationId: thread.id, text: text.trim(), ...(answer ?? {}), attachments, thread }), { cancellation: valleyCancellationOf(controller) }))
       this.unsavedThreads.delete(thread.id)
       this.acceptSession(session)
@@ -725,30 +725,28 @@ class AssistantStore {
   }
 
   /**
-   * Speak into a mirrored remote conversation **as the bot** — no model call.
+   * Speak into a Telegram or WhatsApp conversation **as the bot** — no model call.
    * The text goes out over the channel first, and only a delivered message is
-   * appended to the mirror, so a failed send never leaves a phantom line the
-   * remote side never saw. It lands as an `assistant` message because that is
-   * what the bot said: it renders on the bot's side and stays in the model's
-   * context for the next inbound turn.
+   * appended here, so a failed send never leaves a phantom line the remote side
+   * never saw; it rejects, and the composer keeps the text. It lands as an
+   * `assistant` message because that is what the bot said: it renders on the
+   * bot's side and stays in the model's context for the next turn.
    */
   sendAsChannel(text: string): Promise<void> {
     if (this.preparing || this.disposed) return Promise.resolve()
-    return this.trackWork(this.sendChannelMessage(text))
+    const work = this.sendChannelMessage(text)
+    void this.trackWork(work.catch(() => undefined))
+    return work
   }
 
   private async sendChannelMessage(text: string): Promise<void> {
     const trimmed = text.trim()
     const thread = this.state.active
     if (!trimmed || !thread?.source || !thread.channelId || !thread.chatRef) return
-    try {
-      const session = await this.api.backend.call<SessionSnapshot>('session.channelSend', { id: crypto.randomUUID(), conversationId: thread.id, text: trimmed })
-      this.acceptSession(session)
-      this.conversationErrors.delete(thread.id)
-      await this.reloadThreads()
-    } catch (error) {
-      this.conversationErrors.set(thread.id, error instanceof Error ? error.message : String(error))
-    }
+    const session = await this.api.backend.call<SessionSnapshot>('session.channelSend', { id: crypto.randomUUID(), conversationId: thread.id, text: trimmed })
+    this.conversationErrors.delete(thread.id)
+    this.acceptSession(session)
+    await this.reloadThreads()
     this.notify()
   }
 

@@ -204,6 +204,13 @@ const CSS = `
 .assistant-slash-description { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-secondary); font-size:var(--small-font-size); }
 .assistant-plan-mode { display:inline-flex; align-items:center; gap:6px; color:var(--text-secondary); font-size:var(--small-font-size); white-space:nowrap; }
 .assistant-plan-mode svg { width:16px; height:16px; }
+.assistant-as-message { display:inline-flex; align-items:center; gap:4px; margin-right:auto; padding:2px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--content-text); font:inherit; white-space:nowrap; cursor:pointer; }
+.assistant-as-message[aria-checked="true"] { color:var(--title-color); font-weight:600; }
+.assistant-as-message:hover { color:var(--title-color); }
+.assistant-as-message:focus-visible { outline:2px solid var(--accent-color); outline-offset:2px; }
+.assistant-as-message svg { width:13px; height:13px; }
+/* Valley draws its card over the place kept here, and only where all of it shows: never cap or clip this box. */
+.assistant-dock-approval { margin:0 var(--reading-gutter); }
 .assistant-composer-dock::before { content:''; position:absolute; pointer-events:none; height:40px; left:0; right:0; bottom:100%; background:linear-gradient(to bottom,transparent,var(--surface-color-alt)); }
 .assistant-jump-latest { position:absolute; z-index:1; top:-46px; left:50%; transform:translateX(-50%); display:flex; align-items:center; justify-content:center; width:30px; height:30px; padding:0; border:1px solid var(--menu-glass-border); border-radius:6px; background:var(--menu-bg); color:var(--title-color); box-shadow:var(--menu-glass-shadow); cursor:pointer; transition:background-color .12s ease, transform .12s ease; }
 .assistant-jump-latest svg { width:16px; height:16px; stroke-width:2.2; }
@@ -398,7 +405,7 @@ const CSS = `
 .assistant-send-stop rect { fill:currentColor; stroke:none; }
 .assistant-send-round.assistant-send-stop:hover { filter:brightness(.9); }
 
-.assistant-channel-banner { display:flex; align-items:center; gap:8px; margin:10px var(--reading-gutter) 16px; padding:9px 10px;
+.assistant-channel-banner { display:flex; align-items:center; gap:8px; margin:10px var(--reading-gutter) 0; padding:9px 10px;
   border:1px solid var(--border-light); border-radius:var(--radius-sm); background:var(--container-color); color:var(--text-secondary); font-size:0.78125rem;
   min-width:0; }
 .assistant-channel-banner > svg { width:20px; height:20px; flex:0 0 20px; }
@@ -411,7 +418,7 @@ const CSS = `
 @container assistant-page (max-width:720px) {
   .assistant-message-content { padding:14px 12px; }
   .assistant-msg, .assistant-msg.mine, .assistant-run-status { max-width:100%; width:auto; }
-  .assistant-composer, .assistant-channel-banner { margin-left:12px; margin-right:12px; }
+  .assistant-composer, .assistant-channel-banner, .assistant-dock-approval { margin-left:12px; margin-right:12px; }
   .assistant-composer-meta { margin-left:22px; margin-right:22px; }
 }
 
@@ -423,7 +430,7 @@ const CSS = `
   .assistant-bubble { font-size:0.8125rem; }
   .assistant-msg.mine .assistant-bubble { padding:6px 8px; border-radius:5px; max-width:92%; }
   .assistant-composer { margin-left:10px; margin-right:10px; }
-  .assistant-channel-banner { margin-left:10px; margin-right:10px; }
+  .assistant-channel-banner, .assistant-dock-approval { margin-left:10px; margin-right:10px; }
   .assistant-composer-meta { margin-left:18px; margin-right:18px; gap:8px; }
   .assistant-model-effort, .assistant-permission-label { display:none; }
   .assistant-attach-card { width:64px; height:64px; }
@@ -439,7 +446,7 @@ const CSS = `
   @media (max-width:720px) {
     .assistant-message-content { padding:14px 12px; }
     .assistant-msg, .assistant-msg.mine, .assistant-run-status { max-width:100%; width:auto; }
-      .assistant-composer, .assistant-channel-banner { margin-left:12px; margin-right:12px; }
+      .assistant-composer, .assistant-channel-banner, .assistant-dock-approval { margin-left:12px; margin-right:12px; }
     .assistant-composer-meta { margin-left:22px; margin-right:22px; }
   }
 }

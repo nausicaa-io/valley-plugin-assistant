@@ -146,7 +146,7 @@ const StatChip: FC<{ className?: string; label: string; panelLabel?: string; wid
 const hasTurns = (stats: ConversationStatistics | undefined): stats is ConversationStatistics => Boolean(stats && (stats.turns || stats.steps))
 
 /** Whether the meta line carries the conversation chip: a known context or at least one turn. */
-export const conversationChipShown = (stats?: ConversationStatistics, usage?: ContextWindowUsage): boolean => Boolean(usage) || hasTurns(stats)
+const conversationChipShown = (stats?: ConversationStatistics, usage?: ContextWindowUsage): boolean => Boolean(usage) || hasTurns(stats)
 
 const SessionSection: FC<{ stats: ConversationStatistics }> = ({ stats }) => <>
   <StatHead icon={<Gauge />} title={uiText('assistant.stats.sessionTitle')} value={countsText(stats, uiText)} />

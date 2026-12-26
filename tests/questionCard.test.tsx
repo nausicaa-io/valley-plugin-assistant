@@ -74,7 +74,7 @@ describe('question card', () => {
     expect(onAnswer).not.toHaveBeenCalled()
   })
 
-  it('disables every option of a question a newer turn passed and of a read-only mirror', () => {
+  it('disables every option of a question a newer turn passed and of an open one while a turn runs', () => {
     const onAnswer = vi.fn()
     const { rerender } = render(<QuestionCard question={question} state={{ kind: 'closed' }} onAnswer={onAnswer} />)
     expect(buttons().every(button => (button as HTMLButtonElement).disabled)).toBe(true)

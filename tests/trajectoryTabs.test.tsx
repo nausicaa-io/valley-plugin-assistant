@@ -88,11 +88,16 @@ it('shows the waiting line while Valley\'s window asks for this chat, from the s
 })
 
 it('gives Valley\'s approval notice the conversation it sits in, so the notice shows that chat\'s approvals', async () => {
-  const GuardApproval = vi.fn((_props: { conversationId?: string }) => null)
+  const GuardApproval = vi.fn((_props: { conversationId?: string }) => <div data-testid="approval" />)
   const { Page } = await mount({ GuardApproval })
-  render(<Page navigation={{ setController: vi.fn() }} />)
+  const view = render(<Page navigation={{ setController: vi.fn() }} />)
   await waitFor(() => expect(GuardApproval).toHaveBeenCalled())
   expect(GuardApproval.mock.calls.at(-1)?.[0]).toMatchObject({ conversationId: 'meadow' })
+  // It stands above the composer and outside the scrolling list, so scrolling never hides a waiting approval.
+  const card = view.getByTestId('approval')
+  expect(card.closest('.assistant-messages')).toBeNull()
+  expect(card.closest('.assistant-composer-dock')).toBeTruthy()
+  expect(card.compareDocumentPosition(view.container.querySelector('.assistant-composer')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
 it('ends a turn with one meta row: copy, the Usage chip, then the time, and never thumbs or a branch button', async () => {

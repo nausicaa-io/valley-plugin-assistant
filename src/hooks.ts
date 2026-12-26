@@ -26,8 +26,8 @@ export function usePluginSetting<T extends string | boolean | number>(key: strin
   return React.useSyncExternalStore(api.settings.subscribe, read)
 }
 
-export function useChannels(): { channels: ChannelInfo[]; error: string } {
-  const [state, setState] = React.useState<{ channels: ChannelInfo[]; error: string }>({ channels: [], error: '' })
+export function useChannels(): { channels: ChannelInfo[]; error: string; loaded: boolean } {
+  const [state, setState] = React.useState<{ channels: ChannelInfo[]; error: string; loaded: boolean }>({ channels: [], error: '', loaded: false })
   React.useEffect(() => {
     let live = true
     let revision = 0
@@ -35,9 +35,9 @@ export function useChannels(): { channels: ChannelInfo[]; error: string } {
       const request = ++revision
       try {
         const result = await api.channels.list()
-        if (live && request === revision) setState({ channels: result.ok ? result.data?.channels ?? [] : [], error: result.ok ? '' : result.error ?? '' })
+        if (live && request === revision) setState({ channels: result.ok ? result.data?.channels ?? [] : [], error: result.ok ? '' : result.error ?? '', loaded: true })
       } catch (error) {
-        if (live && request === revision) setState({ channels: [], error: String(error) })
+        if (live && request === revision) setState({ channels: [], error: String(error), loaded: true })
       }
     }
     const off = api.backend.on('channels.changed', () => { void refresh() })

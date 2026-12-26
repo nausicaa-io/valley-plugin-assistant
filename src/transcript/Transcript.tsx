@@ -35,7 +35,6 @@ export interface TranscriptProps {
   busy: boolean
   phase: 'thinking' | 'working'
   retry?: RetryNotice | null
-  readOnly: boolean
   showTimestamps: boolean
   questionStates: ReadonlyMap<string, QuestionCardState>
   questionFocus?: QuestionFocus
@@ -147,7 +146,7 @@ function UserRow({ message, navIndex }: { message: AiMessage; navIndex?: number 
 
 /** A reply of the model, outside the fold, rendered as a Markdown surface; the question card of an asking message follows it. */
 function ReplyRow({ block }: { block: ReplyData }): ReactElement {
-  const { searchIndex, searchCurrent, questionStates, readOnly, busy, questionFocus, onAnswer } = useTranscript()
+  const { searchIndex, searchCurrent, questionStates, busy, questionFocus, onAnswer } = useTranscript()
   const { message } = block
   const content = message.displayContent ?? message.content
   const index = searchIndex.get(message)
@@ -155,7 +154,7 @@ function ReplyRow({ block }: { block: ReplyData }): ReactElement {
   const state = question ? questionStates.get(question.id) : undefined
   return <div className={`assistant-msg theirs assistant-reply${index !== undefined && index === searchCurrent ? ' is-search-current' : ''}`} data-search-index={index}>
     {content && <div className="assistant-bubble"><div className="assistant-bubble-md"><MessageMarkdown value={content} className="assistant-message-markdown" live={block.live} /></div></div>}
-    {question && state && <QuestionCard question={question} state={state} readOnly={readOnly || busy} focus={questionFocus} onAnswer={option => onAnswer(question.id, option)} />}
+    {question && state && <QuestionCard question={question} state={state} readOnly={busy} focus={questionFocus} onAnswer={option => onAnswer(question.id, option)} />}
   </div>
 }
 
@@ -376,8 +375,8 @@ function CompactionRow({ item }: { item: CompactionData }): ReactElement {
 
 /** The plan of a planning conversation: its files, then Refine plan / Yes, implement it while it waits for review. */
 function PlanCard({ plan }: { plan: PlanCardData }): ReactElement {
-  const { busy, readOnly, onOpenPlanFile, onRefinePlan, onImplementPlan } = useTranscript()
-  const reviewing = plan.status === 'review' && !busy && !readOnly
+  const { busy, onOpenPlanFile, onRefinePlan, onImplementPlan } = useTranscript()
+  const reviewing = plan.status === 'review' && !busy
   return <div className="assistant-plan-review" role="group" aria-label={uiText('assistant.plan.review')}>
     <div className="assistant-plan-head"><ClipboardList /><span>{uiText(plan.status === 'approved' ? 'assistant.plan.approved' : plan.status === 'changes' ? 'assistant.plan.changesRequested' : 'assistant.plan.review')}</span></div>
     {plan.directory && <div className="assistant-plan-files">{['plan.md', 'tasks.md', 'acceptance.md', 'decisions.md'].map(name => <button type="button" className="assistant-plan-file" key={name} onClick={event => onOpenPlanFile?.(`${plan.directory}/${name}`, event)}>{name}</button>)}</div>}

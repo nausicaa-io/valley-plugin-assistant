@@ -85,7 +85,7 @@ describe('Assistant conversation tabs', () => {
   it('opens tool-activity files in a new tab on ⌘-click and in place otherwise', async () => {
     const { mock } = await mount()
     const messages = [{ role: 'user' as const, content: 'Read it', ts: 1 }, { role: 'assistant' as const, content: '', ts: 2, toolCalls: [{ id: 'read', name: 'read', arguments: { file_path: 'forest/canopy.md' } }] }, { role: 'tool' as const, toolCallId: 'read', name: 'read', content: 'ok', ts: 3 }, { role: 'assistant' as const, content: 'Read.', ts: 4 }]
-    const view = render(<Transcript items={buildTranscript({ messages })} messages={messages} busy={false} phase="working" readOnly={false} showTimestamps={false} questionStates={new Map()} searchIndex={new Map()} onAnswer={() => {}} onStop={() => {}} />)
+    const view = render(<Transcript items={buildTranscript({ messages })} messages={messages} busy={false} phase="working" showTimestamps={false} questionStates={new Map()} searchIndex={new Map()} onAnswer={() => {}} onStop={() => {}} />)
     fireEvent.click(view.getByRole('button', { name: /Worked for/ }))
     fireEvent.click(view.getByRole('button', { name: 'Read files' }))
     fireEvent.click(view.getByRole('link', { name: 'canopy.md' }), { metaKey: true, ctrlKey: true })

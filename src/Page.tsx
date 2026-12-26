@@ -22,7 +22,7 @@ import { openFileFrom } from './tabs'
 import { TrajectoryView } from './trajectory/TrajectoryView'
 import { questionCardStates, type QuestionFocus } from './QuestionCard'
 import { STEP_SEGMENT_ID } from './trajectory/StepInspector'
-import { ConversationChip, conversationChipShown } from './trajectory/ConversationStats'
+import { ConversationChip } from './trajectory/ConversationStats'
 import { useConversationStats } from './trajectory/client'
 import { Transcript, copyText } from './transcript/Transcript'
 import { buildTranscript, searchableMessages } from './transcript/model'
@@ -400,10 +400,14 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const paneId = `assistant-pane-${React.useId().replace(/:/g, '')}`
   const showPane = (view: 'chat' | 'trajectory'): void => { if (conversationId) setPaneViews(current => ({ ...current, [conversationId]: view })) }
   const source = snap.active?.source
-  const readOnly = Boolean(source)
-  const { channels, error: channelError } = useChannels()
+  const remote = Boolean(source)
+  // The conversation whose composer speaks as the bot, without a turn; another conversation starts with the ordinary one.
+  const [messageMode, setMessageMode] = React.useState<string>()
+  const asMessage = remote && messageMode === conversationId
+  const { channels, error: channelError, loaded: channelsLoaded } = useChannels()
   const channel = channels.find(value => value.id === snap.active?.channelId)
   const connected = Boolean(channel?.connected && channel.running && !channel.error && !channelError)
+  const disconnected = remote && !connected && Boolean(channelsLoaded || channelError)
   const connectionLabel = connected ? uiText('assistant.channel.connected') : channelError || channel?.error || uiText('assistant.channel.notConfigured')
   const RemoteIcon = source === 'whatsapp' ? WhatsApp : Telegram
   const remoteLabel = source === 'whatsapp' ? 'WhatsApp' : uiText('auto.edbea9ff1a78')
@@ -485,6 +489,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     }
   }, [draftId, clearDrop])
   const [attaching, setAttaching] = React.useState(false)
+  const [sendingMessage, setSendingMessage] = React.useState(false)
   const [slashIndex, setSlashIndex] = React.useState(0)
   const [slashDismissed, setSlashDismissed] = React.useState(false)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -514,7 +519,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   }, [attachFolder, draftId, setAttachments])
 
   useFenceSync()
-  const commandMenu = useCommandMenu(!readOnly && draft.startsWith('/'), snap.active?.projectId, snap.active?.model)
+  const commandMenu = useCommandMenu(!asMessage && draft.startsWith('/'), snap.active?.projectId, snap.active?.model)
   const [slashGroup, setSlashGroup] = React.useState<'skills'>()
   // Enter takes the highlighted entry once the user moved to it, or when its name matches what was typed; a menu that
   // only matched descriptions (typing `/start` in the app lists `/new`) lets Enter run what was typed.
@@ -538,6 +543,13 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const submit = (): void => {
     const text = draft.trim()
     if ((!text && attachments.length === 0) || attaching) return
+    if (asMessage) {
+      if (!text || attachments.length || sendingMessage) return
+      setAttachmentError(''); setSendingMessage(true)
+      void store.sendAsChannel(text).then(() => { if (store.getDraft(draftId).text.trim() === text) setDraft('') })
+        .catch(error => setAttachmentError(String(error))).finally(() => setSendingMessage(false))
+      return
+    }
     const typed = attachments.length ? null : resolveCommand(text, { surface: 'app', skills: commandMenu.skills, custom: { chat: snap.active?.commands, overall: commandMenu.custom } })
     if (typed?.kind === 'builtin') {
       const name = typed.command.name as Parameters<typeof runAppCommand>[0]
@@ -560,7 +572,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const slashQuery = /^\/[\w-]*$/.test(draft) ? draft.slice(1) : null
   const slashEntries = React.useMemo(() => menuEntries('app', commandMenu.skills, commandMenu.custom.filter(command => !snap.active?.commands?.some(own => own.name === command.name)).concat(snap.active?.commands ?? []), uiText), [commandMenu, snap.active?.commands])
   const slashMatches = slashQuery === null ? [] : filterMenu(slashEntries, slashQuery).filter(entry => !slashGroup || entry.group === slashGroup)
-  const slashOpen = !readOnly && !slashDismissed && slashMatches.length > 0
+  const slashOpen = !asMessage && !slashDismissed && slashMatches.length > 0
   const slashSelected = Math.min(slashIndex, slashMatches.length - 1)
   // Tab puts the name in the composer; Enter or a click runs it, unless it needs an argument (`<…>`), which it then waits for.
   const completeSlash = (entry: MenuEntry): void => { setDraft(completion(entry)); setSlashGroup(undefined); inputRef.current?.focus() }
@@ -632,13 +644,13 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
 
   const dragHandlers = {
     onDragEnter: (event: React.DragEvent<HTMLDivElement>) => {
-      if (readOnly || !Array.from(event.dataTransfer.types).includes('Files')) return
+      if (asMessage || !Array.from(event.dataTransfer.types).includes('Files')) return
       event.preventDefault(); event.stopPropagation()
       dragDepth.current += 1
       setDropping(true)
     },
     onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
-      if (readOnly || !Array.from(event.dataTransfer.types).includes('Files')) return
+      if (asMessage || !Array.from(event.dataTransfer.types).includes('Files')) return
       event.preventDefault(); event.stopPropagation()
       event.dataTransfer.dropEffect = 'copy'
       setDropping(true)
@@ -650,7 +662,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
       if (!dragDepth.current) setDropping(false)
     },
     onDrop: (event: React.DragEvent<HTMLDivElement>) => {
-      if (readOnly || !event.dataTransfer.files.length) return
+      if (asMessage || !event.dataTransfer.files.length) return
       event.preventDefault(); event.stopPropagation()
       clearDrop()
       void addFiles(event.dataTransfer.files)
@@ -660,9 +672,9 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const paneTabs = conversationId && hasTurns ? <PaneTabs id={paneId} view={paneView} onChange={showPane} /> : null
   return (
     <div className="assistant-page" aria-busy={!snap.ready}>
-      <div className={`assistant-page-head${sidebar ? ' assistant-mobile-chat-head' : ''}${paneTabs && !sidebar ? ' has-pane-tabs' : ''}${readOnly && !sidebar ? ' has-source-icon' : ''}`}>
+      <div className={`assistant-page-head${sidebar ? ' assistant-mobile-chat-head' : ''}${paneTabs && !sidebar ? ' has-pane-tabs' : ''}${remote && !sidebar ? ' has-source-icon' : ''}`}>
         {sidebar && <button className="assistant-iconbtn" aria-label={uiText('assistant.mobile.back')} title={uiText('assistant.mobile.back')} onClick={sidebar.onBack}><ChevronLeft /></button>}
-        {readOnly && !sidebar && <RemoteIcon className={`assistant-page-source-icon ${remoteIconClass}`} />}
+        {remote && !sidebar && <RemoteIcon className={`assistant-page-source-icon ${remoteIconClass}`} />}
         {searchOpen && !sidebar ? <div className="assistant-page-search">
           <Search className="assistant-page-search-icon" />
           <input ref={searchRef} className="assistant-page-search-input" value={search} placeholder={uiText('assistant.search.placeholder')} aria-label={uiText('assistant.search.open')} spellCheck={false}
@@ -677,12 +689,12 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           {needle && <button type="button" className="assistant-iconbtn assistant-page-search-step" disabled={!searchHits} aria-label={uiText('assistant.search.next')} data-tooltip={uiText('assistant.search.next')} onMouseDown={event => event.preventDefault()} onClick={() => stepSearch(1)}><ChevronDown /></button>}
         </div> : <div className="assistant-page-title-wrap">
           <HeaderTitle key={conversationId ?? ''} title={snap.active?.title ?? uiText('auto.8010d1f4d069')} editable={Boolean(!sidebar && conversationId && (hasTurns || snap.threads.some(thread => thread.id === conversationId)))} onRename={title => store.renameChat(conversationId!, title).catch(error => setAttachmentError(String(error)))} />
-          {readOnly && <div className="assistant-page-subtitle">{remoteLabel} {uiText('auto.ffff80d25a26')}</div>}
+          {remote && <div className="assistant-page-subtitle">{remoteLabel}</div>}
         </div>}
         {sidebar ? <div className="assistant-mobile-chat-actions">
           {paneTabs}
           <button className="assistant-iconbtn" aria-label={uiText('assistant.mobile.settings')} title={uiText('assistant.mobile.settings')} onClick={sidebar.onProperties}><LuSettings /></button>
-        </div> : <>{readOnly && <span className={`assistant-connection-indicator${connected ? ' is-connected' : ''}`} role="status" aria-label={connectionLabel} title={connectionLabel} />}
+        </div> : <>{remote && <span className={`assistant-connection-indicator${connected ? ' is-connected' : ''}`} role="status" aria-label={connectionLabel} title={connectionLabel} />}
           {paneTabs && <div className="assistant-page-actions"><button type="button" className={`assistant-iconbtn assistant-page-search-btn${searchOpen ? ' is-open' : ''}`} aria-label={uiText(searchOpen ? 'assistant.search.close' : 'assistant.search.open')} data-tooltip={uiText(searchOpen ? 'assistant.search.close' : 'assistant.search.open')}
             onMouseDown={event => { if (searchOpen) event.preventDefault() }} onClick={searchOpen ? closeSearch : openSearch}>{searchOpen ? <X /> : <Search />}</button>{paneTabs}</div>}</>}
       </div>
@@ -696,7 +708,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         {activity.error && <ErrorNotice error={activity.error} />}
         {snap.error && !messages.some(message => message.error && (message.content === snap.error || message.failure === snap.error)) && <ErrorNotice error={snap.error} />}
         {searchMarks.length > 0 && <div className="assistant-search-marks" aria-hidden="true">{searchMarks.map(mark => <span key={mark.key} className={`assistant-search-mark${mark.current ? ' is-current' : ''}`} style={{ left: mark.left, top: mark.top, width: mark.width, height: mark.height }} />)}</div>}
-        {messages.length === 0 && !snap.streaming && !readOnly && (
+        {messages.length === 0 && !snap.streaming && !remote && (
           <div className="assistant-welcome">
             <h2>{uiText('assistant.welcome.prompt')}</h2>
             {snap.config && !connections.some((c) => c.configured) && (
@@ -714,7 +726,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           </div>
         )}
         <Transcript items={transcript} messages={messages} conversationId={conversationId} stats={stats} busy={snap.activeBusy} phase={snap.phase} retry={snap.retry}
-          readOnly={readOnly} showTimestamps={showTimestamps} questionStates={questionStates} questionFocus={questionFocus.current} searchCurrent={searchItem} searchIndex={searchPositions}
+          showTimestamps={showTimestamps} questionStates={questionStates} questionFocus={questionFocus.current} searchCurrent={searchItem} searchIndex={searchPositions}
           plan={snap.active?.mode === 'plan' && snap.active.plan ? snap.active.plan : undefined} notice={commandNotice || undefined}
           onAnswer={(questionId, option) => { void store.answerQuestion(questionId, option) }}
           onStop={() => store.stop(snap.active?.id)}
@@ -723,14 +735,15 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           onRefinePlan={() => { void store.changePlan(snap.active!.plan!.id).then(() => inputRef.current?.focus()).catch(error => setAttachmentError(String(error))) }}
           onImplementPlan={() => { void store.implementPlan(snap.active!.plan!.id).catch(error => setAttachmentError(String(error))) }} />
         {snap.sessionState === 'AWAITING_APPROVAL' && <div className="assistant-run-status" role="status"><Hand />{uiText('assistant.run.approval')}</div>}
-        {!readOnly && api.ui.GuardApproval && conversationId && <api.ui.GuardApproval conversationId={conversationId} />}
       </div>
       </api.ui.ScrollPanel>
       {navigatorShown && <LiveMessageNavigator items={navItems} area={messagesArea} content={messageContent} atEnd={!awayFromBottom} onJump={handleNavigatorJump} />}
       </div>}
 
       <div className="assistant-composer-dock">
-      {!readOnly && utility.budgetExceeded && (
+      {/* Outside the scrolling list, so a waiting approval is in view wherever the list stands. */}
+      {api.ui.GuardApproval && conversationId && <div className="assistant-dock-approval"><api.ui.GuardApproval conversationId={conversationId} /></div>}
+      {utility.budgetExceeded && (
         <div className="assistant-budget-banner" role="status">
           <span>{utility.budgetReason || uiText('assistant.utility.budgetReached')}</span>
           <button type="button" className="assistant-btn assistant-btn-ghost" onClick={() => setAssistantWorkspaceView('budget')}>
@@ -739,12 +752,12 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         </div>
       )}
       {awayFromBottom && paneView === 'chat' && !slashOpen && <button type="button" className="assistant-jump-latest" data-plugin-widget-occluder="" title={uiText('assistant.scroll.latest')} aria-label={uiText('assistant.scroll.latest')} onClick={jumpToLatest}><ArrowDown /></button>}
-      {readOnly ? (
+      {disconnected && (
         <div className="assistant-channel-banner" role="status">
           <RemoteIcon className={remoteIconClass} />
-          <div><span>{channel?.name || snap.active?.channelName || remoteLabel} · {connectionLabel}</span><span>{uiText('assistant.channel.readOnly', { channel: remoteLabel })}</span></div>
+          <div><span>{channel?.name || snap.active?.channelName || remoteLabel} · {connectionLabel}</span><span>{uiText('assistant.channel.notShown', { channel: remoteLabel })}</span></div>
         </div>
-      ) : (
+      )}
         <div
           className={`assistant-composer${snap.streaming ? ' is-streaming' : ''}${danger ? ' is-dangerous' : ''}`}
         >
@@ -774,7 +787,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
                 className="assistant-attach-btn"
                 title={uiText('auto.2d6c04901b6c')}
                 aria-label={uiText('auto.ae85e4ee1e6c')}
-                disabled={attaching}
+                disabled={attaching || asMessage}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Plus className="" />
@@ -793,7 +806,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
             ref={inputRef}
             className="assistant-composer-input"
             aria-label={uiText('assistant.composer.message')}
-            placeholder={snap.active?.mode === 'plan' && !snap.activeBusy ? uiText(snap.active.plan?.status === 'changes' ? 'assistant.plan.changesPlaceholder' : 'assistant.plan.placeholder') : composerHint(snap.activeBusy, sendOnEnter)}
+            placeholder={asMessage ? uiText('assistant.channel.sendAsMessageHint', { channel: remoteLabel }) : snap.active?.mode === 'plan' && !snap.activeBusy ? uiText(snap.active.plan?.status === 'changes' ? 'assistant.plan.changesPlaceholder' : 'assistant.plan.placeholder') : composerHint(snap.activeBusy, sendOnEnter)}
             aria-controls={slashOpen ? 'assistant-slash-menu' : undefined}
             aria-activedescendant={slashOpen ? slashOptionId(slashMatches[slashSelected]) : undefined}
             rows={1}
@@ -803,7 +816,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
               setSlashDismissed(false); setSlashIndex(0); setSlashMoved(false); if (!e.target.value.startsWith('/')) setSlashGroup(undefined)
               fitInput(e.currentTarget)
             }}
-            onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void addFiles(event.clipboardData.files) } }}
+            onPaste={event => { if (!asMessage && event.clipboardData.files.length) { event.preventDefault(); void addFiles(event.clipboardData.files) } }}
             onKeyDown={(e) => composerKeyDown(e, submit)}
           />
             <div className="assistant-composer-right">
@@ -812,7 +825,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
                   <Stop className="" />
                 </button>
               )}
-              {snap.activeBusy && (draft.trim() || attachments.length > 0) && <button type="button" className="assistant-send-round assistant-steer" title={uiText('assistant.queue.steer')} aria-label={uiText('assistant.queue.steer')} disabled={attaching} onClick={() => {
+              {snap.activeBusy && !asMessage && (draft.trim() || attachments.length > 0) && <button type="button" className="assistant-send-round assistant-steer" title={uiText('assistant.queue.steer')} aria-label={uiText('assistant.queue.steer')} disabled={attaching} onClick={() => {
                 const promise = store.send(draft, attachments.length ? attachments : undefined)
                 const item = store.getSnapshot().active?.pendingMessages?.at(-1)
                 setDraft(''); setAttachments([])
@@ -822,19 +835,19 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
               {(!snap.activeBusy || draft.trim() || attachments.length > 0) && <button
                   type="button"
                   className="assistant-send-round"
-                  title={uiText(snap.activeBusy ? 'assistant.queue.add' : 'auto.9bc2575c3930')}
-                  aria-label={uiText(snap.activeBusy ? 'assistant.queue.add' : 'auto.9bc2575c3930')}
+                  title={uiText(asMessage ? 'assistant.channel.sendAsMessage' : snap.activeBusy ? 'assistant.queue.add' : 'auto.9bc2575c3930')}
+                  aria-label={uiText(asMessage ? 'assistant.channel.sendAsMessage' : snap.activeBusy ? 'assistant.queue.add' : 'auto.9bc2575c3930')}
                   onClick={submit}
-                  disabled={(!draft.trim() && attachments.length === 0) || attaching}
+                  disabled={asMessage ? !draft.trim() || attachments.length > 0 || sendingMessage || snap.activeBusy : (!draft.trim() && attachments.length === 0) || attaching}
                 >
-                  {snap.activeBusy ? <Queue /> : <ReturnKey />}
+                  {snap.activeBusy && !asMessage ? <Queue /> : <ReturnKey />}
                 </button>}
             </div>
           </div>
         </div>
-      )}
-      {readOnly && conversationChipShown(stats, contextWindow ?? undefined) && <div className="assistant-composer-meta is-read-only"><ConversationChip stats={stats} usage={contextWindow ?? undefined} breakdown={snap.contextUsage?.breakdown} /></div>}
-      {!readOnly && <div className="assistant-composer-meta">
+      <div className="assistant-composer-meta">
+        {remote && <button type="button" role="switch" className="assistant-as-message" aria-checked={asMessage} title={uiText('assistant.channel.sendAsMessageHint', { channel: remoteLabel })}
+          onClick={() => { setMessageMode(asMessage ? undefined : conversationId); setSlashGroup(undefined); inputRef.current?.focus() }}>{asMessage && <Check />}{uiText('assistant.channel.sendAsMessage')}</button>}
         {snap.active?.mode === 'plan' && <span className="assistant-plan-mode" title={uiText('assistant.plan.description')}><ReadBook />{uiText('assistant.plan.label')}</span>}
         <button ref={modelLabelRef} type="button" className="assistant-model-label" disabled={snap.activeBusy}
           aria-label={`${uiText('assistant.composer.model')}: ${selectedModelLabel}${selectedEffort ? ` ${uiText(`assistant.effort.${selectedEffort}`)}` : ''}`} aria-haspopup="menu" aria-expanded={modelMenuOpen}
@@ -853,9 +866,9 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           </button>
         )}
         <ConversationChip stats={stats} usage={contextWindow ?? undefined} breakdown={snap.contextUsage?.breakdown} />
-      </div>}
       </div>
-      {dropping && !readOnly && <div className="assistant-drop-overlay" role="status"><span>{uiText('assistant.attachment.drop')}</span></div>}
+      </div>
+      {dropping && !asMessage && <div className="assistant-drop-overlay" role="status"><span>{uiText('assistant.attachment.drop')}</span></div>}
       </div>
     </div>
   )

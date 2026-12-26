@@ -39,7 +39,7 @@ const stats: ConversationStatistics = { turns: 6, steps: 12, inputTokens: 1200, 
 function mount(overrides: Partial<TranscriptProps> = {}, list = items()) {
   const searchable = searchableMessages(list)
   const props: TranscriptProps = {
-    items: list, messages: galleryMessages, conversationId: 'gallery', stats, busy: false, phase: 'working', readOnly: false, showTimestamps: true,
+    items: list, messages: galleryMessages, conversationId: 'gallery', stats, busy: false, phase: 'working', showTimestamps: true,
     questionStates: questionCardStates(galleryMessages, galleryOpenQuestionId), searchIndex: new Map(searchable.map((message, index) => [message, index])),
     onAnswer: vi.fn(), onStop: vi.fn(), onOpenStep: vi.fn(), ...overrides
   }
@@ -330,8 +330,8 @@ describe('transcript display', () => {
     expect(within(busy.view.container.querySelector<HTMLElement>('.assistant-plan-review')!).queryByRole('button', { name: 'Yes, implement it' })).toBeNull()
   })
 
-  it('renders channel mirrors read-only: same Markdown, question buttons disabled', () => {
-    const { view } = mount({ readOnly: true })
+  it('disables the open question\'s buttons while a turn runs', () => {
+    const { view } = mount({ busy: true })
     const open = turnSection(view.container, 'u6').querySelector<HTMLElement>('.assistant-question')!
     expect(within(open).getAllByRole('button').every(button => (button as HTMLButtonElement).disabled)).toBe(true)
     expect(markdown).toHaveBeenCalledWith(expect.objectContaining({ value: REPLY_MARKDOWN }), expect.anything())

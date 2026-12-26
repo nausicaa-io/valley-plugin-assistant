@@ -133,7 +133,7 @@ assistant/
 │   ├── channel.md                 connection settings and instructions (credentials stay in core)
 │   ├── inbound.jsonl              provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
 │   └── outbound.jsonl             deliveries with provider receipts, reply and button projections, button handles
-├── chats/<chat id>/               everything of one conversation, app chat or Telegram/WhatsApp mirror
+├── chats/<chat id>/               everything of one conversation, app chat or Telegram/WhatsApp chat
 │   ├── chat.json                  title, source, project, settings (model, effort, personality, commands and their
 │   │                              revision), pinned: the only copy of each value
 │   ├── instructions.md            only once the user writes instructions for this chat (Conversation tab); removed when emptied
@@ -253,7 +253,7 @@ reason so the model asks again, never cut. The recommended option is shown first
   Space. The message list is the host scroll panel's own document, so the composer hands focus over: Shift+Tab in the
   composer focuses the open card, Tab or Escape on the card returns to the composer. Typing in the composer answers too (a typed option label counts as that option). Answered, the card shows the
   choice and no active buttons; once a newer turn started, an unanswered card is disabled. Telegram and WhatsApp
-  mirrors show the same cards, read-only.
+  conversations show the same cards: a question is answered in either place, and the other closes its buttons.
 - **Telegram:** one message with an inline keyboard, one option per row (`callback_data` `q:<question id>:<option>`);
   every press is acknowledged; an accepted one turns the keyboard into "✓ <choice>", a repeated or stale one is told
   "Already answered", a press by anyone but the question's recipient is refused. The recommended option carries
@@ -390,7 +390,7 @@ Valley release maintainers explicitly import the compiled artifact into the appl
 
 The model label's menu has a Reasoning effort submenu with Default plus only the levels the selected model supports; the choice is saved per conversation. Default uses the provider default. Changing models clears an incompatible effort. DeepSeek thinking continuation is retained privately with the conversation and returned to the same provider/model for tool calls. Model pickers include usable API-key connections and discovered local models; unavailable saved selections never silently switch providers.
 
-Chat, Telegram, and WhatsApp have separate sidebar views. Connection status appears per conversation; remote chats are read-only mirrors with a compact connection strip. A green indicator requires a successful Telegram poll or authenticated WhatsApp webhook. Failed reply delivery appears in the mirrored conversation. Channel rows use equal 5px list insets, a renameable chat title and full last-chat date/time above the original channel identity. Time mode preserves date grouping. Projects and the ordinary New Chat button remain in Chat.
+Chat, Telegram, and WhatsApp have separate sidebar views. Connection status appears per conversation. A Telegram or WhatsApp conversation has the same composer as any other: what you write in Valley runs a turn, and the channel shows your text, marked as written in Valley, then the answer. With "Send as message" on, the text goes to the channel as the bot, without a turn. Attached files are named in the channel, not sent. A green indicator requires a successful Telegram poll or authenticated WhatsApp webhook. Failed reply delivery appears in the conversation. Channel rows use equal 5px list insets, a renameable chat title and full last-chat date/time above the original channel identity. Time mode preserves date grouping. Projects and the ordinary New Chat button remain in Chat.
 
 The Conversation sidebar and composer offer Realm only and Full access. Realm only confines file and terminal work to the realm. Full access enables external files, folders, and terminal commands directly in any conversation, including Desktop coding, without requiring a Project or folder picker. Explicit Guards and unsaved-editor protections still apply. Turning Full access off invalidates external access and stops affected processes. Projects continue to provide shared instructions and a preferred working directory; deleting one never deletes its files.
 
