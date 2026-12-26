@@ -560,8 +560,9 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     }
     if (typed?.kind === 'unavailable') { setAttachmentError(uiText('assistant.command.reply.channelOnly', { command: typed.command.name })); return }
     if (typed?.kind === 'unknown' && commandMenu.loaded) { setAttachmentError(uiText('assistant.command.reply.unknownHere', { command: typed.name })); return }
-    // A reached budget that pauses holds back new turns only; the banner above the composer says so.
-    if (utility.budgetExceeded && utility.budgetBehavior === 'pause') return
+    // A reached budget that pauses holds back new turns only; the banner above the composer says so. The backend refuses
+    // them too, so the draft stays here; the numbers are read again, in case the month or the budget changed.
+    if (utility.budgetExceeded && utility.budgetBehavior === 'pause') { void refreshUtilitySummary(api); return }
     const atts = attachments
     setCommandNotice('')
     setDraft('')

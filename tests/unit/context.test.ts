@@ -4,7 +4,7 @@ import { COMPACTION_INSTRUCTION, ContextEngine, SUMMARY_OPEN_TAG, compactedView,
 import { contextBreakdown, contextUsage, estimateTokens, meteredTokens } from '../../src/backend/context/tokenMeter'
 import { readSpilled, spillToolResult, fitBytes } from '../../src/backend/context/spill'
 import { TRIM_MARKER, trimToolResult } from '../../src/backend/context/pruner'
-import { OUTPUT_READ_BYTES, SPILL_HEAD_BYTES, SPILL_INLINE_BYTES, SPILL_TAIL_BYTES, TRIM_HEAD_CHARS, TRIM_KEEP_RECENT_TURNS, TRIM_TAIL_CHARS, TRIM_THRESHOLD_CHARS, compactionThreshold, retainedTokens, summaryMaxTokens } from '../../src/backend/context/limits'
+import { ASSUMED_WINDOW, OUTPUT_READ_BYTES, SPILL_HEAD_BYTES, SPILL_INLINE_BYTES, SPILL_TAIL_BYTES, TRIM_HEAD_CHARS, TRIM_KEEP_RECENT_TURNS, TRIM_TAIL_CHARS, TRIM_THRESHOLD_CHARS, compactionThreshold, retainedTokens, summaryMaxTokens } from '../../src/backend/context/limits'
 import type { AiChatRequest, AiMessage } from '../../src/types'
 
 const encoder = new TextEncoder()
@@ -138,7 +138,17 @@ describe('compaction', () => {
     expect(store.memory.tree(store.base)).toEqual([])
   })
 
-  it('does nothing below the threshold, and does not compact a conversation with an unknown window on its own', async () => {
+  it('compacts a long conversation of a model with an unknown window at the assumed one, which it never shows', async () => {
+    const store = memoryStore(), engine = new ContextEngine(store, summary())
+    const messages = history(12, 30_000)
+    expect(estimateTokens(request(messages))).toBeGreaterThan(compactionThreshold(ASSUMED_WINDOW))
+    const result = await engine.prepare(request(messages), { capacity: null })
+    expect(result.compaction).toMatchObject({ reason: 'threshold', outcome: 'completed' })
+    expect(result.usage.capacity).toBeNull()
+    expect(result.usage.inputTokens).toBeLessThan(compactionThreshold(ASSUMED_WINDOW))
+  })
+
+  it('does nothing below the threshold, with a known window or the assumed one', async () => {
     const store = memoryStore(), summarize = summary(), engine = new ContextEngine(store, summarize)
     const messages = history(6, 3000)
     const estimate = estimateTokens(request(messages))

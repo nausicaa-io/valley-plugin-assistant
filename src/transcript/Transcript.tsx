@@ -160,7 +160,8 @@ function ReplyRow({ block }: { block: ReplyData }): ReactElement {
 
 const ERROR_TITLES: Record<string, string> = {
   TURN_STEP_LIMIT: 'assistant.failure.stepLimit', TURN_TIMEOUT: 'assistant.failure.timeout', TURN_CALL_LIMIT: 'assistant.failure.callLimit',
-  AI_REQUEST_TOO_LARGE: 'assistant.failure.tooLarge', PROVIDER_BUSY: 'assistant.failure.busy'
+  AI_REQUEST_TOO_LARGE: 'assistant.failure.tooLarge', PROVIDER_BUSY: 'assistant.failure.busy',
+  BUDGET_PAUSED: 'assistant.utility.budgetReached'
 }
 
 /** The code and readable message of a failure: `CODE: message` (a refused tool or a turn limit) or plain text. */

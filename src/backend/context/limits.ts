@@ -23,7 +23,12 @@ export const OUTPUT_RESERVE_RATIO = 0.2
 export const COMPACTION_THRESHOLD_RATIO = 0.8
 /** Share of the request budget (window minus reserve) kept verbatim at the end of the history. */
 export const COMPACTION_RETAIN_RATIO = 0.16
-/** With an unknown window (only a manual compaction runs then), the newest user turns kept verbatim. */
+/**
+ * The window a conversation is compacted for when the model's record names none: below every cloud model Valley offers, so
+ * a long chat is summarised before a provider refuses it. It is never shown as the model's size.
+ */
+export const ASSUMED_WINDOW = 64_000
+/** A manual compaction with an unknown window keeps this many of the newest user turns verbatim. */
 export const COMPACTION_RETAIN_TURNS = 2
 /** The summary request may answer with at most this many tokens, and at most this share of the window. */
 export const SUMMARY_MAX_TOKENS = 8192

@@ -3,7 +3,7 @@ import type { AiChatRequest, AiMessage } from '../../types'
 import type { ContextAnchor, ContextUsage } from '../../contracts/context'
 import type { ChatLog, ChatStore, CompactionEvent, CompactionRecord } from '../persistence/chatStore'
 import type { ModelTrace } from '../trajectory/recorder'
-import { COMPACTION_RETAIN_TURNS, TRIM_KEEP_RECENT_TURNS, compactionThreshold, retainedTokens, summaryMaxTokens } from './limits'
+import { ASSUMED_WINDOW, COMPACTION_RETAIN_TURNS, TRIM_KEEP_RECENT_TURNS, compactionThreshold, retainedTokens, summaryMaxTokens } from './limits'
 import { trimToolResult } from './pruner'
 import { contextUsage, estimateTokens, meteredTokens } from './tokenMeter'
 
@@ -114,7 +114,7 @@ export function planCompaction(view: readonly AiMessage[], state: ChatLog['compa
 export type Summarize = (request: AiChatRequest, signal: AbortSignal | undefined, onProgress: () => void) => Promise<{ text: string; inputTokens?: number; outputTokens?: number }>
 
 export interface PrepareOptions {
-  /** The model's window in tokens, or null when it is unknown (then only a manual compaction runs). */
+  /** The model's window in tokens, or null when it is unknown (it is then compacted on its own as if it were `ASSUMED_WINDOW`). */
   capacity: number | null
   /** No tool result from this message on is trimmed and no message from its turn on is summarised (a pending plan approval or question). */
   protectFrom?: string
@@ -164,15 +164,15 @@ export class ContextEngine {
     const anchor = this.anchors.get(id) ?? log.contextAnchor
     let view = compactedView(history, state), prepared = assemble(view), metered = meteredTokens(prepared, anchor)
     const usage = () => contextUsage(prepared, options.capacity, { inputTokens: metered.tokens, estimated: true })
-    const manual = options.reason === 'manual', threshold = options.capacity ? compactionThreshold(options.capacity) : null
+    const manual = options.reason === 'manual', window = options.capacity || (manual ? null : ASSUMED_WINDOW), threshold = window ? compactionThreshold(window) : null
     const turns = userTurns(history).length
     const pressure = () => threshold !== null && metered.tokens >= threshold
     if (!manual && (!pressure() || state.failedAtTurns === turns)) return { request: prepared, usage: usage() }
-    const plan = planCompaction(view, state, { capacity: options.capacity, anchor, protectFrom: options.protectFrom, summarize: true })
+    const plan = planCompaction(view, state, { capacity: window, anchor, protectFrom: options.protectFrom, summarize: true })
     // Trimming alone may be enough; summarise only what is still needed.
     const trimmedView = plan.trim.length ? compactedView(history, { ...state, trimmed: new Set([...state.trimmed, ...plan.trim]) }) : view
     const summarize = manual || (threshold !== null && meteredTokens(assemble(trimmedView), anchor).tokens >= threshold)
-    const cut = summarize ? planCompaction(trimmedView, { ...state, trimmed: new Set([...state.trimmed, ...plan.trim]) }, { capacity: options.capacity, anchor, protectFrom: options.protectFrom, summarize: true }).cut : 0
+    const cut = summarize ? planCompaction(trimmedView, { ...state, trimmed: new Set([...state.trimmed, ...plan.trim]) }, { capacity: window, anchor, protectFrom: options.protectFrom, summarize: true }).cut : 0
     if (!plan.trim.length && cut <= plan.start) return { request: prepared, usage: usage(), outcome: 'nothing' }
 
     const compactionId = crypto.randomUUID()
@@ -190,7 +190,7 @@ export class ContextEngine {
         const keep = view[cut]
         await options.onCompacting?.(true)
         try {
-          const summaryRequest: AiChatRequest = { ...request, requestId: crypto.randomUUID(), operation: 'assistant.compaction', messages: [...system, ...view.slice(0, cut), { role: 'user', content: compactionInstruction(options.focus) }], maxTokens: summaryMaxTokens(options.capacity) }
+          const summaryRequest: AiChatRequest = { ...request, requestId: crypto.randomUUID(), operation: 'assistant.compaction', messages: [...system, ...view.slice(0, cut), { role: 'user', content: compactionInstruction(options.focus) }], maxTokens: summaryMaxTokens(window) }
           const step = options.trace?.model(request.model, { messages: summaryRequest.messages, tools: summaryRequest.tools?.length ?? 0, definitions: summaryRequest.tools, options: { provider: request.provider, reasoningEffort: request.reasoningEffort, maxTokens: summaryRequest.maxTokens } })
           let result: Awaited<ReturnType<Summarize>>
           try { result = await this.summarize(summaryRequest, options.signal, () => { step?.firstToken(); options.onProgress?.() }) }

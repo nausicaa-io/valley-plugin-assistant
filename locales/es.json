@@ -1224,6 +1224,10 @@
   "assistant.utility.behaviorWarn": "Avisar antes de enviar",
   "assistant.utility.behaviorPause": "Pausar ejecuciones",
   "assistant.utility.budgetReached": "Se alcanzó el presupuesto mensual del asistente.",
+  "assistant.utility.costCapReached": "Se alcanzó el límite mensual de gasto de ${{value}} (estimado).",
+  "assistant.utility.tokenCapReached": "Se alcanzó el límite mensual de {{value}} tokens.",
+  "assistant.utility.unpriced": "sin precio conocido, contado como un modelo grande",
+  "assistant.failure.budgetPaused": "{{reason}} El presupuesto está configurado para pausar, así que no se consultó ningún modelo. Tu mensaje se conserva: aumenta el límite o reinicia el contador en Valley, en Assistant → Presupuestos, y continúa.",
   "assistant.utility.noProviderHint": "Conecta un proveedor de IA en los ajustes de Valley para empezar.",
   "assistant.utility.openProviders": "Abrir proveedores de IA"
 }

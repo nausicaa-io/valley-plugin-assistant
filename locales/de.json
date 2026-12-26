@@ -1224,6 +1224,10 @@
   "assistant.utility.behaviorWarn": "Vor dem Senden warnen",
   "assistant.utility.behaviorPause": "Neue Läufe pausieren",
   "assistant.utility.budgetReached": "Monatliches Assistant-Budget erreicht.",
+  "assistant.utility.costCapReached": "Das monatliche Kostenlimit von ${{value}} (geschätzt) ist erreicht.",
+  "assistant.utility.tokenCapReached": "Das monatliche Limit von {{value}} Tokens ist erreicht.",
+  "assistant.utility.unpriced": "kein bekannter Preis, gezählt wie ein großes Modell",
+  "assistant.failure.budgetPaused": "{{reason}} Das Budget steht auf Pausieren, deshalb wurde kein Modell gefragt. Deine Nachricht bleibt erhalten: Erhöhe das Limit oder setze den Zähler in Valley unter Assistant → Budgets zurück und fahre dann fort.",
   "assistant.utility.noProviderHint": "Verbinde zuerst einen KI-Anbieter in den Valley-Einstellungen.",
   "assistant.utility.openProviders": "KI-Anbieter öffnen"
 }

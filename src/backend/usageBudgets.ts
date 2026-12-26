@@ -3,6 +3,7 @@ import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { chatStore, type ChatStore } from './persistence/chatStore'
 import { readJsonl } from './persistence/jsonl'
 import type { StoredTrajectoryRecord } from '../trajectory/types'
+import { t } from './runtime'
 
 export interface AssistantBudgetConfig {
   monthlyCostUsd?: number
@@ -26,6 +27,8 @@ export interface AssistantModelUsage {
   outputTokens: number
   calls: number
   estimatedCostUsd: number
+  /** No price is known for this model; it is counted at `UNPRICED_RATE`. */
+  unpriced?: boolean
 }
 
 export interface AssistantConversationUsageRow {
@@ -72,11 +75,49 @@ const ESTIMATE_RATES: Array<{ match: RegExp; input: number; output: number }> = 
   { match: /grok/i, input: 3, output: 15 }
 ]
 
-function estimateUsd(provider: string, model: string, inputTokens: number, outputTokens: number): number {
-  if (provider === 'ollama' || provider === 'laya') return 0
-  const rate = ESTIMATE_RATES.find((entry) => entry.match.test(model))
-  if (!rate) return 0
-  return (inputTokens * rate.input + outputTokens * rate.output) / 1_000_000
+/** A model without a known price is never free: it counts at the rate of a large current model, and the Usage page says so. */
+export const UNPRICED_RATE = { input: 3, output: 15 }
+
+function estimateUsd(provider: string, model: string, inputTokens: number, outputTokens: number): { usd: number; unpriced: boolean } {
+  if (provider === 'ollama' || provider === 'laya') return { usd: 0, unpriced: false }
+  const known = ESTIMATE_RATES.find((entry) => entry.match.test(model)), rate = known ?? UNPRICED_RATE
+  return { usd: (inputTokens * rate.input + outputTokens * rate.output) / 1_000_000, unpriced: !known }
+}
+
+/** What one recorded model call used and is estimated to cost. */
+function callUsage(record: ModelCall) {
+  const input = Math.max(0, record.inputTokens ?? 0), output = Math.max(0, record.outputTokens ?? 0), cached = Math.max(0, record.cachedInputTokens ?? 0)
+  const provider = record.options?.provider ?? 'unknown', model = record.model ?? 'unknown'
+  const { usd: cost, unpriced } = estimateUsd(provider, model, Math.max(0, input - cached) + cached * 0.1, output)
+  return { at: record.startedAt ?? record.turnStartedAt ?? 0, input, output, cached, provider, model, cost, unpriced }
+}
+
+const monthStartOf = (now: Date): number => new Date(now.getFullYear(), now.getMonth(), 1).getTime()
+
+/** The cap a month's use has reached, in words, or undefined below both. */
+function reachedCap(budget: AssistantBudgetConfig, used: { cost: number; tokens: number }): string | undefined {
+  if (budget.monthlyCostUsd && used.cost >= budget.monthlyCostUsd) return t('assistant.utility.costCapReached', { value: budget.monthlyCostUsd.toFixed(2) })
+  if (budget.monthlyTokens && used.tokens >= budget.monthlyTokens) return t('assistant.utility.tokenCapReached', { value: budget.monthlyTokens.toLocaleString('en-US') })
+  return undefined
+}
+
+/**
+ * Why no model call may start now: the cap that is reached while the budget is set to pause; undefined otherwise. Chats
+ * untouched this month are not read. `running` is always counted, once `settle` has written the calls it already made.
+ */
+export async function budgetHold(store: ChatStore, running?: { conversationId: string; settle(): Promise<void> }): Promise<string | undefined> {
+  const budget = await readAssistantBudget(store)
+  if (budget.behavior !== 'pause' || (!budget.monthlyCostUsd && !budget.monthlyTokens)) return undefined
+  await running?.settle()
+  const since = Math.max(monthStartOf(new Date()), budget.resetAt ?? 0), used = { cost: 0, tokens: 0 }
+  for (const chat of await store.list()) {
+    if (chat.id !== running?.conversationId && (chat.updatedAt ?? since) < since) continue
+    for (const record of await modelCalls(store, chat.id)) {
+      const call = callUsage(record)
+      if (call.at >= since) { used.cost += call.cost; used.tokens += call.input + call.output }
+    }
+  }
+  return reachedCap(budget, used)
 }
 
 export async function readAssistantBudget(store: ChatStore): Promise<AssistantBudgetConfig> {
@@ -144,7 +185,7 @@ function isoWeek(ts: number): string {
 export async function readAssistantUsageSummary(store: ChatStore): Promise<AssistantUsageSummary> {
   const [budget, chats] = await Promise.all([readAssistantBudget(store), store.list()])
   const now = new Date()
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime()
+  const monthStart = monthStartOf(now)
   const cutoff = budget.resetAt ?? 0
 
   const month = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, calls: 0, estimatedCostUsd: 0 }
@@ -166,14 +207,8 @@ export async function readAssistantUsageSummary(store: ChatStore): Promise<Assis
 
   for (const chat of chats) {
     for (const record of await modelCalls(store, chat.id)) {
-      const ts = record.startedAt ?? record.turnStartedAt ?? 0
+      const { at: ts, input, output, cached, provider, model, cost, unpriced } = callUsage(record)
       if (!ts || ts < cutoff) continue
-      const input = Math.max(0, record.inputTokens ?? 0)
-      const output = Math.max(0, record.outputTokens ?? 0)
-      const cached = Math.max(0, record.cachedInputTokens ?? 0)
-      const provider = record.options?.provider ?? 'unknown'
-      const model = record.model ?? 'unknown'
-      const cost = estimateUsd(provider, model, Math.max(0, input - cached) + cached * 0.1, output)
 
       allTime.inputTokens += input
       allTime.outputTokens += output
@@ -195,7 +230,7 @@ export async function readAssistantUsageSummary(store: ChatStore): Promise<Assis
       bumpBucket(monthlyMap, isoMonth(ts), input, output, cost)
 
       const mKey = `${provider}:${model}`
-      const m = modelMap.get(mKey) ?? { provider, model, inputTokens: 0, outputTokens: 0, calls: 0, estimatedCostUsd: 0 }
+      const m = modelMap.get(mKey) ?? { provider, model, inputTokens: 0, outputTokens: 0, calls: 0, estimatedCostUsd: 0, ...(unpriced ? { unpriced } : {}) }
       m.inputTokens += input
       m.outputTokens += output
       m.calls += 1
@@ -224,12 +259,7 @@ export async function readAssistantUsageSummary(store: ChatStore): Promise<Assis
   const costRatio = budget.monthlyCostUsd ? month.estimatedCostUsd / budget.monthlyCostUsd : 0
   const tokenRatio = budget.monthlyTokens ? monthTotalTokens / budget.monthlyTokens : 0
   const maxRatio = Math.max(costRatio, tokenRatio)
-  const exceeded = Boolean((budget.monthlyCostUsd && month.estimatedCostUsd >= budget.monthlyCostUsd) || (budget.monthlyTokens && monthTotalTokens >= budget.monthlyTokens))
-  const reason = budget.monthlyCostUsd && month.estimatedCostUsd >= budget.monthlyCostUsd
-    ? `Monthly estimated spend cap ($${budget.monthlyCostUsd.toFixed(2)}) reached.`
-    : budget.monthlyTokens && monthTotalTokens >= budget.monthlyTokens
-      ? `Monthly token cap (${budget.monthlyTokens.toLocaleString()}) reached.`
-      : undefined
+  const reason = reachedCap(budget, { cost: month.estimatedCostUsd, tokens: monthTotalTokens })
 
   const sortBuckets = (map: Map<string, AssistantUsageBucket>, limit: number): AssistantUsageBucket[] =>
     [...map.values()].sort((a, b) => a.period.localeCompare(b.period)).slice(-limit)
@@ -246,7 +276,7 @@ export async function readAssistantUsageSummary(store: ChatStore): Promise<Assis
     byConversation: [...chatMap.values()].sort((a, b) => (b.inputTokens + b.outputTokens) - (a.inputTokens + a.outputTokens)).slice(0, 20),
     budget,
     status: {
-      exceeded,
+      exceeded: reason !== undefined,
       ...(budget.monthlyCostUsd || budget.monthlyTokens ? { percentUsed: Math.round(maxRatio * 100) } : {}),
       ...(reason ? { reason } : {}),
       behavior: budget.behavior

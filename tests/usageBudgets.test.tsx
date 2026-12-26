@@ -8,7 +8,7 @@ import config from '../config.json'
 import { register } from '../src/index'
 import { getStore } from '../src/store'
 import { setAssistantWorkspaceView } from '../src/workspaceView'
-import { usageBudgetHandlers, type AssistantUsageSummary } from '../src/backend/usageBudgets'
+import { budgetHold, usageBudgetHandlers, type AssistantUsageSummary } from '../src/backend/usageBudgets'
 import { clearTrajectory, trajectorySink } from '../src/backend/trajectory/store'
 import type { StoredTrajectoryRecord } from '../src/trajectory/types'
 
@@ -66,6 +66,27 @@ describe('usage and budgets from the chats\' own trajectory files', () => {
     expect(reset.status.exceeded).toBe(false)
     expect(reset.budget).toMatchObject({ monthlyTokens: 1000, behavior: 'pause' })
     expect(reset.allTime.calls).toBe(0)
+  })
+
+  it('never counts a model without a known price as free, and says which one it is', async () => {
+    const test = await fixture()
+    await test.record({ ...model('moss', 'r1', 1_000_000, 100_000), model: 'fern-1', options: { provider: 'meadow' } })
+    await test.record({ ...model('moss', 'r2', 1_000_000, 100_000), model: 'fern-local', options: { provider: 'ollama' } })
+    const summary = await test.handlers['budget.set']({ monthlyCostUsd: 4, behavior: 'pause' }) as AssistantUsageSummary
+    expect(summary.month.estimatedCostUsd).toBeCloseTo(3 + 1.5, 10)
+    expect(summary.byModel.map(row => [row.model, row.unpriced ?? false])).toEqual(expect.arrayContaining([['fern-1', true], ['fern-local', false]]))
+    expect(summary.status).toMatchObject({ exceeded: true, reason: 'The monthly spend cap of $4.00 (estimated) is reached.' })
+    expect(await budgetHold(test.store, { conversationId: 'moss', settle: async () => {} })).toBe(summary.status.reason)
+  })
+
+  it('holds nothing back without a cap, below it, when it only warns, or for an earlier month', async () => {
+    const test = await fixture()
+    await test.record(model('moss', 'r1', 1200, 80, Date.now() - 40 * 24 * 60 * 60 * 1000))
+    await test.record(model('tg-telegram-42', 'r1', 300, 20))
+    for (const budget of [{ behavior: 'pause' }, { monthlyTokens: 1000, behavior: 'pause' }, { monthlyTokens: 100, behavior: 'warn' }]) {
+      await test.handlers['budget.set'](budget)
+      expect(await budgetHold(test.store, { conversationId: 'moss', settle: async () => {} })).toBeUndefined()
+    }
   })
 
   it('shows a recorded turn in the budget view', async () => {

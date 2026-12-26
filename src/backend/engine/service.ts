@@ -25,6 +25,7 @@ import { registerFileTools, type DocumentReader, type FileAccess, type HostInvok
 import { registerFileSearchTools } from '../tools/fileSearch'
 import type { OutboundDelivery } from '../channels/deliveryQueue'
 import { readConfig, readPersonality, readCommands } from '../store'
+import { budgetHold } from '../usageBudgets'
 import { compileInstructions } from '../configuration/instructions'
 import { effectiveSettings } from '../configuration/settings'
 import { executionContext, rootsFor } from '../projects'
@@ -60,6 +61,12 @@ import { channelConversationId } from '../channels/conversation'
 // A missing or closed originating window is an explicit unavailable result; no other window is ever chosen.
 // A provider's first output can take well over 10 s on a long context; a stuck host step still stops at its own 10 s.
 const PROVIDER_WAIT_MS = 60_000
+
+/** Refuses a model call while the budget is reached and set to pause, wherever the turn came from. */
+async function holdForBudget(store: ChatStore, running?: Parameters<typeof budgetHold>[1]): Promise<void> {
+  const reason = await budgetHold(store, running)
+  if (reason) throw Object.assign(new Error(t('assistant.failure.budgetPaused', { reason })), { code: 'BUDGET_PAUSED' })
+}
 
 /** The host's refusal of every command of a scope whose originating window was closed or reloaded; nothing ran. */
 const originGone = (error: unknown): boolean => { const detail = error as { code?: string; outcome?: string; message?: string } | undefined; return detail?.code === 'RENDERER_UNAVAILABLE' && detail.outcome === 'not-applied' && /originating application document/i.test(detail.message ?? '') }
@@ -385,6 +392,8 @@ export class AssistantRuntime {
       const key = `${expected.planId}:${expected.revision}`
       if ((await store.log(conversationId)).approvals.has(key)) return {}
       const plan = await plans.validate(thread, expected)
+      // A plan that could not start now stays open for review.
+      await holdForBudget(store)
       const files = await plans.files(plan)
       thread.mode = 'execute'; thread.plan!.status = 'approved'
       // The approval turn is a newer turn: a question still open closes.
@@ -439,6 +448,8 @@ export class AssistantRuntime {
     const answer = turn?.questionId ? { answer: { questionId: turn.questionId, ...(turn.answerOption !== undefined ? { option: turn.answerOption } : {}) } } : {}
     if (turn) await controls.message({ id: turn.id, role: 'user', content: turn.text || '[Attachment processing pending]', displayContent: display ?? turn.text, ...answer, ingestionState: 'pending', attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata })), ts: Date.now() })
     if (turn) trajectory.user({ messageId: turn.id, text: turn.text, attachments: turn.attachments?.length ?? 0 })
+    // The message is kept and Continue runs it later; nothing of a refused turn costs anything.
+    await holdForBudget(store)
     const approvalTurn = session.currentTurn?.id.startsWith('approval:') ? session.currentTurn.id : undefined
     if (approvalTurn) await plans.verifyApproved(thread, approvalTurn)
     progress.stage('loading conversation settings')
@@ -765,6 +776,8 @@ export class AssistantRuntime {
         prepare: async request => {
           progress.stage('preparing model context')
           await events
+          // A cap reached meanwhile, by this turn or another one, stops the turn here, before its next model call.
+          await holdForBudget(store, { conversationId: thread.id, settle: () => trajectory.flush() })
           const prepared = await context.prepare(request, { capacity, protectFrom, runtimeContext, signal: controls.signal, trace: trajectory, onProgress: () => progress.advance(),
             onCompacting: async active => { if (active) progress.stage('compacting the conversation', PROVIDER_WAIT_MS); await controls.state(active ? 'COMPACTING' : 'INFERRING') } })
           await controls.context(prepared.usage)

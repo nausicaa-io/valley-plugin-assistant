@@ -1224,6 +1224,10 @@
   "assistant.utility.behaviorWarn": "Avertir avant l’envoi",
   "assistant.utility.behaviorPause": "Mettre en pause les exécutions",
   "assistant.utility.budgetReached": "Budget mensuel de l’assistant atteint.",
+  "assistant.utility.costCapReached": "Le plafond mensuel de dépenses de ${{value}} (estimé) est atteint.",
+  "assistant.utility.tokenCapReached": "Le plafond mensuel de {{value}} jetons est atteint.",
+  "assistant.utility.unpriced": "prix inconnu, compté comme un grand modèle",
+  "assistant.failure.budgetPaused": "{{reason}} Le budget est réglé sur pause : aucun modèle n’a été interrogé. Votre message est conservé : relevez le plafond ou réinitialisez le compteur dans Valley, sous Assistant → Budgets, puis continuez.",
   "assistant.utility.noProviderHint": "Connectez un fournisseur d’IA dans les réglages de Valley pour commencer.",
   "assistant.utility.openProviders": "Ouvrir les fournisseurs d’IA"
 }

@@ -1224,6 +1224,10 @@
   "assistant.utility.behaviorWarn": "发送前提醒",
   "assistant.utility.behaviorPause": "暂停新运行",
   "assistant.utility.budgetReached": "已达到助手月度预算。",
+  "assistant.utility.costCapReached": "已达到每月 ${{value}} 的费用上限（估算）。",
+  "assistant.utility.tokenCapReached": "已达到每月 {{value}} 个 Token 的上限。",
+  "assistant.utility.unpriced": "价格未知，按大型模型计费估算",
+  "assistant.failure.budgetPaused": "{{reason}}预算设置为暂停，因此未调用任何模型。您的消息已保留：请在 Valley 的 Assistant → 预算中提高上限或重置计数，然后继续。",
   "assistant.utility.noProviderHint": "请先在 Valley 设置中连接一个 AI 提供商。",
   "assistant.utility.openProviders": "打开 AI 提供商"
 }
