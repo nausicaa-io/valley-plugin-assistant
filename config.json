@@ -9574,21 +9574,9 @@
       "hosts": [
         "api.telegram.org",
         "graph.facebook.com",
-        "lookaside.fbsbx.com",
-        "api.anthropic.com",
-        "api.deepseek.com",
-        "generativelanguage.googleapis.com",
-        "api.moonshot.ai",
-        "localhost",
-        "api.openai.com",
-        "api.x.ai"
-      ],
-      "allowUserEndpoints": true,
-      "allowPrivate": true
+        "lookaside.fbsbx.com"
+      ]
     },
-    "accounts": [
-      "ai.chat"
-    ],
     "credentials": true,
     "storage": {
       "realm": true,
@@ -9742,15 +9730,6 @@
       "location": {
         "area": "metadata",
         "path": "plugins/data/assistant/state"
-      }
-    },
-    {
-      "id": "harnesses",
-      "kind": "directory",
-      "store": "durable",
-      "location": {
-        "area": "metadata",
-        "path": "plugins/data/assistant/harnesses"
       }
     },
     {
