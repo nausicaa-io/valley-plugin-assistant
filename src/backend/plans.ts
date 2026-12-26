@@ -67,7 +67,7 @@ export class PlanService {
   }
   async validate(thread: AiChatThread, expected: { planId: string; revision: number; artifactHash: string; instructionSnapshotId: string }): Promise<SavedPlan> {
     const plan = saved((await this.store.log(thread.id)).plans.get(`${expected.planId}:${expected.revision}`))
-    if (!plan || plan.conversationId !== thread.id || plan.status !== 'review' || thread.plan?.id !== plan.id || thread.plan.revision !== plan.revision) throw new Error('This plan revision is no longer awaiting approval')
+    if (!plan || plan.conversationId !== thread.id || plan.status !== 'review' || thread.plan?.id !== plan.id || thread.plan.revision !== plan.revision || thread.plan.status !== 'review') throw new Error('This plan revision is no longer awaiting approval')
     if (plan.artifactHash !== expected.artifactHash || plan.instructionSnapshotId !== expected.instructionSnapshotId) throw new Error('The reviewed plan has changed')
     await this.verify(thread, plan)
     return plan

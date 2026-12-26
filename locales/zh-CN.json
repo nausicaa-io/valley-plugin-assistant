@@ -551,6 +551,7 @@
   "assistant.channel.connected": "已连接",
   "assistant.channel.readOnly": "只读镜像 · 请在 {{channel}} 中回复。",
   "assistant.channel.deliveryFailed": "消息未能送达",
+  "assistant.channel.typedInValley": "在 Valley 中写道：\n{{text}}",
   "assistant.plan.label": "计划",
   "assistant.plan.description": "先研究并审阅计划，再实施",
   "assistant.plan.review": "审阅此计划",

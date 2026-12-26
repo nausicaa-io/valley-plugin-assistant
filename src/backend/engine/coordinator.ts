@@ -262,7 +262,7 @@ export class SessionCoordinator {
         this.sessions.set(input.conversationId, session)
       }
       if (session) await this.hydrate(session, api)
-      const turn: QueuedTurn = { ...(input.compact ? { compact: true, ...(input.compactFocus ? { compactFocus: input.compactFocus } : {}) } : {}), admissionPending: input.admissionPending, targetReference: input.targetReference, targetFallback: input.targetFallback, inputFingerprint: input.inputFingerprint, questionId: input.questionId, ...(input.answerOption !== undefined ? { answerOption: input.answerOption } : {}), callbackData: input.callbackData, channelActor: input.channelActor, id: input.id, conversationId: input.conversationId, text: input.text, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
+      const turn: QueuedTurn = { ...(input.compact ? { compact: true, ...(input.compactFocus ? { compactFocus: input.compactFocus } : {}) } : {}), admissionPending: input.admissionPending, targetReference: input.targetReference, targetFallback: input.targetFallback, inputFingerprint: input.inputFingerprint, questionId: input.questionId, ...(input.answerOption !== undefined ? { answerOption: input.answerOption } : {}), callbackData: input.callbackData, channelActor: input.channelActor, ...(input.place ? { place: input.place } : {}), id: input.id, conversationId: input.conversationId, text: input.text, attachments: input.attachments ?? [], createdAt: Date.now(), priority: 0, editing: false }
       session.queue.push(turn)
       if (session.state === 'IDLE') session.state = 'QUEUED'
       await this.commit(session, 'enqueued', turn, [turnEvent(turn, 'PENDING'), ...effects], api)

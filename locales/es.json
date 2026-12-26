@@ -551,6 +551,7 @@
   "assistant.channel.connected": "Conectado",
   "assistant.channel.readOnly": "Vista de solo lectura · Responde en {{channel}}.",
   "assistant.channel.deliveryFailed": "No se pudo entregar el mensaje",
+  "assistant.channel.typedInValley": "Escrito en Valley:\n{{text}}",
   "assistant.plan.label": "Plan",
   "assistant.plan.description": "Investigar y revisar un plan antes de implementarlo",
   "assistant.plan.review": "Revisar este plan",

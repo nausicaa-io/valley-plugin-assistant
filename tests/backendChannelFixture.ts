@@ -23,7 +23,7 @@ vi.mock('../src/backend/store', () => ({
   readConfig: async () => ({ routing: { auto: false, default: { provider: 'openai', model: 'test-model' }, rules: [] }, providers: [{ provider: 'openai', configured: true, models: [{ id: 'test-model', contextWindow: 32000 }] }], connections: [{ id: 'openai', provider: 'openai', configured: true, models: [{ id: 'test-model' }] }] }),
   readPersonality: async () => null, readMemory: async () => [], readCommands: async () => fixtureHooks.commands, listPersonalities: async () => fixtureHooks.profiles
 }))
-vi.mock('../src/backend/configuration/settings', () => ({ effectiveSettings: async () => ({ importMaxBytes: 32 * 1024 * 1024, imageReader: '', ...fixtureHooks.settings }) }))
+vi.mock('../src/backend/configuration/settings', () => ({ configurationDiagnostics: () => [], effectiveSettings: async () => ({ importMaxBytes: 32 * 1024 * 1024, imageReader: '', ...fixtureHooks.settings }) }))
 vi.mock('../src/backend/configuration/instructions', () => ({ compileInstructions: (...args: unknown[]) => fixtureHooks.compile(...args) }))
 vi.mock('../src/backend/projects', () => ({ executionContext: async () => ({ cwd: '/realm', home: '/test-home', root: { id: 'root', path: '/realm' }, roots: [{ id: 'root', path: '/realm' }] }), executionFile: (_access: unknown, rootId: string, path: string) => ({ rootId, path }), rootsFor: async () => [] }))
 vi.mock('../src/backend/chatNaming', () => ({ scheduleChatNaming: vi.fn() }))

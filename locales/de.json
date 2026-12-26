@@ -551,6 +551,7 @@
   "assistant.channel.connected": "Verbunden",
   "assistant.channel.readOnly": "Schreibgeschützte Ansicht · In {{channel}} antworten.",
   "assistant.channel.deliveryFailed": "Nachricht konnte nicht zugestellt werden",
+  "assistant.channel.typedInValley": "In Valley geschrieben:\n{{text}}",
   "assistant.plan.label": "Plan",
   "assistant.plan.description": "Einen Plan erarbeiten und vor der Umsetzung prüfen",
   "assistant.plan.review": "Diesen Plan prüfen",

@@ -6,8 +6,8 @@ export const QUESTION_TTL_MS = 24 * 60 * 60 * 1000
 
 /**
  * A question the model asked with `ask_user`, kept in its chat's `events.jsonl` (`question/asked`, then
- * `question/answered` or `question/closed`); `run.json` holds the open one. It is answered only by its recipient: the
- * app's user for an app chat, the sender the turn came from for a Telegram or WhatsApp chat.
+ * `question/answered` or `question/closed`); `run.json` holds the open one. In a Telegram or WhatsApp chat its recipient,
+ * the sender the turn came from, answers it there; the app's user answers every question in Valley, in either kind of chat.
  */
 export interface Question extends OpenQuestion {
   conversationId: string
@@ -21,9 +21,10 @@ export interface Question extends OpenQuestion {
   closed?: 'superseded' | 'expired' | 'cleared'
 }
 
-export function newQuestion(spec: QuestionSpec, thread: Pick<AiChatThread, 'id' | 'channelId' | 'channelSenderId'>, now = Date.now()): Question {
+export function newQuestion(spec: QuestionSpec, thread: Pick<AiChatThread, 'id' | 'channelId' | 'channelSenderId' | 'chatRef'>, now = Date.now()): Question {
   const id = crypto.randomUUID()
-  return { ...spec, id, short: questionShortId(id), messageId: `question:${id}`, askedAt: now, conversationId: thread.id, connectionId: thread.channelId ?? 'local', recipientId: thread.channelSenderId ?? 'local-user', expiresAt: now + QUESTION_TTL_MS, state: 'OPEN' }
+  // Before anyone wrote from the channel its recipient is the chat's own person; a group's id is no sender and matches nobody.
+  return { ...spec, id, short: questionShortId(id), messageId: `question:${id}`, askedAt: now, conversationId: thread.id, connectionId: thread.channelId ?? 'local', recipientId: thread.channelSenderId ?? (thread.channelId ? thread.chatRef : undefined) ?? 'local-user', expiresAt: now + QUESTION_TTL_MS, state: 'OPEN' }
 }
 
 export const openOf = (question: Question): OpenQuestion => ({ id: question.id, short: question.short, messageId: question.messageId, askedAt: question.askedAt, question: question.question, ...(question.header ? { header: question.header } : {}), options: question.options, ...(question.recommended !== undefined ? { recommended: question.recommended } : {}), allowOther: question.allowOther })

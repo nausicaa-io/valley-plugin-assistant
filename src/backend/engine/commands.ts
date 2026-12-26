@@ -30,6 +30,8 @@ export interface ConversationCommandInput {
   channel?: ChannelInfo
   /** The sender of a channel message; a state-changing command needs the authenticated one. */
   actor?: { senderId?: string; chatType?: string }
+  /** Typed in Valley, also in a chat that shows in Telegram or WhatsApp: the app's own user, who needs no sender check. */
+  place?: 'valley'
 }
 export type ConversationCommandResult =
   | { handled: true }
@@ -141,7 +143,7 @@ async function customScope(ports: ConversationCommandPorts, input: ConversationC
  * commands become the text of the turn. Text that is not a command (`/etc/hosts …` included) goes to the model as it is.
  */
 export async function dispatchConversationCommand(input: ConversationCommandInput, ports: ConversationCommandPorts): Promise<ConversationCommandResult> {
-  const surface = surfaceOf(input.thread)
+  const surface = input.place === 'valley' ? 'app' : surfaceOf(input.thread)
   if (input.callbackData) {
     if (!parseModelPickerCallback(input.callbackData)) { await ports.reply(ports.text('assistant.command.reply.expired')); return done }
     if (surface !== 'app' && !authenticatedSender(input.thread, input.channel, input.actor)) { await ports.reply(ports.text('assistant.command.reply.notAuthenticated', { command: 'model' })); return done }

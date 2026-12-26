@@ -80,6 +80,8 @@ describe('plan artifacts written by the plugin', () => {
     const { service, thread, expected } = await setup()
     await expect(service.validate({ ...thread, id: 'moss' }, expected)).rejects.toThrow('no longer awaiting')
     await expect(service.validate(thread, { ...expected, revision: 2 })).rejects.toThrow('no longer awaiting')
+    // The conversation moved on to changes: the reviewed revision is no longer the one to approve.
+    await expect(service.validate({ ...thread, plan: { ...thread.plan!, status: 'changes' } }, expected)).rejects.toThrow('no longer awaiting')
     state.hash = 'b'.repeat(64)
     await expect(service.validate(thread, expected)).rejects.toThrow('Instructions changed')
     state.hash = expected.instructionSnapshotId; state.retained = true

@@ -551,6 +551,7 @@
   "assistant.channel.connected": "Connected",
   "assistant.channel.readOnly": "Read-only mirror · Reply in {{channel}}.",
   "assistant.channel.deliveryFailed": "Message could not be delivered",
+  "assistant.channel.typedInValley": "Written in Valley:\n{{text}}",
   "assistant.plan.label": "Plan",
   "assistant.plan.description": "Research and review a plan before implementation",
   "assistant.plan.review": "Review this plan",

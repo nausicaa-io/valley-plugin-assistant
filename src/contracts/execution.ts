@@ -16,6 +16,8 @@ export interface QueuedTurn {
   /** The option of the open question this turn answers by a button press. */
   answerOption?: number
   channelActor?: { senderId: string; topicId?: string; chatType?: import('./channel').MessageDestination['chatType'] }
+  /** Set when the person typed it in Valley's composer; a command's or workflow's turn never carries it. */
+  place?: 'valley'
   callbackData?: string
   id: string
   conversationId: string
@@ -62,6 +64,8 @@ export interface TurnSubmission {
   /** The option of the open question this turn answers by a button press. */
   answerOption?: number
   channelActor?: { senderId: string; topicId?: string; chatType?: import('./channel').MessageDestination['chatType'] }
+  /** Set when the person typed it in Valley's composer; a command's or workflow's turn never carries it. */
+  place?: 'valley'
   callbackData?: string
   id: string
   conversationId: string

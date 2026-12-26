@@ -1,4 +1,4 @@
-import { ChannelReplyService } from '../channels/replies'
+import { ChannelReplyService, channelPlace } from '../channels/replies'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { registerChannelTools } from '../channels/tools'
@@ -47,7 +47,7 @@ import { providerRequest } from '../runtimes/model'
 import { scheduleChatNaming } from '../chatNaming'
 import { referenceAttachments } from '../attachments'
 import { answerContext, messageQuestionOf, newQuestion, openOf, surfaceOfThread, type Question } from '../questions'
-import { matchAnswer, parseQuestionCallback, questionCallback, validateQuestion, QUESTION_LIMITS, type QuestionSurface } from '../../questions'
+import { matchAnswer, parseQuestionCallback, validateQuestion, QUESTION_LIMITS, type QuestionSurface } from '../../questions'
 import { REALM_ROOT, t } from '../runtime'
 import { supportedEfforts } from '../../models'
 import { listSkills, modelSkills, userSkills, skillCatalog, skillContent, readSkillFile, type Skill } from '../skills'
@@ -74,6 +74,8 @@ function routedModel(thread: Pick<AiChatThread, 'model'>, config: AssistantConfi
 
 export class AssistantRuntime {
   private naming = new Map<string, { runId: string; model: ReturnType<typeof route> }>()
+  /** Conversations whose message typed in Valley is on its way to the channel chat. */
+  private typed = new Map<string, Promise<void>>()
   readonly store: ChatStore
   readonly coordinator: SessionCoordinator
   readonly channels: ChannelBus
@@ -83,7 +85,7 @@ export class AssistantRuntime {
     this.store = chatStore()
     this.plans = new PlanService(this.store)
     this.channels = new ChannelBus(channelStore(), async () => { throw new Error('Local delivery uses the conversation transcript') })
-    this.replies = new ChannelReplyService(channelStore(), this.channels)
+    this.replies = this.repliesFor(channelStore(), this.channels)
     this.coordinator = new SessionCoordinator(this.store, {
       run: (session, turn, controls) => this.run(session, turn, controls),
       project: async (session, restoring, owner) => {
@@ -98,12 +100,27 @@ export class AssistantRuntime {
           this.naming.delete(session.conversationId)
           if (!restoring && !session.error && ['IDLE', 'AWAITING_QUESTION'].includes(session.state)) scheduleChatNaming(REALM_ROOT, session.conversationId, naming.model, api)
         }
-        const replies = owner ? new ChannelReplyService(channelStore(owner), new ChannelBus(channelStore(owner), async () => { throw new Error('Local delivery uses the conversation transcript') }, owner)) : this.replies
+        // The buttons of a question or plan answered in either place close in the background, with the backend's own access.
+        void this.replies.settle(session).catch(() => undefined)
+        const replies = owner ? this.repliesFor(channelStore(owner), new ChannelBus(channelStore(owner), async () => { throw new Error('Local delivery uses the conversation transcript') }, owner), owner) : this.replies
+        // What was typed in Valley reaches the phone before its answer.
+        await this.typed.get(session.conversationId)
         const delivery = await replies.deliver(session)
         for (const error of delivery.errors) api.rpc.emit('delivery.error', { conversationId: session.conversationId, error })
       },
       publish: (session, event, owner) => (owner ?? this.api).rpc.emit('session.changed', { session, event })
     })
+  }
+  private repliesFor(store: ReturnType<typeof channelStore>, bus: ChannelBus, api?: PluginBackendOperationContext['api']) {
+    return new ChannelReplyService(store, bus, undefined, (destination, content) => api ? channelManager.dispatch(destination, content, undefined, api) : channelManager.dispatch(destination, content))
+  }
+  /** Shows a message typed in Valley in the conversation's channel chat; a message that could not be shown never stops its turn. */
+  private showTyped(thread: AiChatThread, turn: TurnSubmission, bus: ChannelBus, api: PluginBackendOperationContext['api']): void {
+    const shown: Promise<void> = this.repliesFor(bus.store, bus, api).typed(thread, { id: turn.id, text: turn.text, files: turn.attachments?.map(item => item.fileName) })
+      .then(result => result.errors, error => [error instanceof Error ? error.message : String(error)])
+      .then(errors => { for (const error of errors) this.api.rpc.emit('delivery.error', { conversationId: thread.id, error }) })
+      .finally(() => { if (this.typed.get(thread.id) === shown) this.typed.delete(thread.id) })
+    this.typed.set(thread.id, shown)
   }
   async restore() {
     await this.channels.deliveries.recover(); await this.replies.recover(); await this.coordinator.restore()
@@ -137,14 +154,14 @@ export class AssistantRuntime {
     await this.appendManualReply(thread.id, id, input.text, api)
     return this.coordinator.snapshot(thread.id)!
   }
-  private async command(thread: AiChatThread, text: string, id: string, callbackData?: string, controls?: RunControls, api: PluginBackendOperationContext['api'] = controls?.api ?? this.api, actor?: TurnSubmission['channelActor']) {
+  private async command(thread: AiChatThread, text: string, id: string, callbackData?: string, controls?: RunControls, api: PluginBackendOperationContext['api'] = controls?.api ?? this.api, actor?: TurnSubmission['channelActor'], place?: TurnSubmission['place']) {
     if (!text.trim().startsWith('/') && !callbackData) return { handled: false as const, text }
     if (!controls) await this.coordinator.initialize(thread, api)
     const update = async (change: (value: AiChatThread) => void) => controls ? controls.update(change) : this.coordinator.change(thread.id, async value => { change(value); return {} }, api)
     const channel = thread.channelId ? (await channelManager.list(REALM_ROOT, api)).find(value => value.id === thread.channelId) : undefined
     const config = await readConfig(REALM_ROOT, api)
     let part = 0
-    return dispatchConversationCommand({ text, callbackData, thread, channel, actor }, {
+    return dispatchConversationCommand({ text, callbackData, thread, channel, actor, place }, {
       text: t,
       config: async () => config, commands: () => readCommands(REALM_ROOT, api),
       skills: () => this.conversationSkills(thread, config, api).then(value => value.user),
@@ -158,7 +175,7 @@ export class AssistantRuntime {
         await clearTrajectory(thread.id, api)
       },
       usage: () => this.usageText(thread, config, api),
-      buttons: channel && thread.channelId && thread.chatRef && thread.channelSenderId ? async (text, choices) => { await sendChannelChoices(channelStore(api), new ChannelBus(channelStore(api), async () => { throw new Error('Local delivery uses the conversation transcript') }, api), { id: `picker:${id}:${part++}`, destination: { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId!, chatRef: thread.chatRef!, topicId: thread.channelTopicId, chatType: thread.channelChatType }, senderId: thread.channelSenderId!, text, choices }) } : undefined,
+      buttons: !place && channel && thread.channelId && thread.chatRef && thread.channelSenderId ? async (text, choices) => { await sendChannelChoices(channelStore(api), new ChannelBus(channelStore(api), async () => { throw new Error('Local delivery uses the conversation transcript') }, api), { id: `picker:${id}:${part++}`, destination: { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId!, chatRef: thread.chatRef!, topicId: thread.channelTopicId, chatType: thread.channelChatType }, senderId: thread.channelSenderId!, text, choices }) } : undefined,
       reply: async reply => {
         const replyId = `command:${id}:${part++}`
         await update(value => { if (!value.messages.some(message => message.id === replyId)) value.messages.push({ id: replyId, role: 'assistant', content: reply, ts: Date.now() }) })
@@ -256,16 +273,17 @@ export class AssistantRuntime {
   /**
    * Whether a submission answers the open question, and how: the option a button press names (checked against its label),
    * the option a typed text names (its label, or its number on WhatsApp), or the user's own words where the question
-   * allows them. Only the question's recipient answers it; anyone else is refused. Null when the submission is a newer
-   * turn instead: a command, a callback of another protocol, a question past its time, or other text where only an
-   * option counts.
+   * allows them. The question's recipient answers it, and the person in Valley; anyone else is refused. Null when the
+   * submission is a newer turn instead: a command, a callback of another protocol, a question past its time, or other
+   * text where only an option counts.
    */
   private async questionAnswer(input: TurnSubmission, id: string, connectionId: string, senderId: string, thread: AiChatThread, api: PluginBackendOperationContext['api']) {
     const question: Question | undefined = (await this.store.as(api).log(input.conversationId)).questions.get(id)
     if (!question || question.state !== 'OPEN') return null
     // Past its time a question is nobody's any more: whoever writes next starts an ordinary turn.
     if (question.expiresAt <= Date.now()) return null
-    if (question.connectionId !== connectionId || question.recipientId !== senderId) throw new Error('This question belongs to another sender')
+    // The person in Valley's own window answers every question of a chat, also one asked in its channel chat.
+    if (input.place !== 'valley' && (question.connectionId !== connectionId || question.recipientId !== senderId)) throw new Error('This question belongs to another sender')
     if (input.callbackData) return null
     const surface: QuestionSurface = connectionId === 'local' ? 'app' : surfaceOfThread(thread)
     if (input.answerOption !== undefined) {
@@ -318,7 +336,7 @@ export class AssistantRuntime {
    * A press on an answer button (`q:<short id>:<option>`) in Telegram or WhatsApp. It answers only the open question it
    * belongs to, from that question's recipient and from the message that carried it; a press on an older, answered or
    * closed question changes nothing and is told "Already answered". It never reaches a plan approval or a guarded action.
-   * Telegram's press is always acknowledged, and an accepted one turns its keyboard into "✓ <choice>".
+   * Telegram's press is always acknowledged; an accepted one turns the keyboard into "✓ <choice>" (`ChannelReplyService.settle`).
    */
   async questionPress(channelId: string, message: ChannelMessage): Promise<'answered' | 'stale' | 'refused'> {
     const press = parseQuestionCallback(message.data)
@@ -330,7 +348,6 @@ export class AssistantRuntime {
     const id = `inbound:${channelId}:${message.providerEventId}`
     const known = await this.store.exists(conversationId) ? (await this.store.log(conversationId)).turns.get(id) : undefined
     let outcome: 'answered' | 'stale' | 'refused' = known ? 'answered' : 'stale'
-    let label = ''
     if (!known) {
       const session = await this.store.exists(conversationId) ? await this.coordinator.load(conversationId) : null
       const open = session?.thread?.question
@@ -340,8 +357,7 @@ export class AssistantRuntime {
       if (open && question?.state === 'OPEN' && question.expiresAt > Date.now() && open.short === press.short && press.option !== 'done' && question.options[press.option] && fromItsMessage) {
         if (question.connectionId !== channelId || question.recipientId !== (message.senderId ?? '')) outcome = 'refused'
         else {
-          label = question.options[press.option].label
-          await this.enqueue({ id, conversationId, text: label, questionId: open.id, answerOption: press.option, channelActor: { senderId: message.senderId!, topicId: message.topicId, chatType: message.chatType }, thread: session!.thread }, channelId, message.senderId!)
+          await this.enqueue({ id, conversationId, text: question.options[press.option].label, questionId: open.id, answerOption: press.option, channelActor: { senderId: message.senderId!, topicId: message.topicId, chatType: message.chatType }, thread: session!.thread }, channelId, message.senderId!)
           outcome = 'answered'
         }
       }
@@ -351,7 +367,6 @@ export class AssistantRuntime {
     if (destination.kind === 'telegram') {
       // Every press is acknowledged so the button stops spinning; a failed acknowledgement or edit changes nothing else.
       if (message.callbackQueryId) await channelManager.dispatch(destination, { type: 'callback', callbackId: message.callbackQueryId, ...(notice ? { text: notice } : {}) }).catch(() => undefined)
-      if (outcome === 'answered' && label && message.callbackMessageId) await channelManager.dispatch(destination, { type: 'markup', messageId: message.callbackMessageId, choices: [{ label: `✓ ${label}`, value: questionCallback(press.short, 'done') }] }).catch(() => undefined)
     } else if (notice) await this.channels.send({ id: `question-notice:${id}`, conversationId, destination, content: { type: 'text', text: notice } }).catch(() => undefined)
     return outcome
   }
@@ -374,6 +389,18 @@ export class AssistantRuntime {
       ] }
     }, api)
   }
+  /** "Refine plan" tapped in the channel chat. A plan answered since, there or in Valley, is not reopened by a late tap. */
+  async refine(expected: { conversationId: string; planId: string; revision: number }) {
+    await this.coordinator.change(expected.conversationId, async thread => {
+      if (thread.plan?.id !== expected.planId || thread.plan.revision !== expected.revision) throw new Error('Plan changed')
+      if (thread.plan.status !== 'review') throw new Error(t('assistant.question.alreadyAnswered'))
+      thread.plan.status = 'changes'; thread.mode = 'plan'
+      return {}
+    })
+    // Same as the in-app "Change" button: confirm the tap and ask what to change, instead of going silent.
+    const thread = (await this.coordinator.load(expected.conversationId))?.thread
+    if (thread?.source && thread.channelId && thread.chatRef) await this.channels.send({ id: `plan-refine:${expected.planId}:${expected.revision}`, conversationId: thread.id, destination: { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType }, content: { type: 'text', text: 'Okay, the plan stays open. Tell me what to change.' } })
+  }
   private run(session: SessionSnapshot, turn: TurnSubmission | undefined, controls: RunControls) {
     const simple = isSimpleLocalAction(turn ?? session.currentTurn, session.thread?.mode === 'plan')
     return runResponsiveTurn(controls, (guarded, progress) => this.executeTurn(session, turn, guarded, progress, simple))
@@ -393,8 +420,9 @@ export class AssistantRuntime {
     if (compacting) turn = undefined
     // What the transcript shows of the user's message when the model gets more (a skill's instructions), and the skill it runs.
     let display: string | undefined, invokedSkill: Skill | undefined
+    if (turn?.place === 'valley' && channelPlace(thread)) this.showTyped(thread, turn, channels, api)
     if (turn) {
-      const command = await this.command(thread, turn.text, turn.id, turn.callbackData, controls, api, turn.channelActor)
+      const command = await this.command(thread, turn.text, turn.id, turn.callbackData, controls, api, turn.channelActor, turn.place)
       if (command.handled) return
       if ('compact' in command) { compacting = true; compactFocus = command.compact.focus; compactReply = turn.id; turn = undefined }
       else { display = command.display; invokedSkill = command.skill; turn = { ...turn, text: command.text } }
@@ -665,7 +693,7 @@ export class AssistantRuntime {
             if (message.role === 'assistant') opened = true
             streaming = ''; queuedStream = undefined; events = events.then(() => controls.message(message))
             // A failed opening line never stops the turn; the final answer is still delivered.
-            if (presence && message.role === 'assistant' && message.toolCalls?.length) { const open = presence; events = events.then(() => open.open(message.content).catch(() => undefined)) }
+            if (presence && message.role === 'assistant' && message.toolCalls?.length) { const open = presence; events = events.then(() => this.typed.get(thread.id)).then(() => open.open(message.content).catch(() => undefined)) }
           }
           if (event.type === 'text') {
             streaming = String(event.text)
