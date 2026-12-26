@@ -561,15 +561,16 @@ export class SessionCoordinator {
    * A turn the budget refused before it did anything goes back into the queue, behind the ones refused before it, so no
    * later message drops it and Continue runs them all in order. It is told once. A message waiting behind it runs next,
    * to get its own refusal (or its answer, with the cap raised meanwhile); then the conversation waits for Continue.
+   * One refused again was the first of them and stays the first.
    */
   private async keepRefused(session: SessionSnapshot, error: unknown, api?: OwnerApi): Promise<void> {
-    const { admissionPending: _admitted, ...turn } = session.currentTurn!
+    const { admissionPending: _admitted, ...turn } = session.currentTurn!, again = Boolean(turn.refused)
     if (!turn.refused) {
       const reply = failureReply(session.runId, error)
       session.thread?.messages.push(reply)
       turn.refused = reply.id
     }
-    const before = session.queue.findIndex(value => !value.refused)
+    const before = again ? 0 : session.queue.findIndex(value => !value.refused)
     session.queue.splice(before < 0 ? session.queue.length : before, 0, turn)
     const next = session.queue.find(value => !value.refused && !value.editing)
     if (next) session.queue = [next, ...session.queue.filter(value => value !== next)]
