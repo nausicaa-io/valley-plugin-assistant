@@ -167,7 +167,7 @@ A conversation is read only when it is used: the chat list comes from the `chat.
 The first start after Assistant 2.1 or 2.2 copies its chats, attachments, waiting messages, settings, rules, personalities, projects and connections into the files above (`src/backend/persistence/import21.ts`), before anything else runs. It only adds files: no file and no database row of Assistant 2 is changed or removed, so going back is installing the older version again. The settings of this version are therefore a file of their own, `settings.v2.md`, beside the old `settings.md`.
 
 - A Telegram or WhatsApp chat gets the id its next message looks for, so the conversation continues in it.
-- Where the file and the database of a chat differ, the file is taken; a damaged or missing file is replaced by the database. Every difference is in the log of `state/import-2x.json`.
+- Where the file and the database of a chat differ, the file is taken; the database is taken for a damaged or missing file, and for one that only lacks its last messages. Every difference is in the log of `state/import-2x.json`.
 - Waiting messages are kept in the queue and never sent by themselves. A plan that waited for approval is open for changes again; no approval is carried over.
 - Connections are taken over only together with their Guard layers.
 - A chat that could not be imported is named under `failed` and tried again at the next start.

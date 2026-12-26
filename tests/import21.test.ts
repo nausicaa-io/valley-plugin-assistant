@@ -239,6 +239,27 @@ describe('the import of Assistant 2.x', () => {
     expect(ledger.log).toContain(`chats/${MOSS}: the file (2 messages) and the database (3) differ from message 2 on; the file was taken.`)
   })
 
+  it('takes the database where the file is its exact beginning, and says so', async () => {
+    settings()
+    // 2.x writes the database first: a crash before the file leaves the last messages only there.
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'One'), said('b', 'Two')], { stored: [said('a', 'One'), said('b', 'Two'), said('c', 'Three')] })
+    // The other way round, the file is the longer one.
+    await oldChat(`chats/${EMPTY}`, { id: EMPTY }, [said('d', 'Four'), said('e', 'Five')], { stored: [said('d', 'Four')] })
+    // Clearing a chat removes its rows before its file, so nothing of it comes back.
+    await oldChat('chats/cleared', { id: 'cleared' }, [])
+    files.delete(`${DATA}/chats/cleared/thread.jsonl`)
+    await api.data.dataset('sessions').delete({ id: 'cleared' })
+    await put('conversation_deletions', durable('cleared', 'cleared', 'DELETED', {}))
+    const ledger = (await import21())!
+    const contents = async (id: string) => (await readChat('/realm', id))!.messages.map(message => message.content)
+    expect(await contents(MOSS)).toEqual(['One', 'Two', 'Three'])
+    expect((await saved(MOSS)).messageCount).toBe(3)
+    expect(ledger.log).toContain(`chats/${MOSS}: the file ends after 2 of the 3 messages of the database; the database was taken.`)
+    expect(await contents(EMPTY)).toEqual(['Four', 'Five'])
+    expect(ledger.log).toContain(`chats/${EMPTY}: the file (2 messages) and the database (1) differ from message 2 on; the file was taken.`)
+    expect(await contents('cleared')).toEqual([])
+  })
+
   it('takes the database for a damaged file, and for a chat without a folder unless it was removed', async () => {
     settings()
     await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'One'), said('b', 'Two')])

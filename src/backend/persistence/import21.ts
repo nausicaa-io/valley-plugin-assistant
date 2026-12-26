@@ -33,7 +33,8 @@ import type { StoreFiles } from './files'
 // removed, so going back is installing 2.x again.
 //   - A chat is imported when its `chat.json` exists; that file is written last, so an import cut short is repeated.
 //   - `state/import-2x.json` names every imported chat, so one deleted here afterwards does not come back.
-//   - Where the file and the datasets of a chat differ, the file is taken and the difference is logged there.
+//   - Where the file and the datasets of a chat differ, the file is taken, unless it is damaged, missing or an exact
+//     beginning of what the datasets hold; the difference is logged there.
 //   - Nothing is sent: messages that still waited in a queue wait for the user, and no approval of 2.x is carried over.
 
 type OwnerApi = PluginBackendOperationContext['api']
@@ -330,6 +331,8 @@ class Import {
     if (file.damaged && stored && stored.length > file.messages.length) { this.note(`${key}: the ${stored.length} messages of the database were taken instead of the damaged file.`); return stored }
     if (stored) {
       const first = Array.from({ length: Math.max(stored.length, file.messages.length) }).findIndex((_value, index) => messageFingerprint(stored[index]) !== messageFingerprint(file.messages[index]))
+      // 2.x writes the database first, so a file that is its exact beginning only missed the last write.
+      if (first === file.messages.length) { this.note(`${key}: the file ends after ${first} of the ${stored.length} messages of the database; the database was taken.`); return stored }
       if (first >= 0) this.note(`${key}: the file (${file.messages.length} messages) and the database (${stored.length}) differ from message ${first + 1} on; the file was taken.`)
     }
     return file.messages
