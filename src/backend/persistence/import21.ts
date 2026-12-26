@@ -413,7 +413,7 @@ class Import {
       try {
         const parsed = parseMarkdown(relocated(note, file), loose, file), { value, dropped } = accepted(oldChatSettings, parsed.metadata)
         for (const { path: setting } of dropped) this.note(`${key}/settings.md: the value of ${setting} is not valid here and was left at its default.`)
-        for (const setting of [...CHAT_SETTING_KEYS, 'attachmentParser'] as const) { delete (meta as Record<string, unknown>)[setting]; if (value[setting] !== undefined) (meta as Record<string, unknown>)[setting] = value[setting] }
+        for (const setting of CHAT_SETTING_KEYS) { delete (meta as Record<string, unknown>)[setting]; if (value[setting] !== undefined) (meta as Record<string, unknown>)[setting] = value[setting] }
         body = parsed.body; includes = value.includes
       } catch (error) { this.note(`${key}/settings.md could not be read (${reason(error)}); the chat keeps the settings of settings.json.`) }
       const text = PLACEHOLDER.test(body) ? '' : body

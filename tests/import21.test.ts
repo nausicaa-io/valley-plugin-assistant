@@ -175,7 +175,9 @@ describe.each(['2.1.9', '2.2.0'] as const)('a realm Assistant %s wrote', version
     const thread = (await readChat('/realm', MOSS))!, meta = await saved(MOSS)
     // `settings.md` of the chat was the truth of 2.x for the model, not `settings.json`.
     expect(thread).toMatchObject({ title: 'Moss survey', titleOrigin: 'manual', pinned: true, projectId: PROJECT, model, reasoningEffort: 'high', updatedAt: 40 })
-    expect(meta).toMatchObject({ messageCount: 2, preview: 'Twelve cushions – größer als gestern.', harness: 'deepseek', attachmentParser: 'markitdown', imported: { from: `chats/${MOSS}`, id: MOSS, version: '2.x' } })
+    expect(meta).toMatchObject({ messageCount: 2, preview: 'Twelve cushions – größer als gestern.', harness: 'deepseek', imported: { from: `chats/${MOSS}`, id: MOSS, version: '2.x' } })
+    // 3.0 has no choice of a document converter; the old note keeps it.
+    expect(meta).not.toHaveProperty('attachmentParser')
     expect(thread).not.toHaveProperty('harness')
     expect(thread).not.toHaveProperty('imported')
     expect(read(`${DATA}/chats/${MOSS}/instructions.md`)).toBe(formatMarkdown({ includes: [`${DATA}/chats/${MOSS}/notes.md`] }, 'Answer with a table.'))
