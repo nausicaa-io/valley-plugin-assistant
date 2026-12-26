@@ -4,17 +4,17 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import type { PluginBackendCommandContext, PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { AiChatThread } from '../types'
 import type { TurnSubmission } from '../contracts/execution'
-import { supportedEfforts } from '../models'
+import { parseModelValue, supportedEfforts } from '../models'
 import { route } from '../router'
 import { PLUGIN_ID } from '../identity'
 import { configurationHandlers } from './configuration'
 import { configurationDomainHandlers } from './configuration/domainCommands'
-import { readSettingsDocument, saveSettings, settingsPatchSchema } from './configuration/settings'
+import { defaultProfileOf, effectiveSettings, readSettingsDocument, saveSettings, settingsPatchSchema } from './configuration/settings'
 import { touchesEffects } from './engine/coordinator'
 import type { AssistantRuntime } from './engine/service'
 import { providerRequest } from './runtimes/model'
 import { REALM_ROOT, backendApi, t } from './runtime'
-import { profileRevision, readConfig, ruleRevision } from './store'
+import { listConnections, profileRevision, readConfig, ruleRevision } from './store'
 import { captureChat, chatProperties, chatPropertiesSchema, chatRevision, clearChat, deleteChat, listChats, readChat, restoreChat, saveChat, updateChatProperties, type ChatProperties } from './threads'
 import { transportValue } from './transport'
 
@@ -159,7 +159,10 @@ export function assistantCommands({ runtime, accepted, submit }: Ports) {
     readChatCommand: async (input, owner) => ({ thread: await readChat(REALM_ROOT, parse(chat, input).id, owner) }),
     createChatCommand: async (input, owner) => {
       const { title } = parse(z.object({ title: z.string().trim().min(1).max(10000) }).strict(), input), now = Date.now()
-      const thread: AiChatThread = { id: `chat-${crypto.randomUUID()}`, title, titleOrigin: 'manual', createdAt: now, updatedAt: now, messages: [] }
+      // As a new chat in the interface: the model and personality the Chat settings name, and no chat while they cannot be read.
+      const settings = await effectiveSettings(REALM_ROOT, owner).then(value => { defaultProfileOf(value); return value }).catch((error: unknown) => { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'not-applied' }) })
+      const profileId = settings.defaultProfileId.trim(), model = settings.defaultModel ? parseModelValue(settings.defaultModel, await listConnections(REALM_ROOT, owner)) : null
+      const thread: AiChatThread = { id: `chat-${crypto.randomUUID()}`, title, titleOrigin: 'manual', createdAt: now, updatedAt: now, model, ...(profileId ? { profileId } : {}), messages: [] }
       await saveChat(REALM_ROOT, thread, owner)
       changed(thread.id, 'created')
       return existing(thread.id, owner)

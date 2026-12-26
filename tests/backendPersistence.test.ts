@@ -1030,6 +1030,21 @@ describe('Assistant package persistence', () => {
       await expect(commandOf('createChatCommand')({ input: { title: '  ' } })).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
     })
 
+    it('creates a conversation with the default model and personality of new chats, and none while they cannot be read', async () => {
+      const connections = vi.spyOn(api.ai, 'connections').mockResolvedValue([{ id: 'research', provider: 'openai', createdAt: 1, providerName: 'Research', providerDescription: '', providerIcon: '', providerCapabilities: ['chat'], requiresKey: true, baseUrl: 'https://research.example', configured: true, models: [] }] as never)
+      const note = '.valley/plugins/data/nausicaa.assistant/settings.v2.md', valid = '.valley/plugins/data/nausicaa.assistant/state/settings.last-valid.json'
+      const chats = async () => ((await commandOf('listChatsCommand')({ input: {} })) as { chats: unknown[] }).chats.length + [...files.keys()].filter(file => file.endsWith('/chat.json')).length
+      try {
+        files.set(note, encoder.encode('---\nschemaVersion: 2\ndefaultProfileId: coach\ndefaultModel: research:gpt-5\n---\n'))
+        expect(await commandOf('createChatCommand')({ input: { title: 'Moss' } })).toMatchObject({ title: 'Moss', profileId: 'coach', model: { provider: 'openai', model: 'gpt-5', connectionId: 'research' } })
+        const before = await chats()
+        files.delete(valid)
+        files.set(note, encoder.encode('---\nschemaVersion: 2\ndefaultModel: 7\n---\n'))
+        await expect(commandOf('createChatCommand')({ input: { title: 'Lichen' } })).rejects.toMatchObject({ message: expect.stringContaining('defaultModel cannot be read'), outcome: 'not-applied' })
+        expect(await chats()).toBe(before)
+      } finally { connections.mockRestore(); files.delete(note); files.delete(valid) }
+    })
+
     it('changes only what update-chat and update-properties name, and their undo gives exactly that back', async () => {
       const subject = { pluginId: 'nausicaa.assistant', surface: 'main_workspace', view: {}, item: { id: 'fern', title: 'Fern', state: {} } }
       for (const [command, handler, input] of [
