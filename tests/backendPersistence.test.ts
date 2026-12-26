@@ -650,6 +650,20 @@ describe('Assistant package persistence', () => {
     } finally { await dispose() }
   })
 
+  it('says once that the "Block here" and "Always ask here" answers of Assistant 2 no longer apply', async () => {
+    const data = '.valley/plugins/data/nausicaa.assistant'
+    files.set(`${data}/settings.md`, encoder.encode('---\nschemaVersion: 1\n---\n\n# Assistant settings\n'))
+    files.set(`${data}/chats/fern/settings.json`, encoder.encode('{"id":"fern","title":"Fern survey"}'))
+    files.set(`${data}/chats/fern/guard-overrides.json`, encoder.encode('{"tools":{"notes.write":{"decision":"deny"}}}'))
+    const dispose = register(api as unknown as PluginBackendApi)
+    try {
+      await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
+      const messages = rpc.emit.mock.calls.filter(([name]) => name === 'backendError').map(([, value]) => String(value))
+      expect(messages).toHaveLength(1)
+      expect(messages[0]).toContain('“Block here” and “Always ask here” from Assistant 2 no longer apply. Chats that had some: 1')
+    } finally { await dispose() }
+  })
+
   it('starts no channel while the messages Assistant 2 answered already are not known', async () => {
     const data = '.valley/plugins/data/nausicaa.assistant', datasets = api.data
     files.set(`${data}/settings.md`, encoder.encode('---\nschemaVersion: 1\n---\n\n# Assistant settings\n'))

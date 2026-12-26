@@ -382,6 +382,7 @@
   "assistant.backend.unknownConnection": "Unknown connection",
   "assistant.backend.importIncomplete": "Some chats, files or settings of Assistant 2 could not be copied ({{value}}). Your old files are unchanged, and the Assistant tries again at the next start. The reasons are in {{file}}.",
   "assistant.backend.importKept": "Already changed here, so the old version from Assistant 2 was not taken over: {{value}}.",
+  "assistant.backend.importLimits": "The answers “Block here” and “Always ask here” from Assistant 2 no longer apply. Chats that had some: {{value}}, listed in {{file}}. These chats may now run actions that were blocked there or asked about first. To block an action or be asked again, set its Guard in Settings → Artificial Intelligence → Guards & security; it then applies to every chat.",
   "assistant.backend.importChannelsHeld": "Telegram and WhatsApp stay off until the next start: the list of messages Assistant 2 already answered could not be copied, so an old message could be answered again.",
   "assistant.backend.invalidRule": "Invalid rule name: {{value}}",
   "assistant.backend.invalidPersonality": "Invalid personality id: {{value}}",

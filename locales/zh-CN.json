@@ -382,6 +382,7 @@
   "assistant.backend.unknownConnection": "未知连接",
   "assistant.backend.importIncomplete": "Assistant 2 的部分聊天、文件或设置未能复制（{{value}}）。旧文件保持不变，助手会在下次启动时重试。原因见 {{file}}。",
   "assistant.backend.importKept": "以下内容已在此处更改，因此未采用 Assistant 2 的旧版本：{{value}}。",
+  "assistant.backend.importLimits": "Assistant 2 中的“阻止此处”和“总是在这里询问”选择不再生效。有此类选择的聊天数：{{value}}，列于 {{file}}。这些聊天现在可能会运行以前在其中被阻止或需要先询问的操作。若要阻止某个操作或重新要求询问，请在设置 → 人工智能 → 防护与安全中设置其防护；该设置适用于所有聊天。",
   "assistant.backend.importChannelsHeld": "Telegram 和 WhatsApp 在下次启动前保持关闭：未能复制 Assistant 2 已回复消息的列表，否则旧消息可能会被再次回复。",
   "assistant.backend.invalidRule": "无效的规则名称：{{value}}",
   "assistant.backend.invalidPersonality": "无效的人格标识：{{value}}",

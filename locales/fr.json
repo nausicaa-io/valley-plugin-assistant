@@ -382,6 +382,7 @@
   "assistant.backend.unknownConnection": "Connexion inconnue",
   "assistant.backend.importIncomplete": "Des conversations, des fichiers ou des réglages d’Assistant 2 n’ont pas pu être copiés ({{value}}). Vos anciens fichiers sont inchangés et l’assistant réessaiera au prochain démarrage. Les raisons se trouvent dans {{file}}.",
   "assistant.backend.importKept": "Déjà modifié ici, l’ancienne version d’Assistant 2 n’a donc pas été reprise : {{value}}.",
+  "assistant.backend.importLimits": "Les réponses « Bloquer ici » et « Demandez toujours ici » d’Assistant 2 ne s’appliquent plus. Conversations qui en avaient : {{value}}, indiquées dans {{file}}. Ces conversations peuvent désormais exécuter des actions qui y étaient bloquées ou soumises à une question. Pour bloquer une action ou être de nouveau sollicité, réglez sa protection dans Réglages → Intelligence artificielle → Protection et sécurité ; elle s’applique alors à toutes les conversations.",
   "assistant.backend.importChannelsHeld": "Telegram et WhatsApp restent désactivés jusqu’au prochain démarrage : la liste des messages auxquels Assistant 2 a déjà répondu n’a pas pu être copiée, et un ancien message pourrait recevoir une seconde réponse.",
   "assistant.backend.invalidRule": "Nom de règle invalide : {{value}}",
   "assistant.backend.invalidPersonality": "Identifiant de personnalité invalide : {{value}}",

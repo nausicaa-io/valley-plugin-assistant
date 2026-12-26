@@ -64,6 +64,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     const failed = ledger?.failed ?? {}, notice: string[] = []
     if (Object.keys(failed).length) notice.push(t('assistant.backend.importIncomplete', { value: Object.keys(failed).length, file: `${ASSISTANT_DATA}/${LEDGER}` }))
     if (ledger?.kept?.length) notice.push(t('assistant.backend.importKept', { value: ledger.kept.join(', ') }))
+    if (ledger?.limited) notice.push(t('assistant.backend.importLimits', { value: ledger.limited, file: `${ASSISTANT_DATA}/${LEDGER}` }))
     // Without the receipts of 2.x a message it answered already, delivered again, would be answered a second time.
     const held = 'inbound_receipts' in failed || LEDGER in failed ? t('assistant.backend.importChannelsHeld') : undefined
     channelManager.hold(held)

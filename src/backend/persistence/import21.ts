@@ -62,6 +62,8 @@ export interface ImportLedger {
   log: string[]
   /** Only from the start that found them, never saved: the old notes left out because this version's own was changed already. */
   kept?: string[]
+  /** As `kept`: how many of the chats just copied had "Block here" or "Always ask here" answers, which this version has no more. */
+  limited?: number
 }
 
 /** Where the ledger is, below the data folder. */
@@ -104,6 +106,7 @@ class Import {
   /** Telegram and WhatsApp conversations with a chat that failed: no older one may take their id meanwhile. */
   private readonly held = new Set<string>()
   private readonly kept: string[] = []
+  private limited = 0
 
   constructor(private readonly api: OwnerApi, private readonly root: string, private readonly store: ChatStore, private readonly prior: ImportLedger | null) {
     this.files = store.files; this.base = store.base
@@ -119,7 +122,7 @@ class Import {
     await this.part('inbound_receipts', () => this.receipts())
     this.ledger.sessions = sessions
     if (JSON.stringify(this.ledger) !== JSON.stringify(this.prior)) await this.files.write(`${this.base}/${LEDGER}`, JSON.stringify(this.ledger, null, 2))
-    return this.kept.length ? { ...this.ledger, kept: this.kept } : this.ledger
+    return { ...this.ledger, ...(this.kept.length ? { kept: this.kept } : {}), ...(this.limited ? { limited: this.limited } : {}) }
   }
 
   private note(message: string): void { if (!this.ledger.log.includes(message)) this.ledger.log.push(message) }
@@ -445,7 +448,10 @@ class Import {
       ...(queue.length ? { run: { revision: 1, state: 'INTERRUPTED' as const, runId: null, queue, paused: true, error: null } } : {})
     })
     if (instructions) await this.place(chatInstructionsNote(id).slice(ASSISTANT_DATA.length + 1), instructions)
+    // Answers that blocked an action in this chat, or made Valley ask first, count for nothing here: the person has to know. One that cannot be read may be such an answer.
+    const limited = folder && await this.read(`${key}/guard-overrides.json`).then(text => /"(deny|confirm)"/.test(text ?? ''), () => true)
     await this.store.writeMeta(id, { ...file, ...settingsRevision(null, file), imported } as ChatFile)
+    if (limited) { this.limited++; this.note(`${key}: its "Block here" and "Always ask here" answers were not taken over. Valley's Guards decide for every chat.`) }
     for (const value of later) this.ledger.failed[`attachments/${id}/${value.id}`] = value.problem
     return id
   }

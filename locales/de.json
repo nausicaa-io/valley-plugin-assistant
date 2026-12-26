@@ -382,6 +382,7 @@
   "assistant.backend.unknownConnection": "Unbekannte Verbindung",
   "assistant.backend.importIncomplete": "Einige Chats, Dateien oder Einstellungen von Assistant 2 konnten nicht kopiert werden ({{value}}). Deine alten Dateien sind unverändert, und der Assistent versucht es beim nächsten Start erneut. Die Gründe stehen in {{file}}.",
   "assistant.backend.importKept": "Hier bereits geändert, deshalb wurde die alte Fassung von Assistant 2 nicht übernommen: {{value}}.",
+  "assistant.backend.importLimits": "Die Antworten „Hier blockieren“ und „Fragen Sie immer hier“ aus Assistant 2 gelten nicht mehr. Chats, die solche hatten: {{value}}, aufgeführt in {{file}}. Diese Chats können jetzt Aktionen ausführen, die dort blockiert waren oder erst nachgefragt wurden. Um eine Aktion zu blockieren oder wieder gefragt zu werden, stelle ihren Schutz unter Einstellungen → Künstliche Intelligenz → Schutz & Sicherheit ein; er gilt dann für jeden Chat.",
   "assistant.backend.importChannelsHeld": "Telegram und WhatsApp bleiben bis zum nächsten Start aus: Die Liste der Nachrichten, die Assistant 2 schon beantwortet hat, konnte nicht kopiert werden, und eine alte Nachricht könnte sonst noch einmal beantwortet werden.",
   "assistant.backend.invalidRule": "Ungültiger Regelname: {{value}}",
   "assistant.backend.invalidPersonality": "Ungültige Persönlichkeits-ID: {{value}}",

@@ -160,7 +160,7 @@ describe.each(['2.1.9', '2.2.0'] as const)('a realm Assistant %s wrote', version
     for (const [path, hash] of before) expect([path, after.get(path)]).toEqual([path, hash])
     expect(await rows()).toBe(data)
 
-    expect(await import21()).toEqual(ledger)
+    expect(await import21()).toEqual({ ...ledger, limited: undefined })
     expect(hashes()).toEqual(after)
     // Also when the sessions changed without a new chat, and after this version's own start-up cleanup.
     await put('sessions', (await api.data.dataset('sessions').get({ id: EMPTY })) as Record<string, unknown>)
@@ -513,6 +513,16 @@ describe('the import of Assistant 2.x', () => {
     expect(read(`${DATA}/personalities/default.md`)).toContain('My own line.')
     // Said once: the next start has nothing to repeat.
     expect((await import21())!.kept).toBeUndefined()
+  })
+
+  it('says once which chats had answers that blocked an action or asked first', async () => {
+    await oldRealm('2.1.9')
+    json(`${DATA}/channels/${BOT}/${HASHED}/guard-overrides.json`, { commands: { 'notes.write': { decision: 'confirm' } } })
+    json(`${DATA}/chats/${EMPTY}/guard-overrides.json`, { commands: { 'notes.write': { decision: 'allow' } } })
+    const ledger = (await import21())!
+    expect(ledger.limited).toBe(2)
+    expect(ledger.log.filter(line => line.includes('Always ask here')).map(line => line.split(': ')[0]).sort()).toEqual([`channels/${BOT}/${HASHED}`, `chats/${MOSS}`].sort())
+    expect((await import21())!.limited).toBeUndefined()
   })
 
   it('names the failure instead of stopping the start when the database cannot be read', async () => {
