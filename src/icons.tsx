@@ -230,3 +230,6 @@ export const ClipboardList: FC<IconProps> = (p) => <Svg {...p}><rect x="5" y="4"
 export const Send: FC<IconProps> = (p) => <Svg {...p}><path d="M21 3 10 14M21 3l-7 18-4-7-7-4z" /></Svg>
 export const Shrink: FC<IconProps> = (p) => <Svg {...p}><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" /></Svg>
 export const Retry: FC<IconProps> = (p) => <Svg {...p}><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></Svg>
+export const Plug: FC<IconProps> = (p) => <Svg {...p}><path d="M12 22v-5M9 8V2M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" /></Svg>
+export const BarChart: FC<IconProps> = (p) => <Svg {...p}><path d="M3 3v18h18M18 17V9M13 17V5M8 17v-3" /></Svg>
+export const Coins: FC<IconProps> = (p) => <Svg {...p}><circle cx="8" cy="8" r="6" /><path d="M18.09 10.37A6 6 0 1 1 10.34 18M7 6h1v4M16.71 13.88l.7.71-2.82 2.82" /></Svg>
