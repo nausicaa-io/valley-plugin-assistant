@@ -297,6 +297,8 @@ const DRAFT_FILE = 'draft.json'
 /** All a draft's folder ever holds. Anything else in it was written by someone else, and the folder is left alone. */
 const DRAFT_ENTRIES = new Set([DRAFT_FILE, 'events.jsonl', 'attachments'])
 const DRAFT_MS = 24 * 60 * 60 * 1000
+/** All this version writes into a chat's folder, the file that makes it a chat first. */
+const OWN_ENTRIES = ['chat.json', 'run.json', 'events.jsonl', 'trajectory.jsonl', 'tool-schemas.json', 'instructions.md', DRAFT_FILE, 'outputs', 'plans', 'attachments']
 
 export class ChatStore {
   readonly base: string
@@ -445,14 +447,27 @@ export class ChatStore {
   async clearRunning(id: string): Promise<void> { this.cache.runs.delete(id); await this.files.remove(this.marker(id)) }
 
   /**
-   * Takes the chat out of every listing by renaming its folder into `chats/.deleting/<id>-<uuid>`; its files are then
-   * cleaned up from there (see `deleteChatData`), and a cleanup cut short is finished at the next start.
+   * This version's entries in the chat's folder when that folder also holds a chat of Assistant 2 (`settings.json`) this
+   * chat was not imported from: only these are the chat's. Null when the whole folder is.
+   */
+  async shared(id: string): Promise<string[] | null> {
+    const present = new Set((await this.files.list(this.dir(id))).map(entry => entry.name))
+    if (!present.has('settings.json') || (await this.meta(id) as { imported?: { from?: string } } | null)?.imported?.from === `chats/${id}`) return null
+    return OWN_ENTRIES.filter(name => present.has(name))
+  }
+
+  /**
+   * Takes the chat out of every listing by renaming its folder (or what in it is the chat's, see `shared`) into
+   * `chats/.deleting/<id>-<uuid>`; its files are then cleaned up from there (see `deleteChatData`), and a cleanup cut
+   * short is finished at the next start.
    */
   hide(id: string): Promise<string | null> {
     return this.exclusive(id, async () => {
+      const own = await this.shared(id)
       this.invalidate(id)
       const trash = `${this.chatsDir}/.deleting/${id}-${crypto.randomUUID()}`
-      const moved = await this.files.move(this.dir(id), trash).then(() => trash, () => null)
+      for (const name of own ?? []) await this.files.move(`${this.dir(id)}/${name}`, `${trash}/${name}`)
+      const moved = own ? own.length ? trash : null : await this.files.move(this.dir(id), trash).then(() => trash, () => null)
       await this.files.remove(this.marker(id))
       return moved
     })
@@ -478,7 +493,7 @@ export class ChatStore {
   /** Removes the chat's folder at once (hidden first, so a removal cut short never leaves a chat that still lists). */
   async remove(id: string): Promise<void> {
     const trash = await this.hide(id)
-    await this.files.remove(trash ?? this.dir(id))
+    if (trash || !await this.shared(id)) await this.files.remove(trash ?? this.dir(id))
   }
 
   /**

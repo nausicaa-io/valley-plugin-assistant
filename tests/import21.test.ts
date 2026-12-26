@@ -16,7 +16,7 @@ import { channelStore } from '../src/backend/persistence/channelStore'
 import { chatStore, type ChatFile } from '../src/backend/persistence/chatStore'
 import { import21, type ImportMark } from '../src/backend/persistence/import21'
 import { ensureScaffold, readPersonality } from '../src/backend/store'
-import { deleteChat, listChats, readChat, renameChat, saveChat } from '../src/backend/threads'
+import { captureChat, chatRevision, deleteChat, listChats, readChat, renameChat, restoreChat, saveChat } from '../src/backend/threads'
 import { datasetFixture } from './backendDatasetFixture'
 
 // ── A realm in memory ─────────────────────────────────────────────────────────
@@ -539,6 +539,48 @@ describe('the import of Assistant 2.x', () => {
       expect((await readChat('/realm', ledger.chats[key].chat))!.messages.map(message => message.content)).toEqual([content])
       expect(ledger.log.some(line => line.startsWith(key) && line.includes(ledger.chats[key].chat))).toBe(true)
     }
+  })
+
+  it('leaves the old files in the folder of a chat deleted here when they belong to an old chat that is not imported yet', async () => {
+    settings()
+    const folder = `${DATA}/chats/${MOSS}`, old = () => [...hashes()].filter(([path]) => /\/(settings\.json|settings\.md|thread\.jsonl)$/.test(path) && path.startsWith(`${folder}/`))
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'Old app')], { note: formatMarkdown({ includes: [] }, 'Answer with a table.') })
+    const before = old()
+    busy.add(`${folder}/thread.jsonl`)
+    expect(Object.keys((await import21())!.failed)).toEqual([`chats/${MOSS}`])
+    busy.clear()
+    // By its id alone, without a chat of this version.
+    await deleteChat('/realm', MOSS)
+    expect(old()).toEqual(before)
+
+    unmarkChatDeleting(MOSS)
+    await saveChat('/realm', { id: MOSS, title: 'New', createdAt: 1, updatedAt: 99, model: null, messages: [{ id: 'n', role: 'user', content: 'New here', ts: 99 }] })
+    await importAttachment({ fileName: 'fern.txt', kind: 'file', bytes: encoder.encode('fern'), chatId: MOSS })
+    await deleteChat('/realm', MOSS)
+    expect(below(folder).sort()).toEqual(before.map(([path]) => path).sort())
+    expect(old()).toEqual(before)
+    expect(below(`${DATA}/chats/.deleting`)).toEqual([])
+
+    // So the old chat still arrives, with all it had, and is then deleted with its folder.
+    expect((await import21())!.failed).toEqual({})
+    expect((await readChat('/realm', MOSS))!.messages.map(message => message.content)).toEqual(['Old app'])
+    expect(read(`${folder}/instructions.md`)).toContain('Answer with a table.')
+    await deleteChat('/realm', MOSS)
+    expect(below(folder)).toEqual([])
+  })
+
+  it('undoes such a deletion without touching the old files', async () => {
+    settings()
+    const folder = `${DATA}/chats/${MOSS}`
+    await oldChat(`chats/${MOSS}`, { id: MOSS }, [said('a', 'Old app')])
+    files.set(`${folder}/notes.bin`, new Uint8Array([255, 254, 0]))
+    await saveChat('/realm', { id: MOSS, title: 'New', createdAt: 1, updatedAt: 99, model: null, messages: [{ id: 'n', role: 'user', content: 'New here', ts: 99 }] })
+    const before = hashes(), copy = (await captureChat('/realm', MOSS))!
+    expect(copy.entries.map(entry => entry.path)).not.toContain('settings.json')
+    await deleteChat('/realm', MOSS)
+    await restoreChat('/realm', copy, await chatRevision('/realm', MOSS))
+    expect((await readChat('/realm', MOSS))!.messages.map(message => message.content)).toEqual(['New here'])
+    for (const [path, hash] of before) if (path.startsWith(`${folder}/`)) expect([path, hashes().get(path)]).toEqual([path, hash])
   })
 
   it('removes with a deleted chat only its own folder, never the files of another chat or a row of 2.x', async () => {

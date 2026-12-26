@@ -257,11 +257,11 @@ export type ChatSnapshot = z.infer<typeof chatSnapshotSchema>
 const encode = (text: string): string => { const bytes = new TextEncoder().encode(text); let binary = ''; for (let start = 0; start < bytes.length; start += 32768) binary += String.fromCharCode(...bytes.subarray(start, start + 32768)); return btoa(binary) }
 const decode = (base64: string): string => new TextDecoder().decode(Uint8Array.from(atob(base64), character => character.charCodeAt(0)))
 async function chatEntries(store: ChatStore, id: string): Promise<ChatSnapshot['entries'] | null> {
-  const dir = store.dir(id), entries: ChatSnapshot['entries'] = [], pending = ['']
+  const dir = store.dir(id), own = await store.shared(id), entries: ChatSnapshot['entries'] = [], pending = ['']
   let bytes = 0
   while (pending.length) {
     const rel = pending.shift()!
-    const children = (await store.files.list(rel ? `${dir}/${rel}` : dir)).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    const children = (await store.files.list(rel ? `${dir}/${rel}` : dir)).filter(entry => rel || !own || own.includes(entry.name)).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
     for (const entry of children) {
       const child = rel ? `${rel}/${entry.name}` : entry.name
       if (entries.length >= 64 || entry.kind === 'symlink') return null
@@ -277,7 +277,7 @@ async function chatEntries(store: ChatStore, id: string): Promise<ChatSnapshot['
 const stale = () => Object.assign(new Error('The conversation changed after this operation; restoring it would overwrite newer changes'), { code: 'UNDO_CONFLICT_STALE_TARGET', outcome: 'not-applied' })
 export async function chatRevision(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<string> {
   const store = chatStore(api, realmRoot)
-  const exists = isChatId(id) && (await store.files.list(store.dir(id))).length > 0
+  const exists = isChatId(id) && (await store.shared(id) ?? await store.files.list(store.dir(id))).length > 0
   const entries = exists ? await chatEntries(store, id) : []
   const meta = exists && !entries ? await store.meta(id) : null
   return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify({ exists, entries: entries?.map(entry => [entry.path, entry.kind, entry.base64 === undefined ? null : bytesToHex(sha256(new TextEncoder().encode(entry.base64)))]) ?? { unbounded: meta?.updatedAt ?? null } }))))
@@ -295,8 +295,9 @@ export async function restoreChat(realmRoot: string, raw: unknown, expectedRevis
     if (typeof expectedRevision !== 'string' || await chatRevision(realmRoot, snapshot.id, api) !== expectedRevision) throw stale()
     unmarkChatDeleting(snapshot.id)
     await store.exclusive(snapshot.id, async () => {
+      const own = await store.shared(snapshot.id)
       store.invalidate(snapshot.id)
-      await store.files.remove(dir)
+      for (const target of own ? own.map(name => path.join(dir, name)) : [dir]) await store.files.remove(target)
       for (const entry of snapshot.entries) if (entry.kind === 'file') await store.files.write(path.join(dir, entry.path), decode(entry.base64 ?? ''))
       store.invalidate(snapshot.id)
     })
