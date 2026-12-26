@@ -1,5 +1,6 @@
 import type { AiMessage, AiToolCall, AiToolDef } from '../../types'
 import { detailOf, previewText, summaryOf, toolResultFailed, toolResultPreview } from '../../trajectory/records'
+import { estimateTokens, textTokens } from '../context/tokenMeter'
 import type { StoredTrajectoryRecord, TrajectoryContextSource, TrajectoryRecord, TrajectoryRequestOptions, TrajectoryToolSchema } from '../../trajectory/types'
 
 export interface TrajectorySink {
@@ -19,8 +20,9 @@ export interface ModelUsage {
 
 export interface ModelStep {
   firstToken(): void
-  finish(result: ModelUsage & { text: string; callIds: string[]; reasoning?: string }): void
-  fail(error: unknown, cancelled: boolean): void
+  finish(result: ModelUsage & { text: string; callIds: string[]; calls?: readonly AiToolCall[]; reasoning?: string }): void
+  /** `written` is what the model had sent when it ended; without it the request never went out. */
+  fail(error: unknown, cancelled: boolean, written?: ModelUsage & { text: string; calls?: readonly AiToolCall[] }): void
 }
 
 export interface ToolStep {
@@ -138,6 +140,19 @@ export class TrajectoryRecorder implements ModelTrace {
       record.completedAt = this.now()
       this.save(record)
     })
+    // A provider that reports no tokens still counts against the budget; the estimate never stands for a reported number.
+    const count = (value: StoredTrajectoryRecord, usage: ModelUsage, written: { text: string; calls?: readonly AiToolCall[]; reasoning?: string }) => {
+      for (const key of ['inputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens'] as const) {
+        const amount = known(usage[key])
+        if (amount !== undefined) value[key] = amount
+      }
+      const output = [written.text, written.reasoning, written.calls?.length ? written.calls : undefined].filter(Boolean)
+      const estimated = {
+        ...(value.inputTokens ? {} : { input: estimateTokens({ messages: [...input.messages], tools: input.definitions?.length ? [...input.definitions] : undefined }) }),
+        ...(value.outputTokens || !output.length ? {} : { output: textTokens(output) })
+      }
+      if (Object.keys(estimated).length) value.estimated = estimated
+    }
     return {
       firstToken: () => this.guard(() => {
         if (!record || settled || record.firstTokenAt !== undefined) return
@@ -147,18 +162,17 @@ export class TrajectoryRecorder implements ModelTrace {
       finish: result => settle(value => {
         value.state = 'completed'
         value.text = previewText(result.text)
-        for (const key of ['inputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens'] as const) {
-          const amount = known(result[key])
-          if (amount !== undefined) value[key] = amount
-        }
+        count(value, result, result)
         if (result.callIds.length) {
           value.callIds = [...result.callIds]
           for (const id of result.callIds) this.modelByCall.set(id, value.id)
         }
         value.detail = detailOf({ input: value.detail?.input, output: result.text, reasoning: result.reasoning })
       }),
-      fail: (error, cancelled) => settle(value => {
+      fail: (error, cancelled, written) => settle(value => {
         value.state = cancelled ? 'cancelled' : 'failed'
+        // A request the provider refused costs nothing; one stopped, or broken off after it began to answer, does.
+        if (written && (cancelled || value.firstTokenAt !== undefined)) count(value, written, written)
         if (!cancelled) value.detail = detailOf({ input: value.detail?.input, output: errorText(error) })
       })
     }

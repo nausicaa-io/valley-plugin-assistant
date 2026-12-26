@@ -1233,6 +1233,8 @@
   "assistant.utility.tokenCapReached": "The monthly cap of {{value}} tokens is reached.",
   "assistant.utility.unpriced": "no known price, counted at the rate of a large model",
   "assistant.failure.budgetPaused": "{{reason}} The budget is set to pause, so no model was asked. Your message is kept: raise the cap or reset the counter in Valley under Assistant → Budgets, then continue.",
+  "assistant.failure.budgetUnreadable": "The budget settings cannot be read, so no model was asked. Your message is kept: set the budget again in Valley under Assistant → Budgets, then continue.",
+  "assistant.utility.budgetUnreadable": "The budget settings cannot be read. Set the budget again below; until then no model is asked.",
   "assistant.utility.noProviderHint": "Connect an AI provider in Valley Settings to start chatting.",
   "assistant.utility.openProviders": "Open AI Providers"
 }

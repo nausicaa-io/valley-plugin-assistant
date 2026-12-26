@@ -152,6 +152,32 @@ describe('model bridge trajectory', () => {
     expect(record).not.toHaveProperty('inputTokens')
     expect(record).not.toHaveProperty('outputTokens')
     expect(record).not.toHaveProperty('firstTokenAt')
+    // Counted by the budget, never shown as reported.
+    expect(record.estimated).toEqual({ input: expect.any(Number), output: expect.any(Number) })
+    expect(record.estimated!.input).toBeGreaterThan(5); expect(record.estimated!.output).toBeGreaterThan(5)
+    expect(test.store.emitted.some(value => 'estimated' in value)).toBe(false)
+  })
+
+  it('estimates only the count the provider left out', async () => {
+    const test = bridge({ text: 'Fern is a plant.' }, [{ type: 'text', text: 'Fern is a plant.' }, { type: 'usage', inputTokens: 512 }])
+    await test.run
+    await test.recorder.flush()
+    expect(test.store.ordered()[0].estimated).toEqual({ output: expect.any(Number) })
+  })
+
+  it('counts what a request broken off or stopped after its first words had used, and nothing for one refused outright', async () => {
+    const broken = bridge({ text: 'unused' }, [{ type: 'text', text: 'Fern is' }, { type: 'usage', inputTokens: 512 }, { type: 'error', error: 'Connection lost' }])
+    await expect(broken.run).rejects.toThrow('Connection lost')
+    await broken.recorder.flush()
+    expect(broken.store.ordered()[0]).toMatchObject({ state: 'failed', inputTokens: 512, estimated: { output: expect.any(Number) } })
+    const refused = bridge({ text: 'unused' }, [{ type: 'error', error: 'Invalid key' }])
+    await expect(refused.run).rejects.toThrow('Invalid key')
+    await refused.recorder.flush()
+    expect(refused.store.ordered()[0]).not.toHaveProperty('estimated')
+    const store = sink(), recorder = new TrajectoryRecorder('fern-chat', 'run-1', store.value, clock().now)
+    recorder.model('fixture-model', { messages: [{ role: 'user', content: 'Summarize fern.md' }], tools: 0 }).fail(new Error('Stopped'), true, { text: '' })
+    await recorder.flush()
+    expect(store.ordered()[0]).toMatchObject({ state: 'cancelled', estimated: { input: expect.any(Number) } })
   })
 
   it('records an empty response and its failed retry as two model steps, the last one failed', async () => {

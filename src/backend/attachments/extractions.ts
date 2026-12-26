@@ -1,6 +1,10 @@
 import { turnExtractionFile } from './cacheKeys'
 import type { ChatStore, Extraction } from '../persistence/chatStore'
 import { runExclusive } from '../fileQueue'
+import { isBudgetHold } from '../usageBudgets'
+
+/** Stopped by the budget before the model was asked: the one kind of unfinished extraction that is read again. */
+const HELD = 'BUDGET_PAUSED'
 
 type Result = { text: string; warnings?: string[]; nextPage?: number; nextOffset?: number | null; total?: number; images?: import('../../types').AiImageRef[] }
 
@@ -18,7 +22,7 @@ export class AttachmentExtractions {
       if (existing?.state === 'COMPLETED') {
         const text = await this.store.files.read(turnExtractionFile(conversationId, id))
         if (text !== null) return { ...existing.result, text }
-      } else if (existing) throw new Error(existing.error ?? 'Extraction was interrupted and its provider outcome is unknown; automatic retry is blocked.')
+      } else if (existing && existing.error !== HELD) throw new Error(existing.error ?? 'Extraction was interrupted and its provider outcome is unknown; automatic retry is blocked.')
       const value: Extraction = { id, state: 'RUNNING' }
       const persist = () => this.store.append(conversationId, [{ type: 'extraction', extraction: structuredClone(value) }])
       await persist()
@@ -29,7 +33,7 @@ export class AttachmentExtractions {
         await persist()
         return result
       } catch (error) {
-        value.state = 'UNKNOWN'; value.error = `Extraction outcome is unknown; preserve the attachment and inspect before retrying: ${String(error)}`
+        value.state = 'UNKNOWN'; value.error = isBudgetHold(error) ? HELD : `Extraction outcome is unknown; preserve the attachment and inspect before retrying: ${String(error)}`
         await persist()
         throw error
       }

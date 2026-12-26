@@ -1,8 +1,12 @@
 import { z } from 'zod'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { chatStore, type ChatStore } from './persistence/chatStore'
-import { readJsonl } from './persistence/jsonl'
+import { jsonLines, readJsonl } from './persistence/jsonl'
+import { estimateTokens, textTokens } from './context/tokenMeter'
 import type { StoredTrajectoryRecord } from '../trajectory/types'
+import type { AiChatRequest } from '../types'
 import { t } from './runtime'
 
 export interface AssistantBudgetConfig {
@@ -10,6 +14,8 @@ export interface AssistantBudgetConfig {
   monthlyTokens?: number
   behavior: 'warn' | 'pause'
   resetAt?: number
+  /** The settings file is damaged and no earlier value is known: the cap is unknown, so nothing may be spent. */
+  unreadable?: true
 }
 
 export interface AssistantUsageBucket {
@@ -56,10 +62,11 @@ const budgetSchema = z.object({
   monthlyTokens: z.number().int().positive().finite().optional(),
   behavior: z.enum(['warn', 'pause']).default('warn'),
   resetAt: z.number().int().nonnegative().optional()
-}).strict()
+})
 
-const DEFAULT_BUDGET: AssistantBudgetConfig = { behavior: 'warn' }
 const budgetPath = (store: ChatStore): string => `${store.base}/budgets.json`
+/** The last budget written, used when `budgets.json` is damaged. */
+const lastBudgetPath = (store: ChatStore): string => `${store.base}/budgets.last.json`
 
 // Indicative USD per 1M tokens (input / output) strictly for local Assistant estimates.
 const ESTIMATE_RATES: Array<{ match: RegExp; input: number; output: number }> = [
@@ -84,13 +91,19 @@ function estimateUsd(provider: string, model: string, inputTokens: number, outpu
   return { usd: (inputTokens * rate.input + outputTokens * rate.output) / 1_000_000, unpriced: !known }
 }
 
-/** What one recorded model call used and is estimated to cost. */
-function callUsage(record: ModelCall) {
-  const input = Math.max(0, record.inputTokens ?? 0), output = Math.max(0, record.outputTokens ?? 0), cached = Math.max(0, record.cachedInputTokens ?? 0)
-  const provider = record.options?.provider ?? 'unknown', model = record.model ?? 'unknown'
-  const { usd: cost, unpriced } = estimateUsd(provider, model, Math.max(0, input - cached) + cached * 0.1, output)
-  return { at: record.startedAt ?? record.turnStartedAt ?? 0, input, output, cached, provider, model, cost, unpriced }
+/** What one model call used: only numbers and the model, never a chat or its words. */
+export interface ModelCall { id: string; at: number; provider: string; model: string; input: number; output: number; cached: number }
+
+/** A recorded call: the provider's own numbers, or the careful estimate where it reported none. */
+function callOf(conversationId: string, record: StoredTrajectoryRecord): ModelCall {
+  return {
+    // Names the call without naming the chat: a channel chat's id holds a phone number.
+    id: bytesToHex(sha256(new TextEncoder().encode(`${conversationId}\n${record.id}`))).slice(0, 32),
+    at: record.startedAt ?? record.turnStartedAt ?? 0, provider: record.options?.provider ?? 'unknown', model: record.model ?? 'unknown',
+    input: Math.max(0, record.inputTokens || record.estimated?.input || 0), output: Math.max(0, record.outputTokens || record.estimated?.output || 0), cached: Math.max(0, record.cachedInputTokens ?? 0)
+  }
 }
+const costOf = (call: ModelCall) => estimateUsd(call.provider, call.model, Math.max(0, call.input - call.cached) + call.cached * 0.1, call.output)
 
 const monthStartOf = (now: Date): number => new Date(now.getFullYear(), now.getMonth(), 1).getTime()
 
@@ -107,25 +120,40 @@ function reachedCap(budget: AssistantBudgetConfig, used: { cost: number; tokens:
  */
 export async function budgetHold(store: ChatStore, running?: { conversationId: string; settle(): Promise<void> }): Promise<string | undefined> {
   const budget = await readAssistantBudget(store)
+  if (budget.unreadable) return t('assistant.utility.budgetUnreadable')
   if (budget.behavior !== 'pause' || (!budget.monthlyCostUsd && !budget.monthlyTokens)) return undefined
   await running?.settle()
-  const since = Math.max(monthStartOf(new Date()), budget.resetAt ?? 0), used = { cost: 0, tokens: 0 }
+  const since = Math.max(monthStartOf(new Date()), budget.resetAt ?? 0), used = { cost: 0, tokens: 0 }, seen = new Set<string>()
+  const add = (call: ModelCall) => {
+    if (call.at < since || seen.has(call.id)) return
+    seen.add(call.id); used.cost += costOf(call).usd; used.tokens += call.input + call.output
+  }
   for (const chat of await store.list()) {
     if (chat.id !== running?.conversationId && (chat.updatedAt ?? since) < since) continue
-    for (const record of await modelCalls(store, chat.id)) {
-      const call = callUsage(record)
-      if (call.at >= since) { used.cost += call.cost; used.tokens += call.input + call.output }
-    }
+    for (const call of await modelCalls(store, chat.id)) add(call)
   }
+  // Read last: a chat deleted meanwhile has its calls here by now.
+  for (const call of await keptCalls(store, since)) add(call)
   return reachedCap(budget, used)
 }
 
+export const isBudgetHold = (error: unknown): boolean => (error as { code?: string } | null)?.code === 'BUDGET_PAUSED'
+
+/** Refuses a model call while the budget holds. Every call of the Assistant passes here first, a chat's or not. */
+export async function holdForBudget(store: ChatStore, running?: Parameters<typeof budgetHold>[1]): Promise<void> {
+  const reason = await budgetHold(store, running)
+  if (reason) throw Object.assign(new Error(reason === t('assistant.utility.budgetUnreadable') ? t('assistant.failure.budgetUnreadable') : t('assistant.failure.budgetPaused', { reason })), { code: 'BUDGET_PAUSED' })
+}
+
+/**
+ * The budget. A missing file is no budget. One that is there but damaged never means "no cap": the last budget written
+ * counts, and without one the budget is `unreadable` and holds everything until it is set again.
+ */
 export async function readAssistantBudget(store: ChatStore): Promise<AssistantBudgetConfig> {
-  try {
-    return budgetSchema.parse(JSON.parse(await store.files.read(budgetPath(store)) ?? '{}'))
-  } catch {
-    return { ...DEFAULT_BUDGET }
-  }
+  const parsed = (text: string): AssistantBudgetConfig | undefined => { try { return budgetSchema.parse(JSON.parse(text)) } catch { return undefined } }
+  const text = await store.files.read(budgetPath(store))
+  if (text === null) return { behavior: 'warn' }
+  return parsed(text) ?? parsed(await store.files.read(lastBudgetPath(store)) ?? '') ?? { behavior: 'pause', unreadable: true }
 }
 
 export async function writeAssistantBudget(store: ChatStore, patch: Partial<AssistantBudgetConfig>): Promise<AssistantBudgetConfig> {
@@ -137,12 +165,63 @@ export async function writeAssistantBudget(store: ChatStore, patch: Partial<Assi
     ...('resetAt' in patch ? (patch.resetAt ? { resetAt: patch.resetAt } : {}) : (current.resetAt ? { resetAt: current.resetAt } : {}))
   }
   const validated = budgetSchema.parse(merged)
-  await store.files.write(budgetPath(store), JSON.stringify(validated, null, 2))
+  for (const file of [budgetPath(store), lastBudgetPath(store)]) await store.files.write(file, JSON.stringify(validated, null, 2))
   return validated
 }
 
-type ModelCall = Pick<StoredTrajectoryRecord, 'startedAt' | 'turnStartedAt' | 'inputTokens' | 'outputTokens' | 'cachedInputTokens' | 'options' | 'model'>
 interface ChatUsage { end: number; calls: Map<string, ModelCall> }
+
+// `usage/<YYYY-MM>.jsonl` keeps the calls no chat holds: those of a chat that is cleared or deleted, copied there before its
+// files go, and those made outside a chat. A call that is in a chat too (a deletion undone) counts once, by its id.
+const LEDGER = 'usage:ledger'
+interface LedgerMonth extends ChatUsage { unterminated: boolean }
+const ledgerFile = (store: ChatStore, month: string): string => `${store.base}/usage/${month}.jsonl`
+
+async function ledgerMonth(store: ChatStore, month: string): Promise<LedgerMonth> {
+  const cache = store.cache.usage as Map<string, LedgerMonth>, key = `${LEDGER}:${month}`
+  const usage = cache.get(key) ?? { end: 0, calls: new Map(), unterminated: false }
+  const read = await readJsonl<ModelCall>(store.files, ledgerFile(store, month), usage.end)
+  for (const call of read.records) if (call?.id) usage.calls.set(call.id, call)
+  if (read.end > usage.end) { usage.end = read.end; usage.unterminated = read.unterminated }
+  cache.set(key, usage)
+  return usage
+}
+
+function keep(store: ChatStore, calls: Iterable<ModelCall>): Promise<void> {
+  return store.exclusive(LEDGER, async () => {
+    const months = new Map<string, ModelCall[]>()
+    for (const call of calls) if (call.at) months.set(isoMonth(call.at), [...months.get(isoMonth(call.at)) ?? [], call])
+    for (const [month, added] of months) {
+      const known = await ledgerMonth(store, month), fresh = added.filter(call => !known.calls.has(call.id))
+      if (fresh.length) await store.files.append(ledgerFile(store, month), (known.unterminated ? '\n' : '') + jsonLines(fresh))
+    }
+  })
+}
+
+/** Copies the chat's calls into the ledger; called before its trajectory is removed, so clearing a chat refunds nothing. */
+export async function keepUsage(store: ChatStore, conversationId: string): Promise<void> { await keep(store, await modelCalls(store, conversationId)) }
+
+/** Counts a model call that belongs to no turn. A failed write is reported and never costs the caller its result. */
+export async function recordUsage(store: ChatStore, call: Omit<ModelCall, 'id' | 'at' | 'cached'> & { cached?: number }): Promise<void> {
+  await keep(store, [{ id: crypto.randomUUID(), at: Date.now(), cached: 0, ...call }]).catch(error => console.warn('[assistant] the use of a model call was not saved', error))
+}
+
+/** The same for a request (a title, an image read, a request of a command): `written` is what the model sent, counted by estimate where the provider reported nothing. */
+export function recordRequest(store: ChatStore, request: Pick<AiChatRequest, 'provider' | 'model' | 'messages' | 'tools'>, reported: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number }, written: { text?: string; toolCalls?: readonly unknown[] } = {}): Promise<void> {
+  const output = [written.text, written.toolCalls?.length ? written.toolCalls : undefined].filter(Boolean)
+  return recordUsage(store, { provider: request.provider, model: request.model, input: reported.inputTokens || estimateTokens(request), output: reported.outputTokens || (output.length ? textTokens(output) : 0), cached: reported.cachedInputTokens ?? 0 })
+}
+
+function keptCalls(store: ChatStore, since: number): Promise<ModelCall[]> {
+  return store.exclusive(LEDGER, async () => {
+    const calls: ModelCall[] = []
+    for (const entry of await store.files.list(`${store.base}/usage`)) {
+      const month = /^(\d{4}-\d{2})\.jsonl$/.exec(entry.name)?.[1]
+      if (month && (!since || month >= isoMonth(since))) calls.push(...(await ledgerMonth(store, month)).calls.values())
+    }
+    return calls
+  })
+}
 
 /**
  * The model calls in a chat's `trajectory.jsonl`, the latest line of a record winning. The few numbers of each call stay in
@@ -155,13 +234,10 @@ async function modelCalls(store: ChatStore, conversationId: string): Promise<Ite
     let read = await readJsonl<StoredTrajectoryRecord>(store.files, file, usage.end)
     // Shorter than what was read: the file was cleared and written again.
     if (read.end < usage.end) { usage = { end: 0, calls: new Map() }; read = await readJsonl<StoredTrajectoryRecord>(store.files, file) }
-    for (const record of read.records) if (record?.id && record.kind === 'model') usage.calls.set(record.id, {
-      startedAt: record.startedAt, turnStartedAt: record.turnStartedAt, inputTokens: record.inputTokens, outputTokens: record.outputTokens,
-      cachedInputTokens: record.cachedInputTokens, options: record.options, model: record.model
-    })
+    for (const record of read.records) if (record?.id && record.kind === 'model') usage.calls.set(record.id, callOf(conversationId, record))
     usage.end = read.end
     cache.set(conversationId, usage)
-    return usage.calls.values()
+    return [...usage.calls.values()]
   })
 }
 
@@ -205,10 +281,13 @@ export async function readAssistantUsageSummary(store: ChatStore): Promise<Assis
     map.set(period, existing)
   }
 
-  for (const chat of chats) {
-    for (const record of await modelCalls(store, chat.id)) {
-      const { at: ts, input, output, cached, provider, model, cost, unpriced } = callUsage(record)
-      if (!ts || ts < cutoff) continue
+  const seen = new Set<string>()
+  // The ledger comes last: a call a chat still holds counts under that chat.
+  for (const chat of [...chats, undefined]) {
+    for (const call of chat ? await modelCalls(store, chat.id) : await keptCalls(store, cutoff)) {
+      const { at: ts, input, output, cached, provider, model } = call, { usd: cost, unpriced } = costOf(call)
+      if (!ts || ts < cutoff || seen.has(call.id)) continue
+      seen.add(call.id)
 
       allTime.inputTokens += input
       allTime.outputTokens += output
@@ -237,6 +316,7 @@ export async function readAssistantUsageSummary(store: ChatStore): Promise<Assis
       m.estimatedCostUsd += cost
       modelMap.set(mKey, m)
 
+      if (!chat) continue
       const c = chatMap.get(chat.id) ?? {
         conversationId: chat.id,
         title: chat.title || chat.id,
@@ -259,7 +339,7 @@ export async function readAssistantUsageSummary(store: ChatStore): Promise<Assis
   const costRatio = budget.monthlyCostUsd ? month.estimatedCostUsd / budget.monthlyCostUsd : 0
   const tokenRatio = budget.monthlyTokens ? monthTotalTokens / budget.monthlyTokens : 0
   const maxRatio = Math.max(costRatio, tokenRatio)
-  const reason = reachedCap(budget, { cost: month.estimatedCostUsd, tokens: monthTotalTokens })
+  const reason = budget.unreadable ? t('assistant.utility.budgetUnreadable') : reachedCap(budget, { cost: month.estimatedCostUsd, tokens: monthTotalTokens })
 
   const sortBuckets = (map: Map<string, AssistantUsageBucket>, limit: number): AssistantUsageBucket[] =>
     [...map.values()].sort((a, b) => a.period.localeCompare(b.period)).slice(-limit)
@@ -288,6 +368,8 @@ export function usageBudgetHandlers(root: string, api: Pick<PluginBackendApi, 's
   return {
     'usage.summary': () => readAssistantUsageSummary(store()),
     'usage.reset': async () => {
+      // Written now, the unknown cap would be gone for good.
+      if ((await readAssistantBudget(store())).unreadable) throw new Error(t('assistant.utility.budgetUnreadable'))
       await writeAssistantBudget(store(), { resetAt: Date.now() })
       return readAssistantUsageSummary(store())
     },

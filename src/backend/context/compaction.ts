@@ -194,7 +194,7 @@ export class ContextEngine {
           const step = options.trace?.model(request.model, { messages: summaryRequest.messages, tools: summaryRequest.tools?.length ?? 0, definitions: summaryRequest.tools, options: { provider: request.provider, reasoningEffort: request.reasoningEffort, maxTokens: summaryRequest.maxTokens } })
           let result: Awaited<ReturnType<Summarize>>
           try { result = await this.summarize(summaryRequest, options.signal, () => { step?.firstToken(); options.onProgress?.() }) }
-          catch (error) { step?.fail(error, Boolean(options.signal?.aborted)); throw error }
+          catch (error) { step?.fail(error, Boolean(options.signal?.aborted), { text: '' }); throw error }
           const text = result.text.trim()
           step?.finish({ text, callIds: [], inputTokens: result.inputTokens, outputTokens: result.outputTokens })
           if (!text) throw new Error('The summary came back empty. The conversation continues without compaction.')

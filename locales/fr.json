@@ -1233,6 +1233,8 @@
   "assistant.utility.tokenCapReached": "Le plafond mensuel de {{value}} jetons est atteint.",
   "assistant.utility.unpriced": "prix inconnu, compté comme un grand modèle",
   "assistant.failure.budgetPaused": "{{reason}} Le budget est réglé sur pause : aucun modèle n’a été interrogé. Votre message est conservé : relevez le plafond ou réinitialisez le compteur dans Valley, sous Assistant → Budgets, puis continuez.",
+  "assistant.failure.budgetUnreadable": "Les réglages du budget sont illisibles : aucun modèle n’a été interrogé. Votre message est conservé : définissez à nouveau le budget dans Valley, sous Assistant → Budgets, puis continuez.",
+  "assistant.utility.budgetUnreadable": "Les réglages du budget sont illisibles. Définissez à nouveau le budget ci-dessous ; d’ici là, aucun modèle n’est interrogé.",
   "assistant.utility.noProviderHint": "Connectez un fournisseur d’IA dans les réglages de Valley pour commencer.",
   "assistant.utility.openProviders": "Ouvrir les fournisseurs d’IA"
 }

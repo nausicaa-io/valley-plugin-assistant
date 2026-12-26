@@ -8,7 +8,7 @@ import config from '../config.json'
 import { register } from '../src/index'
 import { getStore } from '../src/store'
 import { setAssistantWorkspaceView } from '../src/workspaceView'
-import { budgetHold, usageBudgetHandlers, type AssistantUsageSummary } from '../src/backend/usageBudgets'
+import { budgetHold, keepUsage, recordRequest, usageBudgetHandlers, type AssistantUsageSummary } from '../src/backend/usageBudgets'
 import { clearTrajectory, trajectorySink } from '../src/backend/trajectory/store'
 import type { StoredTrajectoryRecord } from '../src/trajectory/types'
 
@@ -42,7 +42,7 @@ describe('usage and budgets from the chats\' own trajectory files', () => {
     expect(summary.byConversation.map(row => [row.conversationId, row.title, row.inputTokens])).toEqual([['moss', 'Survey moss', 1200], ['tg-telegram-42', 'Survey tg-telegram-42', 300]])
   })
 
-  it('reads only the lines appended since the last summary, and starts over after the chat is cleared', async () => {
+  it('reads only the lines appended since the last summary, and keeps counting what a cleared chat used', async () => {
     const test = await fixture()
     await test.record(model('moss', 'r1', 1200, 80))
     await test.summary()
@@ -53,7 +53,75 @@ describe('usage and budgets from the chats\' own trajectory files', () => {
     expect(test.store.memory.reads.bytes).toBe(appended)
     await clearTrajectory('moss', undefined, test.store)
     await test.record(model('moss', 'r3', 7, 1))
-    expect((await test.summary()).month).toMatchObject({ calls: 1, inputTokens: 7, outputTokens: 1 })
+    const summary = await test.summary()
+    expect(summary.month).toMatchObject({ calls: 3, inputTokens: 1307, outputTokens: 91 })
+    // The chat itself shows only what it still holds.
+    expect(summary.byConversation).toEqual([expect.objectContaining({ conversationId: 'moss', calls: 1, inputTokens: 7 })])
+  })
+
+  it('counts a call once that is both kept and still in its chat, and keeps neither the chat nor its words', async () => {
+    const test = await fixture(), chat = 'tg-telegram-42'
+    await test.record(model(chat, 'r1', 1200, 80))
+    await test.record(model('moss', 'r1', 300, 20))
+    // A deletion that was undone: the calls are kept, and the chat has its files again.
+    await keepUsage(test.store, chat); await keepUsage(test.store, chat)
+    expect((await test.summary()).month).toMatchObject({ calls: 2, inputTokens: 1500, outputTokens: 100 })
+    const [file] = test.store.memory.tree(`${test.store.base}/usage`), kept = test.store.memory.text(`${test.store.base}/usage/${file}`)!
+    expect(file).toMatch(/^\d{4}-\d{2}\.jsonl$/)
+    expect(kept.trim().split('\n').map(line => JSON.parse(line))).toEqual([{ id: expect.stringMatching(/^[0-9a-f]{32}$/), at: expect.any(Number), provider: 'anthropic', model: 'claude-sonnet-5-6', input: 1200, output: 80, cached: 0 }])
+    await test.store.files.remove(test.store.dir(chat)); test.store.invalidate(chat)
+    expect((await test.summary()).month).toMatchObject({ calls: 2, inputTokens: 1500 })
+  })
+
+  it('clears nothing when the calls cannot be kept', async () => {
+    const test = await fixture()
+    await test.record(model('moss', 'r1', 1200, 80))
+    vi.spyOn(test.store.files, 'append').mockRejectedValueOnce(new Error('Disk full'))
+    await expect(clearTrajectory('moss', undefined, test.store)).rejects.toThrow('Disk full')
+    expect((await test.summary()).month).toMatchObject({ calls: 1, inputTokens: 1200 })
+  })
+
+  it('counts a call outside a chat, by estimate where the provider reported nothing', async () => {
+    const test = await fixture(), request = { provider: 'anthropic', model: 'claude-sonnet-5-6', messages: [{ role: 'user' as const, content: 'Name this chat about moss.' }] }
+    await recordRequest(test.store, request, { inputTokens: 40, outputTokens: 5 }, { text: 'Moss survey' })
+    expect((await test.summary()).month).toMatchObject({ calls: 1, inputTokens: 40, outputTokens: 5 })
+    await recordRequest(test.store, request, { inputTokens: 0, outputTokens: 0 }, { text: 'Moss survey' })
+    const { month, byConversation } = await test.summary()
+    expect(month.calls).toBe(2)
+    expect(month.inputTokens).toBeGreaterThan(40); expect(month.outputTokens).toBeGreaterThan(5)
+    expect(byConversation).toEqual([])
+  })
+
+  it('counts the estimate of a recorded call only where the provider reported no tokens', async () => {
+    const test = await fixture()
+    await test.record({ ...model('moss', 'r1', 0, 0), estimated: { input: 900, output: 60 } })
+    await test.record({ ...model('moss', 'r2', 100, 10), estimated: { input: 900, output: 60 } })
+    expect((await test.summary()).month).toMatchObject({ calls: 2, inputTokens: 1000, outputTokens: 70 })
+  })
+
+  it('takes a missing budget file for no budget, and never a damaged one', async () => {
+    const test = await fixture(), file = `${test.store.base}/budgets.json`
+    expect(await budgetHold(test.store)).toBeUndefined()
+    // Fields of another version are no damage.
+    await test.store.files.write(file, '{"schemaVersion": 1, "budgets": []}')
+    expect(await budgetHold(test.store)).toBeUndefined()
+    await test.store.files.write(file, '{"monthlyTokens": 10')
+    const reason = 'The budget settings cannot be read. Set the budget again below; until then no model is asked.'
+    expect(await budgetHold(test.store)).toBe(reason)
+    expect((await test.summary()).status).toMatchObject({ exceeded: true, reason })
+    await expect(test.handlers['usage.reset'](undefined)).rejects.toThrow(reason)
+    // Setting it again repairs it; from then on the last budget written stands in for a damaged file.
+    await test.handlers['budget.set']({ monthlyTokens: 100, behavior: 'pause' })
+    expect(await budgetHold(test.store)).toBeUndefined()
+    await test.record(model('moss', 'r1', 1200, 80))
+    await test.store.files.write(file, '')
+    expect(await budgetHold(test.store)).toBe('The monthly cap of 100 tokens is reached.')
+  })
+
+  it('lets no call through when the budget file cannot be read at all', async () => {
+    const test = await fixture()
+    vi.spyOn(test.store.files, 'read').mockRejectedValueOnce(new Error('Folder unavailable'))
+    await expect(budgetHold(test.store)).rejects.toThrow('Folder unavailable')
   })
 
   it('keeps the budget in budgets.json, reports a reached cap and counts from the last reset', async () => {

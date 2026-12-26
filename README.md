@@ -148,6 +148,9 @@ assistant/
 │   ├── plans/r<n>/                one folder per plan revision, written once by Assistant: plan.md, tasks.md,
 │                                  acceptance.md, decisions.md and instructions.md (the snapshot the review is bound to)
 │   └── attachments/<file name>    the chat's own files under their original names
+├── budgets.json                   the monthly budget; budgets.last.json is the last one written, used if it is damaged
+├── usage/<YYYY-MM>.jsonl          tokens and model of the calls no chat holds: titles, image reading, transcription, and
+│                                  the calls of chats since cleared or deleted (no chat id, no text)
 ├── state/import-2x.json           what was imported from Assistant 2.x: old and new chat ids, failures and a log
 ├── state/running/<chat id>        a marker per run still to recover (running, or turns waiting), so a start reads only those
 ├── state/instructions-last-valid/ one last valid copy per instruction note, used to compile again while a note is invalid

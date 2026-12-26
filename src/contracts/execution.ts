@@ -26,6 +26,8 @@ export interface QueuedTurn {
   createdAt: number
   priority: number
   editing: boolean
+  /** The budget refused this turn before it did anything; it waits for Continue. Names the reply that said so. */
+  refused?: string
 }
 export interface SessionSnapshot {
   currentTurn?: QueuedTurn

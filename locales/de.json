@@ -1233,6 +1233,8 @@
   "assistant.utility.tokenCapReached": "Das monatliche Limit von {{value}} Tokens ist erreicht.",
   "assistant.utility.unpriced": "kein bekannter Preis, gezählt wie ein großes Modell",
   "assistant.failure.budgetPaused": "{{reason}} Das Budget steht auf Pausieren, deshalb wurde kein Modell gefragt. Deine Nachricht bleibt erhalten: Erhöhe das Limit oder setze den Zähler in Valley unter Assistant → Budgets zurück und fahre dann fort.",
+  "assistant.failure.budgetUnreadable": "Die Budgeteinstellungen können nicht gelesen werden, deshalb wurde kein Modell gefragt. Deine Nachricht bleibt erhalten: Lege das Budget in Valley unter Assistant → Budgets neu fest und fahre dann fort.",
+  "assistant.utility.budgetUnreadable": "Die Budgeteinstellungen können nicht gelesen werden. Lege das Budget unten neu fest; bis dahin wird kein Modell gefragt.",
   "assistant.utility.noProviderHint": "Verbinde zuerst einen KI-Anbieter in den Valley-Einstellungen.",
   "assistant.utility.openProviders": "KI-Anbieter öffnen"
 }

@@ -19,6 +19,16 @@ describe('PDF page reading', () => {
     expect(result.pages).toEqual([{ page: 1, method: 'image', text: '[Scanned page attached]' }, expect.objectContaining({ page: 2, method: 'unreadable' })])
     expect(result.warnings[0]).toContain('no picture to read')
   })
+  it('reports a page its reader fails on, but stops the whole reading while the budget holds', async () => {
+    const document = { numPages: 1, getPage: async () => ({
+      getViewport: () => ({ width: 612, height: 792 }), getTextContent: async () => ({ items: [] }), cleanup: () => {},
+      getOperatorList: async () => ({ fnArray: [86], argsArray: [[{ width: 400, height: 500, kind: 3, data: new Uint8Array(800000) }]] }),
+      objs: { get: () => null }, commonObjs: { get: () => null }
+    }) } as unknown as PDFDocumentProxy
+    const failing = (error: Error) => extractPdf(document, { pages: async () => { throw error } })
+    expect((await failing(new Error('Provider unavailable'))).warnings).toEqual([expect.stringContaining('Provider unavailable')])
+    await expect(failing(Object.assign(new Error('The cap is reached.'), { code: 'BUDGET_PAUSED' }))).rejects.toThrow('The cap is reached.')
+  })
   it('returns specific unread-page warnings and a continuation after ten pages', async () => {
     let active = 0, maximum = 0
     const document = { numPages: 14, getPage: async (page: number) => {

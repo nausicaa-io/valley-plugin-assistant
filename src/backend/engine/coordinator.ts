@@ -350,6 +350,12 @@ export class SessionCoordinator {
         session.currentTurn = undefined
         session.error = null
         session.state = 'QUEUED'
+        // Turns the budget refused were asked first and run first; only a command goes ahead of them.
+        const turn = session.queue.find(value => value.id === turnId)
+        if (turn && !turn.refused && !turn.callbackData && !turn.text.trim().startsWith('/')) {
+          const others = session.queue.filter(value => value !== turn), after = others.findIndex(value => !value.refused)
+          session.queue = after < 0 ? [...others, turn] : [...others.slice(0, after), turn, ...others.slice(after)]
+        }
       }
       await this.commit(session, 'steer.requested', { turnId }, [], api)
       this.schedule()
@@ -427,10 +433,11 @@ export class SessionCoordinator {
   private async execute(session: SessionSnapshot, active: { controller: AbortController; steer: boolean; occupied: boolean; completed: boolean; untouched: boolean; api?: OwnerApi }): Promise<void> {
     const id = session.conversationId, api = active.api
     const ownerTurnId = session.currentTurn?.id ?? session.queue[0]?.id
-    let failure: unknown, landed = false, intendedPaused = false
+    let failure: unknown, landed = false, intendedPaused = false, turn: QueuedTurn | undefined
+    // A refused turn that runs again: what its first run answered is no answer for whoever waits now.
+    if (ownerTurnId) this.turnResults.delete(ownerTurnId)
     const change = (type: string, payload: unknown, apply: () => void) => this.serial(id, async () => { apply(); await this.commit(session, type, payload, [], api) })
     try {
-      let turn: QueuedTurn | undefined
       await this.bounded(this.serial(id, async () => {
         turn = session.currentTurn ? undefined : session.queue.shift()
         session.currentTurn ??= turn
@@ -482,6 +489,7 @@ export class SessionCoordinator {
     } catch (error) {
       failure = error
       const settle = async () => {
+        if (turn && !turn.compact && !active.controller.signal.aborted && (error as { refused?: boolean } | null)?.refused) return this.keepRefused(session, error, active.api)
         // A stopped turn keeps what it had written as an ordinary reply marked stopped (the chat shows "Stopped" beside it);
         // only a failure's partial text is part of an error.
         const stoppedByUser = !active.steer && active.controller.signal.aborted
@@ -522,6 +530,31 @@ export class SessionCoordinator {
         this.active.delete(id); this.notify(); this.schedule()
       }
     }
+  }
+
+  /**
+   * A turn the budget refused before it did anything goes back into the queue, behind the ones refused before it, so no
+   * later message drops it and Continue runs them all in order. It is told once. A message waiting behind it runs next,
+   * to get its own refusal (or its answer, with the cap raised meanwhile); then the conversation waits for Continue.
+   */
+  private async keepRefused(session: SessionSnapshot, error: unknown, api?: OwnerApi): Promise<void> {
+    const { admissionPending: _admitted, ...turn } = session.currentTurn!
+    if (!turn.refused) {
+      const reply = failureReply(session.runId, error)
+      session.thread?.messages.push(reply)
+      turn.refused = reply.id
+    }
+    const before = session.queue.findIndex(value => !value.refused)
+    session.queue.splice(before < 0 ? session.queue.length : before, 0, turn)
+    const next = session.queue.find(value => !value.refused && !value.editing)
+    if (next) session.queue = [next, ...session.queue.filter(value => value !== next)]
+    session.currentTurn = undefined
+    session.streamingText = ''
+    delete session.retry
+    session.state = next ? 'QUEUED' : 'FAILED'
+    session.paused = !next
+    session.error = next ? null : String(error)
+    await this.commit(session, 'interrupted', { error: session.error }, [turnEvent(turn, 'PENDING')], api)
   }
 
   async waitForTurn(id: string, turnId?: string, signal?: AbortSignal): Promise<SessionSnapshot> {

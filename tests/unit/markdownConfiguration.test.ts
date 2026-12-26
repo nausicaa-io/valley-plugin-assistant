@@ -15,6 +15,8 @@ import { meaningfulNamingContent, generateChatName, normalizeGeneratedTitle } fr
 import { configurationHandlers } from '../../src/backend/configuration'
 import { defaultPersonalitySeed, instructionSeeds } from '../../src/backend/configuration/seeds'
 import { backendApi } from '../../src/backend/runtime'
+import { chatStore } from '../../src/backend/persistence/chatStore'
+import { readAssistantUsageSummary, writeAssistantBudget } from '../../src/backend/usageBudgets'
 import type { AiChatThread } from '../../src/types'
 import { coreRefusal } from '../fixtures/coreAiRequest'
 
@@ -340,6 +342,24 @@ describe('automatic conversation naming', () => {
     expect(coreRefusal(sent)).toEqual([])
     expect(sent).toMatchObject({ provider: 'anthropic', connectionId: 'anthropic', model: 'claude-haiku-4-5', operation: 'assistant.chat-name', conversationId: 'chat-1', maxTokens: 512 })
     expect((await readChat(root, 'chat-1'))?.title).toBe('Fern survey plots')
+  })
+
+  it('counts what a title used, and asks for none while the budget holds', async () => {
+    const complete = vi.fn(async () => ({ text: 'Fern survey plots', inputTokens: 90, outputTokens: 6 }))
+    Object.assign(backendApi().ai, { complete })
+    chatStore().cache.usage.clear()
+    const before = (await readAssistantUsageSummary(chatStore())).month
+    await saveChat(root, thread({ messages: [{ role: 'user', content: 'Count the ferns in every plot' }] }))
+    const model = { provider: 'anthropic', model: 'claude-haiku-4-5' }
+    expect(await generateChatName(root, 'chat-1', model)).toBe(true)
+    const { month } = await readAssistantUsageSummary(chatStore())
+    expect([month.calls - before.calls, month.inputTokens - before.inputTokens, month.outputTokens - before.outputTokens]).toEqual([1, 90, 6])
+    await writeAssistantBudget(chatStore(), { monthlyTokens: 50, behavior: 'pause' })
+    await saveChat(root, thread({ id: 'chat-2', messages: [{ role: 'user', content: 'Count the mosses in every plot' }] }))
+    expect(await generateChatName(root, 'chat-2', model)).toBe(false)
+    expect(complete).toHaveBeenCalledOnce()
+    expect((await readChat(root, 'chat-2'))?.title).toBe('New chat')
+    await writeAssistantBudget(chatStore(), { monthlyTokens: undefined, behavior: 'warn' })
   })
 
   it('keeps titles to four words and 40 characters', () => {

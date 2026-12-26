@@ -43,7 +43,7 @@ export function toolResultPreview(result: string): string {
 }
 
 export function summaryOf(record: StoredTrajectoryRecord): TrajectoryRecord {
-  const { detail: _detail, spill: _spill, ...summary } = record
+  const { detail: _detail, spill: _spill, estimated: _estimated, ...summary } = record
   return summary
 }
 

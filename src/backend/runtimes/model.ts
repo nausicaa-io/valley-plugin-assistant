@@ -125,8 +125,10 @@ async function attemptModel(input: ModelStepInput, request: AiChatRequest, empty
   if (context.cancellation.aborted) abort()
   // The trailing runtime context is not what the step answers: the trajectory shows the conversation's own messages.
   step = input.trace?.model(request.model, { messages: request.messages.filter(message => !message.runtimeContext), tools: request.tools?.length ?? 0, definitions: request.tools, options: { provider: request.provider, reasoningEffort: request.reasoningEffort, temperature: request.temperature, maxTokens: request.maxTokens } })
+  let sent = false
   try {
     context.cancellation.throwIfAborted()
+    sent = true
     const completion = await Promise.race([context.api.ai.complete(providerRequest(request)), interrupted])
     await chain
     if (failure) throw failure
@@ -136,10 +138,10 @@ async function attemptModel(input: ModelStepInput, request: AiChatRequest, empty
     const reported = usage ?? (completion.events ?? []).reduce<StreamedUsage | undefined>((merged, event) => event.type === 'usage' ? mergeUsage(merged, event) : merged, undefined)
     const totals = completion as StreamedUsage
     const value = (key: keyof StreamedUsage) => reported?.[key] ?? (totals[key] ? totals[key] : undefined)
-    step?.finish({ inputTokens: value('inputTokens'), outputTokens: value('outputTokens'), cachedInputTokens: value('cachedInputTokens'), cacheWriteTokens: value('cacheWriteTokens'), reasoningTokens: value('reasoningTokens'), text: completion.text || content, callIds: [...calls.keys()], reasoning: completion.continuation?.reasoningContent })
+    step?.finish({ inputTokens: value('inputTokens'), outputTokens: value('outputTokens'), cachedInputTokens: value('cachedInputTokens'), cacheWriteTokens: value('cacheWriteTokens'), reasoningTokens: value('reasoningTokens'), text: completion.text || content, callIds: [...calls.keys()], calls: [...calls.values()], reasoning: completion.continuation?.reasoningContent })
     return { content: content || completion.text, toolCalls: [...calls.values()], continuation: completion.continuation, finishReason: completion.finishReason, inputTokens: value('inputTokens') }
   } catch (error) {
-    step?.fail(error, context.cancellation.aborted)
+    step?.fail(error, context.cancellation.aborted, sent ? { ...usage, text: content, calls: [...calls.values()] } : undefined)
     if (content || calls.size) throw Object.assign(error instanceof Error ? error : new Error(String(error)), { streamed: true })
     throw error
   } finally { off(); context.cancellation.removeEventListener('abort', abort); void context.api.ai.cancel(id).catch(() => {}) }

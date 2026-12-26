@@ -21,6 +21,8 @@ import { datasetFixture } from './backendDatasetFixture'
 import { encodePluginBackendOperationValue, decodePluginBackendOperationValue } from '@valley/plugin-sdk/pluginBackendOperations'
 import { transportValue } from '../src/backend/transport'
 import { chatStore } from '../src/backend/persistence/chatStore'
+import { trajectorySink } from '../src/backend/trajectory/store'
+import { readAssistantUsageSummary } from '../src/backend/usageBudgets'
 import { channelStore } from '../src/backend/persistence/channelStore'
 import { assertCommandOutput } from './commandContracts'
 const files = new Map<string, Uint8Array>()
@@ -248,6 +250,20 @@ describe('Assistant package persistence', () => {
     expect(await search.get({ id: thread.id })).toBeNull()
     await deleteChat('/realm', thread.id)
     expect(await search.get({ id: thread.id })).toBeNull()
+  })
+  it('keeps what a chat used when it is cleared or deleted', async () => {
+    const store = chatStore(), sink = trajectorySink(api as unknown as PluginBackendApi, store), used = async () => (await readAssistantUsageSummary(chatStore())).month.inputTokens
+    const call = (id: string, inputTokens: number) => sink.write({ id, conversationId: 'used', turnId: 'run', turnStartedAt: Date.now(), startedAt: Date.now(), position: 1, kind: 'model', state: 'completed', text: '', model: 'fern-1', options: { provider: 'meadow' }, inputTokens, outputTokens: 0 })
+    const before = await used()
+    await saveChat('/realm', { id: 'used', title: 'Rows', createdAt: 1, updatedAt: 1, messages: [{ id: 'u1', role: 'user', content: 'Count rows' }] })
+    await call('r1', 1200)
+    await clearChat('/realm', 'used')
+    expect(await store.files.read(store.file('used', 'trajectory.jsonl'))).toBeNull()
+    expect(await used() - before).toBe(1200)
+    await call('r2', 300)
+    await deleteChat('/realm', 'used')
+    expect(await store.exists('used')).toBe(false)
+    expect(await used() - before).toBe(1500)
   })
   it('clears the spilled full results and the compaction of the cleared messages with /clear and keeps the chat', async () => {
     const id = 'clear-spill', outputs = `.valley/plugins/data/assistant/chats/${id}/outputs`

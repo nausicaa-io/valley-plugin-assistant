@@ -86,6 +86,8 @@ export interface StoredTrajectoryRecord extends TrajectoryRecord {
   detail?: TrajectoryDetail
   /** A tool result above the spill limit is kept once, in `outputs/<file>`: the record names it instead of copying it. */
   spill?: { file: string; bytes: number; chars: number }
+  /** Model record: tokens estimated where the provider reported none. Only the budget counts them; nothing shows them as reported. */
+  estimated?: { input?: number; output?: number }
 }
 
 export interface TrajectoryPage {

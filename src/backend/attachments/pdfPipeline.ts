@@ -74,6 +74,8 @@ export async function extractPdf(document: PDFDocumentProxy, options: { startPag
         pages.push({ page: number, method: read.method === 'image' ? 'image' : 'vision', text: [native, read.text].filter(Boolean).join('\n') })
       } catch (error) {
         options.signal?.throwIfAborted()
+        // The budget holds: the document is read once it may be, not kept as unreadable. (`isBudgetHold`, whose module this lazily loaded chunk leaves out.)
+        if ((error as { code?: string } | null)?.code === 'BUDGET_PAUSED') throw error
         const warning = `Page ${number}: visual reading failed (${String(error)}).`
         warnings.push(warning); pages.push({ page: number, method: 'unreadable', text: native, warning })
       }

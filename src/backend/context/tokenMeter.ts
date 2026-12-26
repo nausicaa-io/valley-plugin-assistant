@@ -2,7 +2,7 @@ import type { AiChatRequest } from '../../types'
 import type { ContextAnchor, ContextBreakdown, ContextUsage } from '../../contracts/context'
 import { ATTACHMENT_TOKENS, BYTES_PER_TOKEN, OUTPUT_RESERVE_RATIO } from './limits'
 
-const textTokens = (value: unknown): number => Math.ceil(new TextEncoder().encode(JSON.stringify(value) ?? '').byteLength / BYTES_PER_TOKEN)
+export const textTokens = (value: unknown): number => Math.ceil(new TextEncoder().encode(JSON.stringify(value) ?? '').byteLength / BYTES_PER_TOKEN)
 const sent = (messages: AiChatRequest['messages']) => messages.map(message => ({ ...message, attachments: message.attachments?.map(attachment => ({ mime: attachment.mime })) }))
 const mediaTokens = (messages: AiChatRequest['messages']): number => messages.reduce((sum, message) => sum + (message.attachments?.length ?? 0) * ATTACHMENT_TOKENS, 0)
 

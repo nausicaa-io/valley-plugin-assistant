@@ -9,6 +9,9 @@ import { t } from './runtime'
 import path from 'path-browserify'
 import { backendApi } from './runtime'
 import { guardFilePath } from './guards'
+import { chatStore } from './persistence/chatStore'
+import { textTokens } from './context/tokenMeter'
+import { holdForBudget, isBudgetHold, recordUsage } from './usageBudgets'
 import type { AiImageRef } from '../types'
 
 export type IngestKind = 'image' | 'pdf' | 'audio' | 'file'
@@ -52,7 +55,10 @@ export async function readBytes(_root: string, relPath: string, api: Configurati
   } finally { await api.files.release([file.handle]) }
 }
 
-/** Core's default transcription model (Settings → Artificial Intelligence); audio is never transcribed by a model the user did not choose there. */
+/** Transcription reports no tokens. A minute of speech is about 200 tokens of text and 1,200 of audio, so it is counted by its text. */
+const AUDIO_TOKENS_PER_TEXT_TOKEN = 6
+
+/** Core's default transcription model(Settings → Artificial Intelligence); audio is never transcribed by a model the user did not choose there. */
 async function transcriptionModel(api: ConfigurationApi): Promise<{ provider: 'elevenlabs' | 'openai'; connectionId?: string; model?: string }> {
   const chosen = (await api.ai.defaults()).transcription
   if (chosen && (chosen.provider === 'elevenlabs' || chosen.provider === 'openai')) return { provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model }
@@ -81,11 +87,16 @@ export async function ingestAttachment(
   }
 
   if (opts.kind === 'audio') {
+    const store = chatStore(api)
+    await holdForBudget(store)
     const owned = await openOwnedAttachment(opts.path, api)
     if (!owned) await guardFilePath(root, opts.path, 'read', api)
     const file = owned ?? await api.files.openRealm(opts.path)
     try {
-      const result = await api.ai.speech.transcribe({ ...await transcriptionModel(api), fileHandle: file.handle, fileName, mimeType: metadata?.mime ?? opts.mime })
+      const model = await transcriptionModel(api)
+      const result = await api.ai.speech.transcribe({ ...model, fileHandle: file.handle, fileName, mimeType: metadata?.mime ?? opts.mime })
+      const output = textTokens(result.text)
+      await recordUsage(store, { provider: model.provider, model: model.model ?? 'transcription', input: output * AUDIO_TOKENS_PER_TEXT_TOKEN, output })
       return { text: result.text }
     } finally { await api.files.release([file.handle]) }
   }
@@ -131,8 +142,9 @@ export async function ingestAttachment(
       if (opts.images.native) return { text: '', images: [imageRef(image, fileName, opts.path, `${key}-model`)] }
       return { text: await opts.images.vision!(base64Of(image.bytes), undefined, opts.signal, image.mime) }
     } catch (error) {
+      if (isBudgetHold(error)) throw error
       const failure = readerFailure(error)
-      return { text: `[Image ${fileName} is saved at ${opts.path}; it could not be read: ${failure}]`, warnings: [failure] }
+      return { text: `[Image${fileName} is saved at ${opts.path}; it could not be read: ${failure}]`, warnings: [failure] }
     }
   }
 

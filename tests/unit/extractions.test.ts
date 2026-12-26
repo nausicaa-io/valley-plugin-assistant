@@ -20,6 +20,12 @@ describe('durable attachment extraction', () => {
     await expect(new AttachmentExtractions(repository).read('turn:audio', 'fern', extract)).rejects.toThrow('unknown')
     expect(extract).not.toHaveBeenCalled()
   })
+  it('reads again what the budget stopped before a model was asked', async () => {
+    const repository = memoryStore(), extract = vi.fn(async () => ({ text: 'Describe fern spores' }))
+    extract.mockRejectedValueOnce(Object.assign(new Error('The cap is reached.'), { code: 'BUDGET_PAUSED' }))
+    await expect(new AttachmentExtractions(repository).read('turn:scan', 'fern', extract)).rejects.toThrow('The cap is reached.')
+    expect(await new AttachmentExtractions(repository).read('turn:scan', 'fern', extract)).toEqual({ text: 'Describe fern spores' })
+  })
   it('retains animated sticker containers without attempting unsafe decompression', () => {
     expect(detectType(new Uint8Array([0x1f, 0x8b, 8, 0]), 'application/x-tgsticker')).toEqual({ mime: 'application/x-tgsticker', kind: 'file' })
     const bytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...new TextEncoder().encode('webm')])

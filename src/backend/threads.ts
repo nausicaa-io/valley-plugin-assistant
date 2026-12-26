@@ -12,6 +12,7 @@ import { runExclusive } from './fileQueue'
 import { projectExists } from './projects'
 import { transportValue } from './transport'
 import { clearTrajectoryCache } from './trajectory/store'
+import { keepUsage } from './usageBudgets'
 import { chatFileOf, chatInstructionsNote, chatSettingsOf, chatStore, isChatId, mergeChatFile, messageFingerprint, threadOf, type ChatFile, type ChatStore } from './persistence/chatStore'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
@@ -221,6 +222,7 @@ export async function deleteChat(realmRoot: string, id: string, api: OwnerApi = 
   await cancelChatRuns(id, api)
   await stopChatProcesses(id, true, api)
   await runExclusive(`chat:${id}`, async () => {
+    await keepUsage(chatStore(api, realmRoot), id)
     await deleteChatData(id, api, realmRoot)
     await updateChatSearch(async () => { await api.data.dataset('chat_search').delete({ id }) }, api)
   }, api)
@@ -234,6 +236,7 @@ export async function clearChat(realmRoot: string, id: string, api: OwnerApi = b
     await assertChatWritable(id, api)
     const meta = await store.meta(id)
     if (!meta) return
+    await keepUsage(store, id)
     const run = await store.run(id)
     const spilled = (await store.log(id)).messages.flatMap(message => message.spill ? [message.spill.file] : [])
     await store.commit(id, { messages: [], events: [{ type: 'context', usage: null }, { type: 'anchor', anchor: null }, { type: 'compaction', compaction: { id: crypto.randomUUID(), stage: 'reset' } }], ...(run ? { run: { revision: run.revision, state: 'IDLE', runId: null, queue: [], paused: false, error: null } } : {}) })

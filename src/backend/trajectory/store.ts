@@ -8,6 +8,7 @@ import type { TrajectorySink } from './recorder'
 import { chatStore, isChatId, type ChatStore } from '../persistence/chatStore'
 import { jsonLines, readJsonl } from '../persistence/jsonl'
 import { spillPath } from '../context/spill'
+import { keepUsage } from '../usageBudgets'
 
 // A conversation's trajectory is `chats/<id>/trajectory.jsonl` (one line per record write; the latest line of a record
 // wins) and `tool-schemas.json` (each tool definition the model saw, once per content hash). The parsed records stay in
@@ -18,12 +19,13 @@ interface Cached { end: number; unterminated: boolean; records: Map<string, Stor
 const cacheOf = (store: ChatStore) => store.cache.trajectories as Map<string, Cached>
 const TRAJECTORY_CACHE = 8
 
-export function clearTrajectoryCache(conversationId: string, store: ChatStore = chatStore()): void { cacheOf(store).delete(conversationId) }
+export function clearTrajectoryCache(conversationId: string, store: ChatStore = chatStore()): void { cacheOf(store).delete(conversationId); store.cache.usage.delete(conversationId) }
 
-/** Removes the conversation's trajectory (the `/clear` command). */
+/** Removes the conversation's trajectory (the `/clear` command); what its model calls used stays counted. */
 export async function clearTrajectory(conversationId: string, api?: OwnerApi, store: ChatStore = chatStore(api)): Promise<void> {
+  await keepUsage(store, conversationId)
   await store.exclusive(`trajectory:${conversationId}`, async () => {
-    cacheOf(store).delete(conversationId); store.cache.usage.delete(conversationId)
+    clearTrajectoryCache(conversationId, store)
     for (const name of ['trajectory.jsonl', 'tool-schemas.json'] as const) await store.files.remove(store.file(conversationId, name))
   })
 }
