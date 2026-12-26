@@ -17,8 +17,7 @@ vi.mock('../src/backend/persistence/files', async original => ({ ...await origin
 vi.mock('../src/backend/threads', () => ({
   readChat: async (_root: string, id: string) => structuredClone(fixtureHooks.threads.get(id) ?? null),
   saveChat: async (_root: string, thread: AiChatThread) => { if (fixtureHooks.deleted.has(thread.id)) throw new Error('Conversation deleted'); fixtureHooks.threads.set(thread.id, structuredClone(thread)) },
-  clearChat: async (_root: string, id: string) => { fixtureHooks.threads.delete(id) },
-  readGuardOverrides: async () => null
+  clearChat: async (_root: string, id: string) => { fixtureHooks.threads.delete(id) }
 }))
 vi.mock('../src/backend/store', () => ({
   readConfig: async () => ({ routing: { auto: false, default: { provider: 'openai', model: 'test-model' }, rules: [] }, providers: [{ provider: 'openai', configured: true, models: [{ id: 'test-model', contextWindow: 32000 }] }], connections: [{ id: 'openai', provider: 'openai', configured: true, models: [{ id: 'test-model' }] }] }),

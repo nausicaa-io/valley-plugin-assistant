@@ -2,7 +2,7 @@ import { listConnections, readGuardPolicy, appendGuardAudit } from './exports'
 import { z } from 'zod'
 import { startRun, cancelRun } from './exports'
 import { readCommandsSnapshot } from './store'
-import { clearChat, deleteChat, deletePersonality, listChatPage, listPersonalities, readChat, readConfig, readGuardOverrides, readPersonality, renameChat, saveChat, saveCommands, saveGuardOverrides, savePersonality, setChatPinned, writeRule } from './exports'
+import { clearChat, deleteChat, deletePersonality, listChatPage, listPersonalities, readChat, readConfig, readPersonality, renameChat, saveChat, saveCommands, savePersonality, setChatPinned, writeRule } from './exports'
 import { addPending, listPending, removePending } from './exports'
 import { backendApi } from './runtime'
 import type { GuardAuditEntry } from '@valley/plugin-sdk/guard/types'
@@ -108,17 +108,6 @@ const customCommand = z.object({
   description: z.string().optional(),
   argument: z.string().optional(),
   prompt: z.string()
-})
-
-const permission = z.enum(['allow', 'confirm', 'deny'])
-const guardEntry = z.object({ decision: permission, allowPreApproval: z.boolean().optional() })
-/** A per-chat/channel narrowing set (narrow-only — the resolver clamps it). */
-const guardOverrides = z.object({
-  tools: z.record(guardEntry).optional(),
-  commands: z.record(guardEntry).optional(),
-  fileReadOverrides: z.record(guardEntry).optional(),
-  fileWriteOverrides: z.record(guardEntry).optional(),
-  blocked: z.array(z.string()).optional()
 })
 
 export const chatThread = z.object({
@@ -232,14 +221,6 @@ export const aiDriver = defineDriver({
   // `/clear`: wipe a chat's active context but keep its long-term memory.jsonl.
   clearChat: defineDriverMethod(z.object({ id: z.string() }), (root, payload) => clearChat(root, payload.id)),
   setChatPinned: defineDriverMethod(z.object({ id: z.string(), pinned: z.boolean() }), (root, payload) => setChatPinned(root, payload.id, payload.pinned)),
-  // Per-chat guard overrides (`guard-overrides.json`) — remembered approval choices
-  // (narrow-only; the resolver clamps them and main re-enforces the global ceiling).
-  readGuardOverrides: defineDriverMethod(z.object({ chatId: z.string() }), async (root, payload) => ({ overrides: await readGuardOverrides(root, payload.chatId) })),
-  saveGuardOverrides: defineDriverMethod(z.object({ chatId: z.string(), overrides: guardOverrides }), async (root, payload) => {
-      const { chatId, overrides } = payload
-      await saveGuardOverrides(root, { id: chatId }, overrides)
-      return { ok: true }
-    }),
   // ── Personalities (Meadow/Chorus/Personalities/<id>/) ────────────────────────
   listPersonalities: defineDriverMethod(z.object({}).optional(), async (root) => ({ personalities: await listPersonalities(root) })),
   readPersonality: defineDriverMethod(z.object({ id: z.string() }), async (root, payload) => ({ personality: await readPersonality(root, payload.id) })),

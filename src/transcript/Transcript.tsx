@@ -338,7 +338,7 @@ function TurnView({ turn, latest }: { turn: TurnData; latest: boolean }): ReactE
   }, [turn.running, turn.stopped, turn.failed])
   const showControl = !turn.running && turn.hasProcess
   const showProcess = turn.running || !showControl || processOpen
-  return <section className={`assistant-turn${turn.running ? ' is-running' : ''}`} data-turn={turn.key}>
+  return <section className={`assistant-turn${turn.running ? ' is-running' : ''}`} data-turn={turn.key} data-nav-owner={turn.navIndex}>
     {turn.user && <UserRow message={turn.user} navIndex={turn.navIndex} />}
     {showControl && <TurnControl turn={turn} open={processOpen} onToggle={() => setProcessOpen(value => !value)} />}
     {turn.blocks.map(block => block.kind === 'group' ? (showProcess ? <ProcessGroup key={block.key} group={block} turn={turn} /> : null)

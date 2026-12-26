@@ -17,7 +17,7 @@ import { ToolExecutor } from '../tools/executor'
 import { commandResult } from '../tools/commandResult'
 import { isSimpleLocalAction, runResponsiveTurn, type TurnProgress, type TurnAdmission } from './responsiveness'
 import { channelPresence, clarifyInstruction, modelMessages, openingFallback, replyShapeInstruction } from './replyShape'
-import { readChat, saveChat, readGuardOverrides } from '../threads'
+import { readChat, saveChat } from '../threads'
 import { authenticatedSender, dispatchConversationCommand } from './commands'
 import { resolveCommand } from '../../commands/registry'
 import { registerAttachmentImport } from './attachmentTools'
@@ -472,7 +472,7 @@ export class AssistantRuntime {
     }
     const planId = thread.mode === 'plan' ? thread.plan?.id ?? crypto.randomUUID() : undefined
     const revision = thread.mode === 'plan' ? await plans.reserveRevision(thread, planId!) : undefined
-    const guardLayers = { channel: channel?.guard, chat: await readGuardOverrides(root, thread.id, api) ?? undefined }
+    const guardLayers = { channel: channel?.guard }
     progress.stage('authorizing the conversation')
     // Telegram and WhatsApp turns and backend-owned send-message turns have no window of their own; they act in the only open Valley window, like an in-app turn.
     const targetReference = (turn ?? session.currentTurn)?.targetReference, targetFallback = (turn ?? session.currentTurn)?.targetFallback
@@ -649,7 +649,7 @@ export class AssistantRuntime {
       await controls.state('INFERRING')
       const replyDestination = thread.channelId && thread.chatRef && (thread.source === 'telegram' || thread.source === 'whatsapp') ? { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType } : undefined
       const inbound = replyDestination && turn ? await channels.store.get<InboundReceipt>(replyDestination.channelId, 'receipt', turn.id) : undefined
-      presence = replyDestination ? channelPresence({ runId, destination: replyDestination, messageId: inbound?.providerMessageId, send: value => channels.send(value), signal: content => channelManager.dispatch(replyDestination, content, undefined, api) }) : undefined
+      presence = replyDestination ? channelPresence({ runId, destination: replyDestination, messageId: inbound?.providerMessageId, send: value => channels.send(value), signal: content => channelManager.dispatch(replyDestination, content, undefined, api), cancellation: controller.signal }) : undefined
       await runTurn({ runId, chatId: thread.id, request: { requestId: crypto.randomUUID(), provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model, reasoningEffort: thread.reasoningEffort, conversationId: thread.id, origin: thread.source ? 'channel' : 'ui', messages: [{ role: 'system', content: systemText }, ...modelMessages(thread.messages)], tools: registry.descriptors(new Set(), thread.mode === 'plan') } }, operation, {
         progress: event => { if (event.type !== 'tool_call' || !unproductive(event.call)) progress.advance() },
         event: event => {
@@ -686,7 +686,7 @@ export class AssistantRuntime {
           repeatingCall = repeated
           if (repeated) progress.hold(`repeating ${call.name} with the same input`)
           else progress.stage(`running ${call.name}`, actionTimeoutMs)
-          const result = await executor.execute(call, { conversationId: thread.id, runId, planning: thread.mode === 'plan', operation, guardLayers, state: controls.state, approve: async () => false })
+          const result = await executor.execute(call, { conversationId: thread.id, runId, planning: thread.mode === 'plan', operation, guardLayers, state: controls.state })
           repeatingCall = false
           await events
           const failure = result.success ? undefined : `${result.error.code}:${result.error.message}`
@@ -726,7 +726,7 @@ export class AssistantRuntime {
       trajectory.close('completed')
       if (settings.automaticChatNaming && thread.titleOrigin === 'fallback') this.naming.set(thread.id, { runId, model: chosen })
       progress.stage('closing the conversation scope')
-    } catch (error) { trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { await trajectory.flush(); presence?.stop(); offScope(); controls.signal.removeEventListener('abort', abort); await api.agent.close(scopeId) }
+    } catch (error) { trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { presence?.stop(); await trajectory.flush(); offScope(); controls.signal.removeEventListener('abort', abort); await api.agent.close(scopeId) }
   }
   /**
    * `compact now`: runs a compaction of the conversation as its own run (queued behind a running turn, Stop cancels it).

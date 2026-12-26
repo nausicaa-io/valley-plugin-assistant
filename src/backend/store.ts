@@ -20,7 +20,7 @@ import { readDocument, writeDocument, writeDocuments, requireRevision, type Conf
 import { backendApi } from './runtime'
 
 export { normalizeCommands } from './commandConfig'
-export { listChats, readChat, saveChat, renameChat, setChatPinned, deleteChat, clearChat, readGuardOverrides, saveGuardOverrides } from './threads'
+export { listChats, readChat, saveChat, renameChat, setChatPinned, deleteChat, clearChat } from './threads'
 
 // ── Defaults ───────────────────────────────────────────────────────────────
 
@@ -39,13 +39,21 @@ const DEFAULT_INSTRUCTIONS = defaultPersonalitySeed
 
 // ── Low-level read/write ─────────────────────────────────────────────────────
 
+/** Writes the built-in `default` personality note when it is missing, also after it was removed: it cannot be deleted. */
+export async function ensureDefaultPersonality(realmRoot: string, api?: ConfigurationApi): Promise<void> {
+  const file = profileInstructionsPath(realmRoot, DEFAULT_PROFILE_ID), document = await readDocument(file, api)
+  if (document.content) return
+  try {
+    await writeDocument(file, formatMarkdown({ schemaVersion: 1, id: DEFAULT_PROFILE_ID, name: 'Default', isDefault: true, routing: DEFAULT_ROUTING, includes: [] }, DEFAULT_INSTRUCTIONS), document.revision, api)
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'REVISION_CONFLICT' || !(await readDocument(file, api)).content) throw error
+  }
+}
+
 /** Write any missing default files on first run. Never overwrites existing edits. */
 export async function ensureScaffold(realmRoot: string, api?: ConfigurationApi): Promise<void> {
   await ensureMarkdownConfiguration(realmRoot, api)
-  if (api) {
-    const file = profileInstructionsPath(realmRoot, DEFAULT_PROFILE_ID), document = await readDocument(file, api)
-    if (!document.content && document.revision === 0) await writeDocument(file, formatMarkdown({ schemaVersion: 1, id: DEFAULT_PROFILE_ID, name: 'Default', isDefault: true, routing: DEFAULT_ROUTING, includes: [] }, DEFAULT_INSTRUCTIONS), document.revision, api)
-  } else await readPersonality(realmRoot, DEFAULT_PROFILE_ID)
+  await ensureDefaultPersonality(realmRoot, api)
 }
 
 export async function listConnections(_root: string, api: ConfigurationApi = backendApi()): Promise<AiConnectionStatus[]> {

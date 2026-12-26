@@ -14,8 +14,7 @@ vi.mock('../src/backend/persistence/files', async original => ({ ...await origin
 vi.mock('../src/backend/threads', () => ({
   readChat: async (_root: string, id: string) => structuredClone(state.threads.get(id) ?? null),
   saveChat: async (_root: string, thread: { id: string }) => { state.threads.set(thread.id, structuredClone(thread)) },
-  clearChat: async (_root: string, id: string) => { state.threads.delete(id) },
-  readGuardOverrides: async () => null
+  clearChat: async (_root: string, id: string) => { state.threads.delete(id) }
 }))
 vi.mock('../src/backend/store', () => ({
   readConfig: async () => ({ routing: { auto: false, default: { provider: 'deepseek', model: 'deepseek-flash' }, rules: [] }, providers: [{ provider: 'deepseek', configured: true, models: [{ id: 'deepseek-flash', contextWindow: 128000 }] }], connections: [{ id: 'deepseek', provider: 'deepseek', configured: true, models: [{ id: 'deepseek-flash' }] }] }),

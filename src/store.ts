@@ -4,17 +4,8 @@ import type { SessionSnapshot } from './contracts/execution'
 import { transportValue } from './backend/transport'
 import { admitTurn } from './backend/engine/responsiveness'
 import type { ValleyPluginApi } from './api'
-import { resolveGuard, type GuardRuntimeBridge } from '@valley/plugin-sdk'
 import type { AiChatSummary, AiChatThread, AiProviderId, AssistantConfig, InboundAttachment } from './types'
-import type {
-  GuardAuditEntry,
-  GuardDangerousMode,
-  GuardDecision,
-  GuardOverrides,
-  GuardPolicy,
-  PermissionRequest
-} from '@valley/plugin-sdk/guard/types'
-import { isWriteFileOperation, PLATFORM_BLOCKED_PATHS } from '@valley/plugin-sdk/guard/types'
+import type { GuardAuditEntry, GuardDangerousMode } from '@valley/plugin-sdk/guard/types'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import { parseModelValue, supportedEfforts } from './models'
 import type { RouteResult } from './router'
@@ -24,10 +15,10 @@ import { createApprovalOwner } from './approvalOwner'
 /**
  * The assistant's runtime engine lives in the host's owner-scoped session
  * runtime. It owns chat threads, the
- * streaming state machine, the Guard approval store, and the remote-channel
- * bridge. Runs are serialized **per chat** (not globally): a turn parked on an
- * approval never freezes other chats or the in-app composer (C8). Views subscribe
- * via `useSyncExternalStore`.
+ * streaming state machine and the remote-channel bridge; approvals are asked and
+ * answered in Valley's window. Runs are serialized **per chat** (not globally): a
+ * turn parked on an approval never freezes other chats or the in-app composer (C8).
+ * Views subscribe via `useSyncExternalStore`.
  */
 const STORE_KEY = 'assistant.store'
 /** Delays between store load attempts; after the configuration loaded, the last one repeats while the load is refused as busy. */
@@ -40,29 +31,6 @@ function retryableLoadFailure(error: unknown): boolean {
 }
 /** A chat listing page the backend did not answer; the list on screen stays as it was. */
 class ListingRefused extends Error {}
-
-
-/** A permissive-but-safe stand-in used only before the real policy has loaded. */
-const FALLBACK_GUARD: GuardPolicy = {
-  defaultWrite: { decision: 'confirm', allowPreApproval: false },
-  tools: {},
-  commands: {},
-  files: {
-    visitMode: 'allow-all-except-blocked',
-    defaultRead: { decision: 'allow' },
-    defaultWrite: { decision: 'confirm', allowPreApproval: false },
-    allowedToVisit: ['**/*'],
-    allowedToWrite: ['**/*.md'],
-    // The platform hard-blocks verbatim — this used to restate a hand-picked
-    // subset, which is the drift `PLATFORM_BLOCKED_PATHS` exists to prevent.
-    blocked: [...PLATFORM_BLOCKED_PATHS],
-    readOverrides: {},
-    writeOverrides: {}
-  },
-  dangerousMode: { enabled: false, scope: 'off' },
-  pluginPresets: {}
-}
-
 
 export interface AssistantSnapshot {
   sessionState?: SessionSnapshot['state']
@@ -91,8 +59,6 @@ export interface AssistantSnapshot {
   /** The turn the active thread's run is working on (its user message has this id once recorded). */
   currentTurnId?: string
   lastModel: RouteResult | null
-  /** The in-app approval card for the active thread, if one is pending. */
-  pending: PermissionRequest | null
   /** Saved permission mode shared by UI and channels. */
   dangerous: GuardDangerousMode | null
   error: string | null
@@ -133,7 +99,6 @@ class AssistantStore {
   private snap: AssistantSnapshot
   private offProjects: (() => void) | null = null
   private offChannel: (() => void) | null = null
-  private offGuard: (() => void) | null = null
   private offConfiguration: (() => void) | null = null
   private pausedMessages = new Set<string>()
   private stoppedChats = new Set<string>()
@@ -166,10 +131,6 @@ class AssistantStore {
   private threadsRetry: ReturnType<typeof setTimeout> | undefined
   private approvals: ReturnType<typeof createApprovalOwner>
   private disposal: Promise<void> | undefined
-  /** Per-chat guard narrowing ("Always allow/ask/block here") — persisted to guard-overrides.json. */
-  private chatOverrides = new Map<string, GuardOverrides>()
-  /** Chat ids whose persisted overrides were already loaded this session (load-once). */
-  private loadedOverrides = new Set<string>()
   private chatHistory: string[] = []
   private chatHistoryIndex = -1
 
@@ -182,21 +143,10 @@ class AssistantStore {
     error: null
   }
 
-  /** The live guard runtime the command bus consults (installed on `window`). */
-  private guardBridge: GuardRuntimeBridge = {
-    resolve: (req) => this.approvals.active() ? resolveGuard(req, this.policy(), {}, this.dangerousState(), Date.now())
-      : { decision: 'deny', reason: this.approvals.inactiveReason(), source: 'global-guard', canRememberApproval: false },
-    requestApproval: (draft) => this.approvals.command(draft),
-    consumeToken: (token, binding) => this.approvals.consumeToken(token, binding),
-    audit: (entry) => this.audit(entry)
-  }
-
   constructor(api: ValleyPluginApi) {
     this.api = api
     this.approvals = createApprovalOwner(api, {
-      active: () => this.state.ready && !this.preparing && !this.disposed, notify: () => this.notify(),
-      error: (error) => { this.state.error = error instanceof Error ? error.message : String(error); this.notify() },
-      remember: (request, decision) => this.rememberChoice(request, decision), audit: (entry) => this.audit(entry)
+      active: () => this.state.ready && !this.preparing && !this.disposed, audit: (entry) => this.audit(entry)
     })
     this.snap = this.build()
     this.offProjects = api.backend.on('projects.changed', value => {
@@ -305,14 +255,6 @@ class AssistantStore {
 
   getSnapshot = (): AssistantSnapshot => this.snap
 
-  private policy(): GuardPolicy {
-    return this.state.config?.guard ?? FALLBACK_GUARD
-  }
-
-  private dangerousState(): GuardDangerousMode {
-    return this.state.config?.guard.dangerousMode ?? FALLBACK_GUARD.dangerousMode
-  }
-
   /** Rebuild the snapshot from stable state + the per-chat run map (deep-copy active messages). */
   private build(): AssistantSnapshot {
     const activeId = this.state.active?.id
@@ -320,10 +262,6 @@ class AssistantStore {
     const isSessionBusy = (value: SessionSnapshot) => !['IDLE','FAILED','INTERRUPTED','AWAITING_QUESTION','AWAITING_APPROVAL'].includes(value.state) && !(value.state === 'QUEUED' && value.queue.length > 0 && value.queue.every(turn => turn.admissionPending || turn.editing))
     const sessionBusy = session && isSessionBusy(session)
     const activeStreaming = Boolean(sessionBusy)
-    const pending =
-      activeId != null
-        ? this.approvals.activeRequest(activeId)
-        : null
     const threads = new Map(this.state.threads.map(thread => [thread.id, thread]))
     for (const value of this.sessions.values()) {
       const thread = value.thread
@@ -352,7 +290,6 @@ class AssistantStore {
       retry: sessionBusy ? session?.retry ?? null : null,
       currentTurnId: sessionBusy ? session?.currentTurn?.id : undefined,
       lastModel: this.state.lastModel,
-      pending,
       dangerous: this.state.config?.guard.dangerousMode ?? null,
       error: session?.error || this.conversationErrors.get(activeId ?? '') || this.deliveryErrors.get(activeId ?? '') || this.state.error || (!this.state.ready ? this.initializationError ?? null : null),
       canGoBack: this.chatHistoryIndex > 0,
@@ -484,8 +421,6 @@ class AssistantStore {
     if (this.disposed) return
     await this.approvals.recover()
     if (this.disposed) return
-    // Install the guard runtime so the command bus can gate autonomous dispatch.
-    this.offGuard = this.api.guard.registerRuntime(this.guardBridge)
     this.state.ready = true
     this.notify()
     // Auto-start enabled channels (e.g. Telegram) so inbound messages work at once.
@@ -715,32 +650,6 @@ class AssistantStore {
     }
   }
 
-  // ── Guard approvals ──────────────────────────────────────────────────────
-
-  /** The user's choice on an in-app approval card. */
-  respond(requestId: string, action: 'allow-once' | 'skip' | 'always-allow' | 'always-ask' | 'block'): void {
-    this.approvals.respond(requestId, action)
-  }
-
-  /** Persist a session-scoped per-chat narrowing for a remembered choice. */
-  private async rememberChoice(req: PermissionRequest, decision: GuardDecision) {
-    const ov: GuardOverrides = { ...(this.chatOverrides.get(req.chatId) ?? {}) }
-    const { kind, id, path, fileOperation } = req.target
-    if (kind === 'tool' && id) ov.tools = { ...ov.tools, [id]: { decision } }
-    else if (kind === 'command' && id) ov.commands = { ...ov.commands, [id]: { decision } }
-    else if (kind === 'file' && path) {
-      if (isWriteFileOperation(fileOperation ?? 'write')) ov.fileWriteOverrides = { ...ov.fileWriteOverrides, [path]: { decision } }
-      else ov.fileReadOverrides = { ...ov.fileReadOverrides, [path]: { decision } }
-    }
-    // Persist beside the chat so the choice survives a reload/restart (spec §4.4).
-    const saved = await this.api.assistant.saveGuardOverrides(req.chatId, ov)
-    if (saved.ok && this.approvals.active()) {
-      this.chatOverrides.set(req.chatId, ov)
-      this.loadedOverrides.add(req.chatId)
-    }
-    return saved
-  }
-
   private audit(entry: GuardAuditEntry): void {
     void this.api.assistant.appendGuardAudit(entry).catch(() => {})
   }
@@ -748,7 +657,7 @@ class AssistantStore {
   stop(id = this.state.active?.id): void {
     if (id) for (const admission of this.admissions.get(id) ?? []) admission.abort()
     if (id && this.sessions.has(id)) { void this.api.backend.call('session.stop', { conversationId: id }); return }
-    if (id) { this.stoppedChats.add(id); this.pausedMessages.add(id); this.approvals.cancelChat(id) }
+    if (id) { this.stoppedChats.add(id); this.pausedMessages.add(id) }
     this.notify()
   }
 
@@ -866,8 +775,6 @@ class AssistantStore {
     this.offProjects?.(); this.offProjects = null
     this.offChannel?.()
     this.offChannel = null
-    this.offGuard?.()
-    this.offGuard = null
     this.offConfiguration?.(); this.offConfiguration = null
     this.listeners.clear()
     const approvals = this.approvals.dispose()

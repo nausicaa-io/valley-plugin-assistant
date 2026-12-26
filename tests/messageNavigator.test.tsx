@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { initRuntime } from '../src/runtime'
 import { initLocalization } from '../src/localization'
-import { MIN_PITCH, MAX_PITCH, MessageNavigator, jumpToMessage, navigatorItems, navigatorLayout, plainText, readingIndex } from '../src/MessageNavigator'
+import { LiveMessageNavigator, MIN_PITCH, MAX_PITCH, MessageNavigator, jumpToMessage, navigatorItems, navigatorLayout, plainText, readingIndex } from '../src/MessageNavigator'
 import type { AiMessage } from '../src/types'
 import { createMockValleyApi } from './mock'
 
@@ -115,4 +115,40 @@ it('ends the hover preview on a pointer move in the message content, which gives
   fireEvent.pointerMove(content)
   expect(container.querySelector('.assistant-navigator-preview')).toBeNull()
   content.remove()
+})
+
+it('tracks the active turn directly from turn rows without injecting synthetic mark nodes', () => {
+  const content = document.createElement('div')
+  content.innerHTML = '<div data-nav-turn="0" data-nav-owner="0">u0</div><div data-nav-owner="0">a0</div><div data-nav-turn="1" data-nav-owner="1">u1</div><div data-nav-owner="1">a1</div>'
+  document.body.append(content)
+  let notify: IntersectionObserverCallback | undefined
+  const observed: Element[] = []
+  const FakeObserver = vi.fn((callback: IntersectionObserverCallback) => {
+    notify = callback
+    return {
+      observe: (el: Element) => { observed.push(el) },
+      unobserve: vi.fn(),
+      disconnect: vi.fn()
+    }
+  })
+  vi.stubGlobal('IntersectionObserver', FakeObserver)
+  try {
+    const { container } = render(<LiveMessageNavigator items={items} area={area} content={content} atEnd={false} onJump={() => {}} />)
+    expect(content.querySelector('.assistant-nav-marks')).toBeNull()
+    expect(observed).toHaveLength(4)
+    const rows = [...content.children] as HTMLElement[]
+    act(() => {
+      notify?.([
+        { target: rows[1], isIntersecting: true, boundingClientRect: { top: -200 } as DOMRectReadOnly, intersectionRect: { top: 0, bottom: 40 } as DOMRectReadOnly } as unknown as IntersectionObserverEntry,
+        { target: rows[2], isIntersecting: true, boundingClientRect: { top: 60 } as DOMRectReadOnly, intersectionRect: { top: 60, bottom: 110 } as DOMRectReadOnly } as unknown as IntersectionObserverEntry,
+        { target: rows[3], isIntersecting: true, boundingClientRect: { top: 120 } as DOMRectReadOnly, intersectionRect: { top: 120, bottom: 480 } as DOMRectReadOnly } as unknown as IntersectionObserverEntry
+      ], {} as IntersectionObserver)
+    })
+    const lines = [...container.querySelectorAll<HTMLButtonElement>('.assistant-navigator-line')]
+    expect(lines[1].hasAttribute('data-active')).toBe(true)
+    expect(lines[0].hasAttribute('data-active')).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+    content.remove()
+  }
 })

@@ -8,6 +8,7 @@ import { register } from '../src/index'
 import { getStore } from '../src/store'
 import { composerHint } from '../src/Page'
 import type { ConversationStatistics, TrajectoryRecord } from '../src/trajectory/types'
+import type { SessionSnapshot } from '../src/contracts/execution'
 
 let dispose: (() => unknown) | undefined
 afterEach(async () => { cleanup(); await dispose?.(); dispose = undefined })
@@ -18,8 +19,9 @@ const records: TrajectoryRecord[] = [
 ]
 const stats: ConversationStatistics = { turns: 1, steps: 1, inputTokens: 1200, outputTokens: 80, totalTokens: 1280, tokensPerSecond: 40, turnUsage: [{ turnId: 'run-1', userMessageId: 'u1', steps: 1, inputTokens: 1200, outputTokens: 80, totalTokens: 1280 }], messageUsage: { u1: 1280 } }
 
-async function mount() {
+async function mount(ui: Record<string, unknown> = {}) {
   const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+  Object.assign(mock.api.ui, ui)
   mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow notes', createdAt: 1, updatedAt: 1, messages: [{ id: 'u1', role: 'user', content: 'List the meadow grasses', ts: 1 }, { id: 'a1', role: 'assistant', content: 'Meadow grasses listed.', ts: 2 }] })
   const original = mock.api.backend.call
   const call = vi.fn(async (method: string, payload: unknown) => {
@@ -67,6 +69,30 @@ it('switches between Chat and Trajectory, unmounting the message list and keepin
   fireEvent.keyDown(view.getByRole('tab', { name: 'Trajectory' }), { key: 'ArrowLeft' })
   expect(await view.findByText('Meadow grasses listed.')).toBeVisible()
   expect(view.container.querySelector('.assistant-trajectory')).toBeNull()
+})
+
+it('shows the waiting line while Valley\'s window asks for this chat, from the session state, and no approval card of its own', async () => {
+  const { store, Page } = await mount()
+  const view = render(<Page navigation={{ setController: vi.fn() }} />)
+  expect(await view.findByText('Meadow grasses listed.')).toBeVisible()
+  const accept = (state: SessionSnapshot['state'], revision: number) => act(() => (store as unknown as { acceptSession(session: SessionSnapshot): void })
+    .acceptSession({ conversationId: 'meadow', revision, state, runId: 'run-2', streamingText: '', queue: [], paused: false, error: null, context: null }))
+  const waiting = () => [...view.container.querySelectorAll('.assistant-run-status')].filter(line => line.textContent === 'Waiting for approval')
+  expect(waiting()).toHaveLength(0)
+  accept('AWAITING_APPROVAL', 1000)
+  await waitFor(() => expect(waiting()).toHaveLength(1))
+  expect(view.container.querySelector('.assistant-approval')).toBeNull()
+  expect(view.queryByRole('button', { name: /always allow/i })).toBeNull()
+  accept('IDLE', 1001)
+  await waitFor(() => expect(waiting()).toHaveLength(0))
+})
+
+it('gives Valley\'s approval notice the conversation it sits in, so the notice shows that chat\'s approvals', async () => {
+  const GuardApproval = vi.fn((_props: { conversationId?: string }) => null)
+  const { Page } = await mount({ GuardApproval })
+  render(<Page navigation={{ setController: vi.fn() }} />)
+  await waitFor(() => expect(GuardApproval).toHaveBeenCalled())
+  expect(GuardApproval.mock.calls.at(-1)?.[0]).toMatchObject({ conversationId: 'meadow' })
 })
 
 it('ends a turn with one meta row: copy, the Usage chip, then the time, and never thumbs or a branch button', async () => {

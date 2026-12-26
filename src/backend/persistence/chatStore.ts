@@ -1,6 +1,5 @@
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 import type { ProjectActivity } from '@valley/plugin-sdk/pluginExecution'
-import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
 import type { AiChatSource, AiChatThread, AiMessage, InboundAttachment } from '../../types'
 import type { ContextAnchor, ContextUsage } from '../../contracts/context'
 import type { QueuedTurn, SessionState, TurnSubmission } from '../../contracts/execution'
@@ -52,9 +51,6 @@ export interface ChatFile {
   channelIdentity?: string
   commands?: AiChatThread['commands']
   pinned?: boolean
-  /** Remembered approval choices for this chat; they can only narrow the global policy. */
-  guardOverrides?: GuardOverrides
-  /** Thumbs on assistant replies by message id; never part of a model request. */
 }
 
 /** The live run (`run.json`): what crash recovery needs. Streaming text is never here. */
@@ -152,20 +148,19 @@ export function chatFileOf(thread: AiChatThread): ChatFile {
  * and the open question comes from `run.json`.
  */
 export function threadOf(meta: ChatFile, messages: AiMessage[], run?: Pick<ChatRun, 'question'> | null): AiChatThread {
-  const { preview: _preview, messageCount: _count, guardOverrides: _overrides, ...thread } = meta as ChatFile & { question?: unknown }
+  const { preview: _preview, messageCount: _count, ...thread } = meta as ChatFile & { question?: unknown }
   delete (thread as { question?: unknown }).question
   return { ...structuredClone(thread), commands: meta.commands?.length ? structuredClone(meta.commands) : undefined, instructionsPath: chatInstructionsNote(meta.id), ...(run?.question ? { question: structuredClone(run.question) } : {}), messages } as AiChatThread
 }
 
 /**
  * The chat file to write when `next` replaces `prior`: a manual title, or a generated one at least as new, is kept; another
- * title change from a client counts as manual; the fields only the chat file holds (guard overrides) stay; the
- * settings change only with a newer `configurationRevision` (see `saveChat`), so a running turn's older copy of the chat
- * never undoes a model or effort the user picked meanwhile.
+ * title change from a client counts as manual; the settings change only with a newer `configurationRevision` (see
+ * `saveChat`), so a running turn's older copy of the chat never undoes a model or effort the user picked meanwhile.
  */
 export function mergeChatFile(prior: ChatFile | null, next: ChatFile): ChatFile {
   if (!prior) return next
-  const merged: ChatFile = { ...next, guardOverrides: prior.guardOverrides }
+  const merged: ChatFile = { ...next }
   if ((next.configurationRevision ?? 0) <= (prior.configurationRevision ?? 0)) {
     for (const key of CHAT_SETTING_KEYS) delete merged[key]
     Object.assign(merged, chatSettingsOf(prior), { model: prior.model ?? null, configurationRevision: prior.configurationRevision, configurationHash: prior.configurationHash })
@@ -263,6 +258,8 @@ export class ChatCache {
   readonly runs = new Map<string, { text: string; live: boolean }>()
   /** Parsed trajectories with the byte offset read so far, kept by the trajectory store (see trajectory/store.ts). */
   readonly trajectories = new Map<string, unknown>()
+  /** The usage of each chat's model calls with the byte offset read so far, kept by usageBudgets.ts. */
+  readonly usage = new Map<string, unknown>()
   remember(id: string, text: string): void {
     this.metas.delete(id); this.metas.set(id, text)
     while (this.metas.size > 64) this.metas.delete(this.metas.keys().next().value!)
@@ -468,7 +465,7 @@ export class ChatStore {
     return log
   }
   /** Drops what is kept in memory for the chat; the next read comes from its files. */
-  invalidate(id: string): void { this.cache.logs.delete(id); this.cache.metas.delete(id); this.cache.runs.delete(id); this.cache.trajectories.delete(id) }
+  invalidate(id: string): void { this.cache.logs.delete(id); this.cache.metas.delete(id); this.cache.runs.delete(id); this.cache.trajectories.delete(id); this.cache.usage.delete(id) }
 
   /** Removes the chat's folder at once (hidden first, so a removal cut short never leaves a chat that still lists). */
   async remove(id: string): Promise<void> {

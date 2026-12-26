@@ -5,7 +5,6 @@ import { channelFixture, createBackendChannelFixture } from './backendChannelFix
 import { displayOrder, matchAnswer, parseQuestionCallback, questionCallback, QUESTION_LIMITS, validateQuestion, type OpenQuestion } from '../src/questions'
 import { telegramQuestion, whatsappQuestion } from '../src/backend/channels/questionForms'
 import { validateContent, WHATSAPP_LIMITS } from '../src/backend/channels/capabilities'
-import { parseCallbackData } from '../src/channelCallbacks'
 import { ChannelActions } from '../src/backend/channels/actions'
 import { acceptsSender } from '../src/backend/channels/senders'
 import { t } from '../src/backend/runtime'
@@ -43,14 +42,12 @@ describe('ask_user input', () => {
     expect(matchAnswer(spec, 'West please', 'telegram')).toBeUndefined()
   })
 
-  it('carries question presses as q:<id>:<option> within Telegram\'s 64 bytes and never as an approval', () => {
+  it('carries question presses as q:<id>:<option> within Telegram\'s 64 bytes', () => {
     const data = questionCallback('0f8fad5bd9cb', 5)
     expect(data).toBe('q:0f8fad5bd9cb:5')
     expect(new TextEncoder().encode(questionCallback('0f8fad5bd9cb', 'done')).length).toBeLessThanOrEqual(64)
     expect(parseQuestionCallback(data)).toEqual({ short: '0f8fad5bd9cb', option: 5 })
     expect(parseQuestionCallback('q:short:1')).toBeNull()
-    // Neither the guarded-action protocol nor the plan protocol reads a question press.
-    expect(parseCallbackData(data)).toBeNull()
   })
 })
 
@@ -184,7 +181,6 @@ describe('answer buttons on Telegram', () => {
     const { conversationId, question } = await asking(runtime, { question: 'Implement the plan now?', options: options('Yes, implement it', 'Refine plan') })
     const data = `q:${question.short}:0`
     expect(await new ChannelActions(runtime.channels.store).consume(data, { channelId: 'telegram', chatRef: '123', senderId: 'sender', messageId: 'provider-reply' }, async () => { throw new Error('ran a plan action') })).toBe(false)
-    expect(parseCallbackData(data)).toBeNull()
     expect(await runtime.questionPress('telegram', message('', 'press', { data, callbackQueryId: 'cb', callbackMessageId: 'provider-reply' }))).toBe('answered')
     await vi.waitFor(() => expect(channelFixture.infer).toHaveBeenCalledTimes(2))
     expect(approve).not.toHaveBeenCalled()

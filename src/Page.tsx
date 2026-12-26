@@ -12,7 +12,6 @@ import { React, api } from './runtime'
 import type { FC } from 'react'
 import type { MainWorkspaceViewProps, UiMenuItem } from '@valley/plugin-sdk'
 import type { AiMessage, ReasoningEffort } from './types'
-import type { PermissionRequest } from '@valley/plugin-sdk/guard/types'
 import { assetUrlForRelPath } from '@valley/plugin-sdk/fileTypes'
 import { usePluginSetting, useAssistant, useChannels } from './hooks'
 import { Chat, Steer, Queue, ReadBook, ArrowDown, ReturnKey, Pencil, Plus, Check, ChevronLeft, Folder, Hand, Stop, Telegram, Trajectory, WhatsApp, X, Search, ChevronUp, ChevronDown } from './icons'
@@ -28,7 +27,11 @@ import { useConversationStats } from './trajectory/client'
 import { Transcript, copyText } from './transcript/Transcript'
 import { buildTranscript, searchableMessages } from './transcript/model'
 import { selectToolStep, useCompactions } from './transcript/hooks'
-import { MessageNavigator, NAVIGATOR_MIN_WIDTH, jumpToMessage, navigatorItems, useReadingIndex } from './MessageNavigator'
+import { LiveMessageNavigator, NAVIGATOR_MIN_WIDTH, jumpToMessage, navigatorItems } from './MessageNavigator'
+import { refreshUtilitySummary, setAssistantWorkspaceView, useUtilityState } from './workspaceView'
+import { McpView } from './views/McpView'
+import { UsageView } from './views/UsageView'
+import { BudgetView } from './views/BudgetView'
 
 /** Unsupported formats remain downloadable file attachments. */
 function attachmentKind(file: File): InboundAttachment['kind'] | null {
@@ -49,48 +52,6 @@ function fileToBase64(file: Blob): Promise<string> {
     reader.onerror = () => reject(reader.error)
     reader.readAsDataURL(file)
   })
-}
-
-type ApprovalAction = 'allow-once' | 'skip' | 'always-allow' | 'always-ask' | 'block'
-
-/** The Guard approval card — one prompt, the full button set (C4.4). */
-const ApprovalCard: FC<{ request: PermissionRequest; onRespond: (a: ApprovalAction) => void }> = ({ request, onRespond }) => {
-  const targetLabel = request.target.path ?? request.target.id ?? request.actionLabel
-  let args = ''
-  try {
-    args = JSON.stringify(request.argsPreview, null, 2)
-  } catch {
-    args = String(request.argsPreview)
-  }
-  return (
-    <div className="assistant-approval">
-      <div className="assistant-approval-text">
-        {uiText('auto.3ad0e3698278')}{' '}<code>{request.actionLabel}</code>
-        {targetLabel !== request.actionLabel && <span className="assistant-approval-target"> · {targetLabel}</span>}?
-      </div>
-      <div className="assistant-approval-actions">
-        <button className="assistant-btn" onClick={() => onRespond('allow-once')}>
-          <Check className="" /> {uiText('auto.c551e6cf17a5')}</button>
-        <button className="assistant-btn assistant-btn-ghost" onClick={() => onRespond('skip')}>
-          <X className="" /> {uiText('auto.3da474537ac3')}</button>
-        {request.canRememberApproval && (
-          <button className="assistant-btn assistant-btn-ghost" onClick={() => onRespond('always-allow')}>
-            {uiText('auto.611a1cce4ffe')}</button>
-        )}
-        <button className="assistant-btn assistant-btn-ghost" onClick={() => onRespond('always-ask')}>
-          {uiText('auto.065b047a8bc3')}</button>
-        <button className="assistant-btn assistant-btn-ghost assistant-btn-danger" onClick={() => onRespond('block')}>
-          {uiText('auto.08991ac33209')}</button>
-      </div>
-      {(args && args !== '{}' && args !== 'undefined') && (
-        <details className="assistant-approval-details">
-          <summary>{uiText('auto.dc3decbb9384')}</summary>
-          <pre className="assistant-approval-args">{args}</pre>
-          {request.diffPreview && <pre className="assistant-approval-args">{request.diffPreview}</pre>}
-        </details>
-      )}
-    </div>
-  )
 }
 
 export { CHAT_TITLE_MAX } from './types'
@@ -345,7 +306,24 @@ const PaneTabs: FC<{ id: string; view: 'chat' | 'trajectory'; onChange(view: 'ch
   </div>
 }
 
-export const Page: FC<MainWorkspaceViewProps> = ({ navigation, instanceId }) => instanceId ? <PinnedChat id={instanceId} /> : <ChatView navigation={navigation} />
+export const Page: FC<MainWorkspaceViewProps> = ({ navigation, instanceId }) => {
+  const utility = useUtilityState()
+  const { store } = useAssistant()
+  if (instanceId) return <PinnedChat id={instanceId} />
+  if (utility.view === 'mcp') return <McpView />
+  if (utility.view === 'usage') {
+    return (
+      <UsageView
+        onOpenChat={(id) => {
+          setAssistantWorkspaceView('chat')
+          void store.openChat(id)
+        }}
+      />
+    )
+  }
+  if (utility.view === 'budget') return <BudgetView />
+  return <ChatView navigation={navigation} />
+}
 
 /**
  * A main tab pinned to one conversation (opened with ⌘-click). The store shows one conversation at a time and the tab makes
@@ -366,7 +344,11 @@ const PinnedChat: FC<{ id: string }> = ({ id }) => {
 
 export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; sidebar?: { onBack(): void; onProperties(): void }; instanceId?: string }> = ({ navigation, sidebar, instanceId }) => {
   const { store, snap } = useAssistant()
+  const utility = useUtilityState()
   const activity = useToolActivity(snap.active?.id)
+  React.useEffect(() => {
+    if (!snap.activeBusy) void refreshUtilitySummary(api)
+  }, [snap.activeBusy])
   React.useEffect(() => {
     if (!navigation) return
     navigation.setController({
@@ -460,8 +442,9 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     observer.observe(element)
     return () => observer.disconnect()
   }, [chatShown, conversationId])
-  const readingIndex = useReadingIndex(chatShown ? messageContent : null, navItems.length, !awayFromBottom)
   const navigatorShown = chatShown && navItems.length >= 2 && messagesArea.width >= NAVIGATOR_MIN_WIDTH
+  const handleAtEndChange = React.useCallback((atEnd: boolean) => setAwayFromBottom(!atEnd), [])
+  const handleNavigatorJump = React.useCallback((index: number) => { jumpToMessage(messageContent, index) }, [messageContent])
 
   const jumpToLatest = (): void => {
     requestScroll()
@@ -565,6 +548,8 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
     }
     if (typed?.kind === 'unavailable') { setAttachmentError(uiText('assistant.command.reply.channelOnly', { command: typed.command.name })); return }
     if (typed?.kind === 'unknown' && commandMenu.loaded) { setAttachmentError(uiText('assistant.command.reply.unknownHere', { command: typed.name })); return }
+    // A reached budget that pauses holds back new turns only; the banner above the composer says so.
+    if (utility.budgetExceeded && utility.budgetBehavior === 'pause') return
     const atts = attachments
     setCommandNotice('')
     setDraft('')
@@ -706,14 +691,26 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
         {...dragHandlers}
       >
       {paneView === 'trajectory' && conversationId ? <div className="assistant-trajectory-pane" id={`${paneId}-panel-trajectory`} role="tabpanel" aria-labelledby={`${paneId}-tab-trajectory`}><TrajectoryView conversationId={conversationId} onReveal={sidebar ? undefined : () => api.workspace.showProperties(instanceId, { segmentId: STEP_SEGMENT_ID })} /></div> : <div className="assistant-messages" ref={messagesRef} data-plugin-widget-layout="fill" {...(hasTurns ? { id: `${paneId}-panel-chat`, role: 'tabpanel', 'aria-labelledby': `${paneId}-tab-chat` } : {})}>
-      <api.ui.ScrollPanel fill followEnd scrollToEndKey={`${draftId}:${scrollRequest}`} onAtEndChange={atEnd => setAwayFromBottom(!atEnd)}>
-      <div className={`assistant-message-content${navItems.length >= 2 ? ' has-nav-marks' : ''}${navigatorShown ? ' has-navigator' : ''}`} ref={setMessageContent} {...dragHandlers}>
+      <api.ui.ScrollPanel fill followEnd scrollToEndKey={`${draftId}:${scrollRequest}`} onAtEndChange={handleAtEndChange}>
+      <div className={`assistant-message-content${navigatorShown ? ' has-navigator' : ''}`} ref={setMessageContent} {...dragHandlers}>
         {activity.error && <ErrorNotice error={activity.error} />}
         {snap.error && !messages.some(message => message.error && (message.content === snap.error || message.failure === snap.error)) && <ErrorNotice error={snap.error} />}
         {searchMarks.length > 0 && <div className="assistant-search-marks" aria-hidden="true">{searchMarks.map(mark => <span key={mark.key} className={`assistant-search-mark${mark.current ? ' is-current' : ''}`} style={{ left: mark.left, top: mark.top, width: mark.width, height: mark.height }} />)}</div>}
         {messages.length === 0 && !snap.streaming && !readOnly && (
           <div className="assistant-welcome">
             <h2>{uiText('assistant.welcome.prompt')}</h2>
+            {snap.config && !connections.some((c) => c.configured) && (
+              <div className="assistant-onboard">
+                <p>{uiText('assistant.utility.noProviderHint')}</p>
+                <button
+                  type="button"
+                  className="assistant-btn"
+                  onClick={() => api.workspace.openSettings('ai-providers')}
+                >
+                  {uiText('assistant.utility.openProviders')}
+                </button>
+              </div>
+            )}
           </div>
         )}
         <Transcript items={transcript} messages={messages} conversationId={conversationId} stats={stats} busy={snap.activeBusy} phase={snap.phase} retry={snap.retry}
@@ -725,17 +722,22 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           onOpenPlanFile={(path, event) => openFileFrom(path, event)}
           onRefinePlan={() => { void store.changePlan(snap.active!.plan!.id).then(() => inputRef.current?.focus()).catch(error => setAttachmentError(String(error))) }}
           onImplementPlan={() => { void store.implementPlan(snap.active!.plan!.id).catch(error => setAttachmentError(String(error))) }} />
-        {snap.pending && <div className="assistant-run-status" role="status"><Hand />{uiText('assistant.run.approval')}</div>}
-        {snap.pending && (
-          <ApprovalCard request={snap.pending} onRespond={(a) => store.respond(snap.pending!.requestId, a)} />
-        )}
-
+        {snap.sessionState === 'AWAITING_APPROVAL' && <div className="assistant-run-status" role="status"><Hand />{uiText('assistant.run.approval')}</div>}
+        {!readOnly && api.ui.GuardApproval && conversationId && <api.ui.GuardApproval conversationId={conversationId} />}
       </div>
       </api.ui.ScrollPanel>
-      {navigatorShown && <MessageNavigator items={navItems} active={readingIndex} area={messagesArea} content={messageContent} onJump={index => { jumpToMessage(messageContent, index) }} />}
+      {navigatorShown && <LiveMessageNavigator items={navItems} area={messagesArea} content={messageContent} atEnd={!awayFromBottom} onJump={handleNavigatorJump} />}
       </div>}
 
       <div className="assistant-composer-dock">
+      {!readOnly && utility.budgetExceeded && (
+        <div className="assistant-budget-banner" role="status">
+          <span>{utility.budgetReason || uiText('assistant.utility.budgetReached')}</span>
+          <button type="button" className="assistant-btn assistant-btn-ghost" onClick={() => setAssistantWorkspaceView('budget')}>
+            {uiText('assistant.utility.budget')}
+          </button>
+        </div>
+      )}
       {awayFromBottom && paneView === 'chat' && !slashOpen && <button type="button" className="assistant-jump-latest" data-plugin-widget-occluder="" title={uiText('assistant.scroll.latest')} aria-label={uiText('assistant.scroll.latest')} onClick={jumpToLatest}><ArrowDown /></button>}
       {readOnly ? (
         <div className="assistant-channel-banner" role="status">
@@ -840,6 +842,16 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
           onClick={event => openModelMenu(event.currentTarget)}
         ><span className="assistant-model-name">{selectedModelLabel}</span>{selectedEffort && <span className="assistant-model-effort">{uiText(`assistant.effort.${selectedEffort}`)}</span>}</button>
         <PermissionControl disabled={snap.activeBusy} onChanged={() => { void store.reloadConfig().catch(error => setAttachmentError(String(error))) }} />
+        {utility.mcpTotal > 0 && (
+          <button
+            type="button"
+            className="assistant-meta-pill"
+            onClick={() => setAssistantWorkspaceView('mcp')}
+            title={uiText('assistant.utility.mcp')}
+          >
+            MCP: {utility.mcpConnected}/{utility.mcpTotal}
+          </button>
+        )}
         <ConversationChip stats={stats} usage={contextWindow ?? undefined} breakdown={snap.contextUsage?.breakdown} />
       </div>}
       </div>

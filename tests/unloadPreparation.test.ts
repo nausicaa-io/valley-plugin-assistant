@@ -158,7 +158,7 @@ describe('renderer and backend unload ownership', () => {
       store.resumeAfterUnloadCancellation()
       await store.whenReady
       expect(store.getSnapshot().ready).toBe(true)
-      expect(guard).toHaveBeenCalledTimes(1)
+      expect(guard).not.toHaveBeenCalled()
       expect(channels).toHaveBeenCalledTimes(1)
       expect(test.read).toHaveBeenCalledTimes(1)
     } finally { await disposeStore(api); disposeAssistantConfiguration(api) }

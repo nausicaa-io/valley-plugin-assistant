@@ -14,7 +14,7 @@ import { dispatchTelegram } from '../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../src/backend/channels/adapters/whatsapp'
 import { activityRequest, appendActivity } from '../src/backend/activity'
 import { importAttachment, discardAttachment, resumeAttachmentCleanup } from '../src/backend/attachments'
-import { deleteChat, renameChat, saveGuardOverrides, listChats, clearChat, rebuildChatSearch } from '../src/backend/threads'
+import { deleteChat, renameChat, listChats, clearChat, rebuildChatSearch } from '../src/backend/threads'
 import { projectRequest, resumeProjectCleanup, executionContext, executionFile } from '../src/backend/projects'
 import { datasetFixture } from './backendDatasetFixture'
 import { encodePluginBackendOperationValue, decodePluginBackendOperationValue } from '@valley/plugin-sdk/pluginBackendOperations'
@@ -689,7 +689,6 @@ describe('Assistant package persistence', () => {
     expect(files.has('My inbox/uncertain.txt')).toBe(true)
     await expect(saveChat('/realm', thread('first', []))).rejects.toThrow('deleted')
     await expect(renameChat('/realm', 'first', 'revived')).rejects.toThrow('deleted')
-    await expect(saveGuardOverrides('/realm', { id: 'first' }, {})).rejects.toThrow('deleted')
   })
   it('deletes every trace of a chat: its folder, attachments, outputs, trajectory, channel records, plans and search row', async () => {
     const id = 'trace-chat', other = 'kept-chat'

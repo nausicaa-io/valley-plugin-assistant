@@ -9566,6 +9566,7 @@
   },
   "assets": "runtime/assets",
   "permissions": {
+    "mcp": true,
     "network": {
       "hosts": [
         "api.telegram.org",

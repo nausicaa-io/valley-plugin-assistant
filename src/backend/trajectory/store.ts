@@ -23,7 +23,7 @@ export function clearTrajectoryCache(conversationId: string, store: ChatStore = 
 /** Removes the conversation's trajectory (the `/clear` command). */
 export async function clearTrajectory(conversationId: string, api?: OwnerApi, store: ChatStore = chatStore(api)): Promise<void> {
   await store.exclusive(`trajectory:${conversationId}`, async () => {
-    cacheOf(store).delete(conversationId)
+    cacheOf(store).delete(conversationId); store.cache.usage.delete(conversationId)
     for (const name of ['trajectory.jsonl', 'tool-schemas.json'] as const) await store.files.remove(store.file(conversationId, name))
   })
 }

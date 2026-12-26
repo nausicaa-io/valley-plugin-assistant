@@ -30,6 +30,7 @@ import { touchesEffects } from './engine/coordinator'
 import type { TurnSubmission } from '../contracts/execution'
 import type { OutboundDelivery } from './channels/deliveryQueue'
 import { trajectoryHandlers } from './trajectory/store'
+import { usageBudgetHandlers } from './usageBudgets'
 import { channelStore } from './persistence/channelStore'
 import { QUESTION_LIMITS } from '../questions'
 export function register(api: PluginBackendApi): () => Promise<void> {
@@ -293,6 +294,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   // Reader calls get the 500 ms call budget of an operation; a caller outside one runs its reader work here (attachments/reader.ts).
   const offReader = workflow.operation(READER_OPERATION, (input, context) => runReaderJob(input, context))
   const offTrajectory = Object.entries(trajectoryHandlers(async id => (await readChat(REALM_ROOT, id))?.messages ?? [])).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
+  const offUsageBudgets = Object.entries(usageBudgetHandlers(REALM_ROOT, api)).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input))))
   const disposers = Object.entries({ ai: aiDriver, channels: channelsDriver }).flatMap(([namespace, methods]) => Object.entries(methods).map(([name, method]) => {
     return api.rpc.handle(`${namespace}.${name}`, (input) => accepted(async () => {
     const parsed = method.schema.safeParse(input)
@@ -311,6 +313,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     closeBackend(api)
     offProjectOperations.forEach(dispose => dispose())
     offTrajectory.forEach(dispose => dispose())
+    offUsageBudgets.forEach(dispose => dispose())
     const processes = stopProjectProcesses()
     offAttachments.forEach(dispose => dispose()); uploads.clear(); offAi(); offProjects(); offActivity(); offReader(); disposers.forEach(dispose => dispose())
     const runs = cancelAllRuns()

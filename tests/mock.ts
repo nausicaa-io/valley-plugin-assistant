@@ -1,6 +1,6 @@
 import { createMockValleyApi as createHostMock } from '@valley/plugin-testkit'
 import type { AiStreamEvent, ChannelMessage, ChannelInfo, AiChatThread, AiPersonality, CustomCommand, AssistantConfig, AiUsageStats, AiModelInfo, AiProviderStatus, AiConnectionStatus } from '../src/types'
-import type { GuardOverrides, PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
+import type { PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 import type { ValleyPluginApi } from '../src/api'
 import type { ComponentProps } from 'react'
 import { vi } from 'vitest'
@@ -13,7 +13,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
   const channelsState: ChannelInfo[] = [...(options.channels ?? [])]
   const chatThreads = new Map<string, AiChatThread>()
   const pendingApprovals = new Map<string, PendingApprovalRecord>()
-  const guardOverrides = new Map<string, GuardOverrides>()
   const personalities = new Map<string, AiPersonality>()
   let overallCommands: CustomCommand[] = [...(options.commands ?? [])]
   const defaultAiConfig: AssistantConfig = {
@@ -151,15 +150,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
           if (t) chatThreads.set(id, { ...t, pinned })
           return result
         },
-        readGuardOverrides: async (chatId) => {
-          await recordDriver('ai', 'readGuardOverrides', { chatId })
-          return { ok: true, data: { overrides: guardOverrides.get(chatId) ?? null } }
-        },
-        saveGuardOverrides: async (chatId, overrides) => {
-          const result = await recordDriver('ai', 'saveGuardOverrides', { chatId, overrides })
-          guardOverrides.set(chatId, overrides)
-          return result
-        },
         listPersonalities: async () => {
           await recordDriver('ai', 'listPersonalities', {})
           return { ok: true, data: { personalities: [...personalities.values()] } }
@@ -249,7 +239,7 @@ export function createMockValleyApi(options: MockOptions = {}) {
         }
       }
   }
-  return { ...mock, api, accessControl, chatThreads, pendingApprovals, guardOverrides,
+  return { ...mock, api, accessControl, chatThreads, pendingApprovals,
     emitAiStream: (event: AiStreamEvent) => aiStreamListeners.forEach((listener) => listener(event)),
     emitChannelMessage: (event: ChannelMessage) => channelMessageListeners.forEach((listener) => listener(event))
   }

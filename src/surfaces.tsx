@@ -109,7 +109,7 @@ function StepSegment(): React.ReactElement {
 function footerStatus(snap: AssistantSnapshot): string {
   if (snap.error || snap.sessionState === 'FAILED') return 'error'
   if (snap.stopped) return 'stopped'
-  if (snap.pending || snap.sessionState === 'AWAITING_APPROVAL') return 'approval'
+  if (snap.sessionState === 'AWAITING_APPROVAL') return 'approval'
   if (snap.sessionState === 'AWAITING_QUESTION' || !snap.activeBusy && snap.active?.plan?.status === 'review') return 'input'
   if (snap.sessionState === 'QUEUED') return 'queued'
   if (snap.sessionState === 'PREPARING') return 'preparing'

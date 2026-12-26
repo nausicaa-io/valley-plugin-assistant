@@ -5,6 +5,7 @@ import type { ToolExecutionContext, ToolResult } from '../../contracts/tools'
 import type { ChatStore, ToolExecution as Execution } from '../persistence/chatStore'
 import type { ToolRegistry } from './registry'
 import { SPILL_INLINE_BYTES } from '../context/limits'
+import { t } from '../runtime'
 
 const stable = (value: unknown): string => value === null || typeof value !== 'object' ? JSON.stringify(value) : Array.isArray(value) ? `[${value.map(stable).join(',')}]` : `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(',')}}`
 const failure = (code: string, message: string, outcomeUnknown = false): ToolResult => ({ success: false, error: { code, message: redactSecrets(message), recoverable: !outcomeUnknown, ...(outcomeUnknown ? { outcomeUnknown: true } : {}) } })
@@ -47,7 +48,8 @@ export class ToolExecutor {
     let settlement: Promise<ToolResult> | undefined
     let interrupted = false
     if (decisions.some(decision => decision.decision === 'deny')) result = failure('GUARD_DENIED', decisions.find(decision => decision.decision === 'deny')!.reason)
-    else if (decisions.some(decision => decision.decision === 'confirm')) {
+    else if (decisions.some(decision => decision.decision === 'confirm') && !context.approve) result = failure('GUARD_CONFIRM_UNAVAILABLE', t('assistant.backend.guardCannotAsk', { value: call.name }))
+    else if (decisions.some(decision => decision.decision === 'confirm') && context.approve) {
       await context.state('AWAITING_APPROVAL')
       if (!await context.approve(targets, parsed.data)) result = failure('APPROVAL_REJECTED', 'The user declined this operation.')
       else {

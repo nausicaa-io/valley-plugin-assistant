@@ -8,7 +8,6 @@ import { t, backendApi } from './runtime'
 import path from 'path-browserify'
 import { clampChatTitle } from '../types'
 import type { AiChatSummary, AiChatThread, AiMessage } from '../types'
-import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
 import { runExclusive } from './fileQueue'
 import { projectExists } from './projects'
 import { transportValue } from './transport'
@@ -302,24 +301,5 @@ export async function restoreChat(realmRoot: string, raw: unknown, expectedRevis
       store.invalidate(snapshot.id)
     })
     await reindex(realmRoot, snapshot.id, api)
-  }, api)
-}
-
-// ── Per-chat guard overrides (a field of chat.json) ───────────────────────────
-// Remembered approval choices ("Always allow/ask/block here", in-app or remote channel) can only narrow the global policy
-// or pre-approve a globally pre-approvable `confirm`; the shared resolver enforces that and main re-enforces the ceiling.
-
-export async function readGuardOverrides(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<GuardOverrides | null> {
-  return (await chatStore(api, realmRoot).meta(id))?.guardOverrides ?? null
-}
-
-/** Saves a chat's guard overrides. A brand-new remote-channel chat passed as a thread is saved first. */
-export async function saveGuardOverrides(realmRoot: string, ref: { id: string } | AiChatThread, overrides: GuardOverrides, api: OwnerApi = backendApi()): Promise<void> {
-  if (!isChatId(ref.id)) throw invalid(ref.id)
-  const store = chatStore(api, realmRoot)
-  if ('messages' in ref && !await store.exists(ref.id)) await saveChat(realmRoot, ref, api)
-  return runExclusive(`chat:${ref.id}`, async () => {
-    const meta = await existingChat(store, ref.id, api)
-    await store.writeMeta(ref.id, { ...meta, guardOverrides: overrides })
   }, api)
 }
