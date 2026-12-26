@@ -19,6 +19,15 @@ describe('per-chat folder store', () => {
     expect(reread.questions.get('q1')).toMatchObject({ state: 'OPEN' })
   })
 
+  it('keeps the saved pin when a turn saves its older copy of the chat', async () => {
+    const store = memoryStore()
+    for (const pinned of [undefined, true]) {
+      await store.writeMeta('moss', { ...meta('moss'), pinned })
+      await store.commit('moss', { meta: { ...meta('moss'), pinned: !pinned || undefined }, messages: [{ role: 'user', content: 'Moss' }] })
+      expect((await store.meta('moss'))?.pinned).toBe(pinned)
+    }
+  })
+
   it('tolerates a last line cut short by a crash, reports it once and continues on a new line', async () => {
     const files = memoryFiles(), report = vi.fn()
     const store = memoryStore(files)

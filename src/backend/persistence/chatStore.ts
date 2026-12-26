@@ -164,12 +164,13 @@ export function threadOf(meta: ChatFile, messages: AiMessage[], run?: Pick<ChatR
 /**
  * The chat file to write when `next` replaces `prior`: a manual title, or a generated one at least as new, is kept; another
  * title change from a client counts as manual; the settings change only with a newer `configurationRevision` (see
- * `saveChat`), so a running turn's older copy of the chat never undoes a model or effort the user picked meanwhile. Keys
- * this version does not know stay as they were saved.
+ * `saveChat`), so a running turn's older copy of the chat never undoes a model or effort the user picked meanwhile. The
+ * pin of a saved chat changes only through `updateChatProperties`, so the saved one is kept. Keys this version does not
+ * know stay as they were saved.
  */
 export function mergeChatFile(prior: ChatFile | null, next: ChatFile): ChatFile {
   if (!prior) return next
-  const merged: ChatFile = { ...chatFileKeys(prior, false), ...next }
+  const merged: ChatFile = { ...chatFileKeys(prior, false), ...next, pinned: prior.pinned }
   if ((next.configurationRevision ?? 0) <= (prior.configurationRevision ?? 0)) {
     for (const key of CHAT_SETTING_KEYS) delete merged[key]
     Object.assign(merged, chatSettingsOf(prior), { model: prior.model ?? null, configurationRevision: prior.configurationRevision, configurationHash: prior.configurationHash })
