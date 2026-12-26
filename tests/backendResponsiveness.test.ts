@@ -196,41 +196,89 @@ describe('active backend turn responsiveness', () => {
     expect(JSON.parse(test.runtime.coordinator.snapshot(chat.id)!.thread!.messages.at(-2)!.content)).toMatchObject({ success: false, error: { code: 'UNKNOWN_PREVIOUS_OUTCOME' } })
     expect(test.runtime.coordinator.snapshot(chat.id)!.thread!.messages.at(-1)).toMatchObject({ role: 'assistant', error: true, content: expect.stringContaining('This request failed and did not finish: UNKNOWN_PREVIOUS_OUTCOME') })
   })
-  it.each(['not-applied', 'unknown'])('ends a nonrecoverable command failure without model continuation or alternate dispatch (%s)', async outcome => {
+  it.each([['OWNER_CHANGED', 'not-applied'], ['RENDERER_LOST', 'unknown']])('ends a nonrecoverable command failure without model continuation or alternate dispatch (%s, %s)', async (code, outcome) => {
     const test = createBackendChannelFixture(), chat = thread(), continued = vi.fn()
     vi.mocked(test.api.agent.describe).mockResolvedValue({ id: 'notes.write', description: 'Write a note', effect: 'write', retry: 'reconcile', available: true, location: 'renderer', parameters: { type: 'object' } })
-    vi.mocked(test.api.agent.invoke).mockRejectedValue(Object.assign(new Error('The originating application window is unavailable'), { code: 'TARGET_REQUIRED', outcome, retryable: false }))
+    vi.mocked(test.api.agent.invoke).mockRejectedValue(Object.assign(new Error('The command lost its place to run'), { code, outcome, retryable: false }))
     channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => {
       await hooks.tool({ id: 'write', name: 'command_execute', arguments: { command: 'notes.write', arguments: { path: 'fern.md', content: 'Fern' } } })
       continued()
       await hooks.tool({ id: 'alternate', name: 'command_execute', arguments: { command: 'notes.create', arguments: { path: 'fern.md', content: 'Fern' } } })
     })
     await test.runtime.submit({ id: 'first', conversationId: chat.id, text: 'Create the note fern.md', thread: chat })
-    await expect(test.runtime.coordinator.waitForTurn(chat.id, 'first')).rejects.toThrow('TARGET_REQUIRED: This action needs an open Valley window')
+    await expect(test.runtime.coordinator.waitForTurn(chat.id, 'first')).rejects.toThrow(code)
     expect(continued).not.toHaveBeenCalled()
     expect(test.api.agent.invoke).toHaveBeenCalledOnce()
     const session = test.runtime.coordinator.snapshot(chat.id)!
     expect(session).toMatchObject({ state: 'FAILED', streamingText: '', paused: true })
-    expect(JSON.parse(session.thread!.messages.at(-2)!.content)).toMatchObject({ success: false, error: { code: 'TARGET_REQUIRED', recoverable: false } })
+    expect(JSON.parse(session.thread!.messages.at(-2)!.content)).toMatchObject({ success: false, error: { code, recoverable: false } })
     expect(session.thread!.messages.at(-1)).toMatchObject({ role: 'assistant', error: true, failure: session.error })
     expect([...(await test.runtime.store.log(chat.id)).tools.values()][0]).toMatchObject({ state: outcome === 'unknown' ? 'UNKNOWN' : 'COMPLETED' })
   })
   it.each([
-    ['This target is unavailable and nothing was opened. For a file or folder, bookmark.folderPath is its full realm-relative path (a file includes its extension).', true],
-    ['The application window or document is unavailable', false],
-    ['Select an available application window ID from windows:list', false]
-  ])('keeps a refused navigation target correctable unless the window is gone (%s)', async (message, recoverable) => {
+    ['TARGET_REQUIRED', undefined, 'Supply an explicit application window target'],
+    ['WINDOW_REQUIRED', 'not-applied', 'app:openQuickSwitcher runs in a Valley window and none is open.'],
+    ['RENDERER_UNAVAILABLE', 'not-applied', 'Select a current application window containing this command']
+  ])('goes on with the turn when a command needs a window and none can run it (%s)', async (code, outcome, message) => {
+    const test = createBackendChannelFixture(), chat = thread()
+    vi.mocked(test.api.agent.describe).mockImplementation(async (_scope, id) => ({ id, description: 'Act', effect: 'write', retry: 'reconcile', available: true, location: 'backend', parameters: { type: 'object' } }))
+    vi.mocked(test.api.agent.invoke).mockRejectedValueOnce(Object.assign(new Error(message), { code, ...(outcome ? { outcome } : {}) })).mockResolvedValueOnce({ written: true })
+    channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => {
+      const refused = JSON.parse(await hooks.tool({ id: 'open', name: 'command_execute', arguments: { command: 'app:openQuickSwitcher', arguments: {} } }))
+      expect(refused).toMatchObject({ success: false, error: { code, recoverable: true, message: expect.stringContaining('Nothing was run: this needs an open Valley window') } })
+      expect(refused.error.outcomeUnknown).toBeUndefined()
+      expect(JSON.parse(await hooks.tool({ id: 'write', name: 'command_execute', arguments: { command: 'notes.write', arguments: { path: 'fern.md' } } }))).toMatchObject({ success: true })
+      hooks.event({ type: 'message', message: { role: 'assistant', content: 'The note is written. Opening the switcher needs Valley open.' } })
+    })
+    await test.runtime.submit({ id: 'first', conversationId: chat.id, text: 'Write fern.md and open the switcher', thread: chat })
+    await test.runtime.coordinator.waitForTurn(chat.id, 'first')
+    expect(channelFixture.threads.get(chat.id)?.messages.at(-1)?.content).toBe('The note is written. Opening the switcher needs Valley open.')
+  })
+  it('runs a turn whose window was closed before it started, in a scope without a window', async () => {
+    const test = createBackendChannelFixture(), chat = thread()
+    vi.mocked(test.api.agent.begin).mockRejectedValueOnce(Object.assign(new Error('The originating application document is no longer available'), { code: 'RENDERER_UNAVAILABLE', outcome: 'not-applied' }))
+    channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => { hooks.event({ type: 'message', message: { role: 'assistant', content: 'Done.' } }) })
+    await test.runtime.submit({ id: 'closed', conversationId: chat.id, text: 'Summarise fern.md', thread: chat, targetReference: 'closed-document' })
+    await test.runtime.coordinator.waitForTurn(chat.id, 'closed')
+    expect(test.api.agent.begin).toHaveBeenCalledTimes(2)
+    const second = vi.mocked(test.api.agent.begin).mock.lastCall![0]
+    expect(second).not.toHaveProperty('targetReference')
+    expect(second).not.toHaveProperty('targetFallback')
+    expect(channelFixture.threads.get(chat.id)?.messages.at(-1)?.content).toBe('Done.')
+  })
+  it('keeps running commands after the window of the turn was closed, each once, and closes both scopes', async () => {
+    const test = createBackendChannelFixture(), chat = thread()
+    vi.mocked(test.api.agent.begin).mockResolvedValueOnce({ scopeId: 'bound' }).mockResolvedValueOnce({ scopeId: 'free' })
+    vi.mocked(test.api.agent.describe).mockResolvedValue({ id: 'notes.write', description: 'Write a note', effect: 'write', retry: 'reconcile', available: true, location: 'backend', parameters: { type: 'object' } })
+    vi.mocked(test.api.agent.invoke).mockImplementation(async scopeId => {
+      if (scopeId === 'bound') throw Object.assign(new Error('The originating application document is no longer available'), { code: 'RENDERER_UNAVAILABLE', outcome: 'not-applied' })
+      return { written: true }
+    })
+    channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => {
+      for (const path of ['fern.md', 'moss.md']) expect(JSON.parse(await hooks.tool({ id: path, name: 'command_execute', arguments: { command: 'notes.write', arguments: { path } } }))).toMatchObject({ success: true })
+    })
+    await test.runtime.submit({ id: 'closing', conversationId: chat.id, text: 'Write fern.md and moss.md', thread: chat, targetReference: 'captured' })
+    await test.runtime.coordinator.waitForTurn(chat.id, 'closing')
+    expect(vi.mocked(test.api.agent.invoke).mock.calls.map(call => call[0])).toEqual(['bound', 'free', 'free'])
+    expect(vi.mocked(test.api.agent.close).mock.calls.map(call => call[0])).toEqual(['bound', 'free'])
+  })
+  it.each([
+    ['This target is unavailable and nothing was opened. For a file or folder, bookmark.folderPath is its full realm-relative path (a file includes its extension).', false],
+    ['The application window or document is unavailable', true],
+    ['Select an available application window ID from windows:list', true]
+  ])('keeps a refused navigation target correctable and names the window only when that is what is missing (%s)', async (message, needsWindow) => {
     const test = createBackendChannelFixture(), chat = thread()
     vi.mocked(test.api.agent.describe).mockResolvedValue({ id: 'navigation:open', description: 'Open a target', effect: 'write', retry: 'reconcile', available: true, location: 'renderer', parameters: { type: 'object' } })
     vi.mocked(test.api.agent.invoke).mockRejectedValueOnce(Object.assign(new Error(message), { code: 'TARGET_UNAVAILABLE', outcome: 'not-applied' })).mockResolvedValueOnce({ opened: true })
     channelFixture.infer.mockImplementation(async (_input, _context, hooks: RuntimeHooks) => {
-      expect(JSON.parse(await hooks.tool({ id: 'open', name: 'command_execute', arguments: { command: 'navigation:open', arguments: { bookmark: { folderPath: 'readiness' } } } }))).toMatchObject({ success: false, error: { code: 'TARGET_UNAVAILABLE', recoverable } })
+      const refused = JSON.parse(await hooks.tool({ id: 'open', name: 'command_execute', arguments: { command: 'navigation:open', arguments: { bookmark: { folderPath: 'readiness' } } } }))
+      expect(refused).toMatchObject({ success: false, error: { code: 'TARGET_UNAVAILABLE', recoverable: true } })
+      expect(refused.error.message.includes('needs an open Valley window')).toBe(needsWindow)
       await hooks.tool({ id: 'corrected', name: 'command_execute', arguments: { command: 'navigation:open', arguments: { bookmark: { folderPath: 'readiness/fern.md' } } } })
     })
     await test.runtime.submit({ id: 'first', conversationId: chat.id, text: 'Open fern.md', thread: chat })
-    const turn = test.runtime.coordinator.waitForTurn(chat.id, 'first')
-    if (recoverable) await turn; else await expect(turn).rejects.toThrow('TARGET_UNAVAILABLE')
-    expect(test.api.agent.invoke).toHaveBeenCalledTimes(recoverable ? 2 : 1)
+    await test.runtime.coordinator.waitForTurn(chat.id, 'first')
+    expect(test.api.agent.invoke).toHaveBeenCalledTimes(2)
   })
   it('keeps a recoverable no-effect error available for corrected input', async () => {
     const test = createBackendChannelFixture(), chat = thread()

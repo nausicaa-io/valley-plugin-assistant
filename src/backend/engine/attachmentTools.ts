@@ -3,7 +3,7 @@ import { importAttachmentFile, referenceAttachments } from '../attachments'
 import { executionFile, type executionContext } from '../projects'
 import type { ToolRegistry } from '../tools/registry'
 
-export function registerAttachmentImport(registry: ToolRegistry, options: { conversationId: string; scopeId: string; planning: boolean; access: Awaited<ReturnType<typeof executionContext>> }): void {
+export function registerAttachmentImport(registry: ToolRegistry, options: { conversationId: string; invoke(command: string, input: Record<string, unknown>): Promise<unknown>; planning: boolean; access: Awaited<ReturnType<typeof executionContext>> }): void {
   registry.register({
     name: 'attachment_import', description: 'Copy an existing generated file from the authorized working directory into durable storage for this conversation. Preserves its original filename and bytes; returns an attachment ID, MIME type and kind. Use that ID with channel_send for remote delivery. Import alone sends nothing.',
     group: 'general', parameters: z.object({ path: z.string().trim().min(1).max(4096), rootId: z.string().min(1).max(256).optional() }).strict(),
@@ -14,9 +14,9 @@ export function registerAttachmentImport(registry: ToolRegistry, options: { conv
       if (context.conversationId !== options.conversationId) throw new Error('Attachment import belongs to another conversation')
       context.operation.cancellation.throwIfAborted()
       const api = context.operation.api, source = executionFile(options.access, input.rootId ?? options.access.root.id, input.path)
-      await api.agent.invoke(options.scopeId, 'authorize.external', { target: { kind: 'tool', id: 'channel.attachment_import', sideEffect: 'write' }, arguments: { destination: { kind: 'chat', conversationId: options.conversationId }, content: { type: 'attachment_import', ...source } } })
+      await options.invoke('authorize.external', { target: { kind: 'tool', id: 'channel.attachment_import', sideEffect: 'write' }, arguments: { destination: { kind: 'chat', conversationId: options.conversationId }, content: { type: 'attachment_import', ...source } } })
       context.operation.cancellation.throwIfAborted()
-      const result = await api.agent.invoke(options.scopeId, 'projects.openFile', { ...source })
+      const result = await options.invoke('projects.openFile', { ...source })
       const { handle } = z.object({ handle: z.string().min(1) }).passthrough().parse(result)
       try {
         const file = z.object({ handle: z.string().min(1), name: z.string().min(1).max(4096), size: z.number().int().nonnegative() }).passthrough().parse(result)

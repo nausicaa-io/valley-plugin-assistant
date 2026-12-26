@@ -61,8 +61,10 @@ import { channelConversationId } from '../channels/conversation'
 // A provider's first output can take well over 10 s on a long context; a stuck host step still stops at its own 10 s.
 const PROVIDER_WAIT_MS = 60_000
 
+/** The host's refusal of every command of a scope whose originating window was closed or reloaded; nothing ran. */
+const originGone = (error: unknown): boolean => { const detail = error as { code?: string; outcome?: string; message?: string } | undefined; return detail?.code === 'RENDERER_UNAVAILABLE' && detail.outcome === 'not-applied' && /originating application document/i.test(detail.message ?? '') }
+
 const targetUnavailable: Record<string, string> = {
-  TARGET_REQUIRED: 'This action needs an open Valley window, and none was open (or several were, so it could not tell which one to use). Nothing was run. Open one Valley window and ask again.',
   TARGET_UNAVAILABLE: 'The Valley window this request came from was closed or changed before the action finished. Check the result there, then ask again from an open Valley window.'
 }
 
@@ -509,7 +511,21 @@ export class AssistantRuntime {
     // Telegram and WhatsApp turns and backend-owned send-message turns have no window of their own; they act in the only open Valley window, like an in-app turn.
     const targetReference = (turn ?? session.currentTurn)?.targetReference, targetFallback = (turn ?? session.currentTurn)?.targetFallback
     const begin = api.agent.begin as (input: Parameters<typeof api.agent.begin>[0] & { targetFallback?: 'sole-window' }) => ReturnType<typeof api.agent.begin>
-    const { scopeId } = await begin({ conversationId: thread.id, mode: thread.mode ?? 'execute', planId, revision, guardLayers, targetReference, ...(!targetReference && (thread.channelId || targetFallback) ? { targetFallback: 'sole-window' as const } : {}) })
+    const scope = { conversationId: thread.id, mode: thread.mode ?? 'execute' as const, planId, revision, guardLayers }
+    // A turn outlives the window it was typed in: with that window gone (a queued turn, a restart, a window closed meanwhile)
+    // it goes on in a scope without one, where only window commands are refused. No other window is ever chosen for it.
+    let { scopeId } = await begin({ ...scope, targetReference, ...(!targetReference && (thread.channelId || targetFallback) ? { targetFallback: 'sole-window' as const } : {}) })
+      .catch(error => { if (!targetReference) throw error; return begin(scope) })
+    let boundScope: string | undefined, unbinding: Promise<void> | undefined
+    const invokeInScope = async (command: string, input: Record<string, unknown>, execution?: { correlationId: string; idempotencyKey: string }): Promise<unknown> => {
+      const invoke = api.agent.invoke as (scopeId: string, command: string, input: Record<string, unknown>, execution?: { correlationId: string; idempotencyKey: string }) => Promise<unknown>
+      const run = () => execution ? invoke(scopeId, command, input, execution) : invoke(scopeId, command, input)
+      try { return await run() } catch (error) {
+        if (!originGone(error)) throw error
+        await (unbinding ??= begin(scope).then(next => { boundScope = scopeId; scopeId = next.scopeId }))
+        return run()
+      }
+    }
     const controller = new AbortController(), abort = () => controller.abort()
     let presence: ReturnType<typeof channelPresence> | undefined
     controls.signal.addEventListener('abort', abort, { once: true })
@@ -547,13 +563,13 @@ export class AssistantRuntime {
     const registry = new ToolRegistry()
     // Images the model asked to see again this turn (`attachment_view`); sent as the newest images of each request.
     const viewed: AiImageRef[] = [], loadImage = imageLoader(api)
-    registerAttachmentImport(registry, { conversationId: thread.id, scopeId, planning: thread.mode === 'plan', access })
+    registerAttachmentImport(registry, { conversationId: thread.id, invoke: invokeInScope, planning: thread.mode === 'plan', access })
     // File tools (after DeepSeek's read/list/glob/grep/write/edit): every file goes through the host's guarded project file
     // commands in this turn's scope, so Realm only, Full access, the project's folders, Guards and open editors apply as the host defines.
     const fileAccess: FileAccess = { mode: access.mode, root: access.root, cwd: access.cwd, home: access.home, realm: (access as { realm?: string }).realm, folders: access.project ? await rootsFor(access.project, api) : [] }
-    const hostInvoke: HostInvoke = (command, input) => api.agent.invoke(scopeId, command, input)
+    const hostInvoke: HostInvoke = (command, input) => invokeInScope(command, input)
     const readDocument: DocumentReader = async target => {
-      const opened = z.object({ handle: z.string().min(1), name: z.string().min(1).max(4096), size: z.number().int().nonnegative() }).passthrough().parse(await api.agent.invoke(scopeId, 'projects.openFile', { rootId: target.rootId, path: target.path }))
+      const opened = z.object({ handle: z.string().min(1), name: z.string().min(1).max(4096), size: z.number().int().nonnegative() }).passthrough().parse(await invokeInScope('projects.openFile', { rootId: target.rootId, path: target.path }))
       try {
         const attachment = await importAttachmentFile({ fileHandle: opened.handle, fileName: opened.name, kind: 'file', chatId: thread.id }, api)
         if (!attachment.id) throw new Error('The file could not be kept as an attachment of this conversation')
@@ -638,9 +654,8 @@ export class AssistantRuntime {
       // The idempotency key is the host command's reconciliation identity: an action still running when the turn stops
       // keeps it in the stop message, and its real outcome is read back by that key instead of being run again.
       const idempotencyKey = crypto.randomUUID()
-      const invoke = api.agent.invoke as (scopeId: string, command: string, args: Record<string, unknown>, execution?: { correlationId: string; idempotencyKey: string }) => Promise<unknown>
       if (descriptor.effect !== 'read') progress.uncertain(`${descriptor.id} may still finish in Valley; its reconciliation ID is ${idempotencyKey}.`)
-      try { return commandResult(await invoke(scopeId, args.command, args.arguments ?? {}, { correlationId: `${runId}:${idempotencyKey}`, idempotencyKey })) }
+      try { return commandResult(await invokeInScope(args.command, args.arguments ?? {}, { correlationId: `${runId}:${idempotencyKey}`, idempotencyKey })) }
       catch (error) {
         descriptions.delete(args.command)
         // A read command changes nothing, so its failure (a wrong path, a missing file) goes back to the model to correct.
@@ -649,7 +664,7 @@ export class AssistantRuntime {
       finally { progress.uncertain() }
     } })
     registry.register({ name: 'project_command', description: 'Run a guarded terminal command in the selected working directory. Use the returned exit status and output to verify the result.', group: 'general', parameters: z.object({ command: z.string().min(1).max(32000), path: z.string().default(''), network: z.boolean().default(false) }).strict(), output: z.unknown(), effect: 'non-idempotent', timeoutMs: 300000, requiredCapabilities: [], guardTargets: () => [], execute: async (args, context) => {
-      const api = { ...context.operation.api, process: { ...context.operation.api.process, start: (input: Parameters<PluginBackendApi['process']['start']>[0]) => api.agent.invoke(scopeId, 'process.start', input as unknown as Record<string, unknown>) as ReturnType<PluginBackendApi['process']['start']> } }
+      const api = { ...context.operation.api, process: { ...context.operation.api.process, start: (input: Parameters<PluginBackendApi['process']['start']>[0]) => invokeInScope('process.start', input as unknown as Record<string, unknown>) as ReturnType<PluginBackendApi['process']['start']> } }
       return executeProjectCommand({ chatId: thread.id, rootId: access.root.id, ...args }, { ...context.operation, api })
     } })
     if (thread.mode === 'plan') registry.register({ name: 'present_plan', description: 'Save all four Markdown plan artifacts and end this planning turn for review.', group: 'general', parameters: z.object({ plan: z.string().min(1).max(131072), tasks: z.string().min(1).max(131072), acceptance: z.string().min(1).max(131072), decisions: z.string().min(1).max(131072) }).strict(), output: z.string(), effect: 'read', timeoutMs: 60000, requiredCapabilities: [], guardTargets: () => [], execute: async args => {
@@ -661,7 +676,7 @@ export class AssistantRuntime {
       return 'Plan saved. Await Refine plan or Yes, implement it.'
     } })
     const stickerVision = thread.source ? await visionReader(settings.imageReader, api) : undefined
-    registerChannelTools(registry, channels, { automaticReply: true, channels: channels.store, senderId: thread.channelSenderId, authorizeExternal: async (_context, input) => { await api.agent.invoke(scopeId, 'authorize.external', { target: { kind: 'tool', id: `channel.${input.content.type}`, sideEffect: 'write' }, arguments: input }) }, planning: thread.mode === 'plan', destination: thread.channelId && thread.chatRef ? { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType } : undefined,
+    registerChannelTools(registry, channels, { automaticReply: true, channels: channels.store, senderId: thread.channelSenderId, authorizeExternal: async (_context, input) => { await invokeInScope('authorize.external', { target: { kind: 'tool', id: `channel.${input.content.type}`, sideEffect: 'write' }, arguments: input }) }, planning: thread.mode === 'plan', destination: thread.channelId && thread.chatRef ? { kind: thread.source!, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType } : undefined,
       stickerMetadata: async attachmentId => {
         for (const message of thread.messages) {
           const index = message.attachmentIds?.indexOf(attachmentId) ?? -1
@@ -758,7 +773,7 @@ export class AssistantRuntime {
       trajectory.close('completed')
       if (settings.automaticChatNaming && thread.titleOrigin === 'fallback') this.naming.set(thread.id, { runId, model: chosen })
       progress.stage('closing the conversation scope')
-    } catch (error) { trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { presence?.stop(); await trajectory.flush(); offScope(); controls.signal.removeEventListener('abort', abort); await api.agent.close(scopeId) }
+    } catch (error) { trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { presence?.stop(); await trajectory.flush(); offScope(); controls.signal.removeEventListener('abort', abort); if (boundScope) await api.agent.close(boundScope).catch(() => undefined); await api.agent.close(scopeId) }
   }
   /**
    * `compact now`: runs a compaction of the conversation as its own run (queued behind a running turn, Stop cancels it).

@@ -15,11 +15,11 @@ beforeEach(() => { hooks.importFile.mockReset().mockResolvedValue(attachment); h
 function fixture() {
   const registry = new ToolRegistry(), repository = memoryStore()
   const access = { root: { id: 'root', path: '/realm' }, cwd: '/realm', home: '/home/student' } as Parameters<typeof registerAttachmentImport>[1]['access']
-  const options = { conversationId: 'conversation', scopeId: 'scope', planning: false, access }
+  const invoke = vi.fn(async (command: string, _input: Record<string, unknown>) => command === 'authorize.external' ? { authorized: true } : { handle: 'native-file', name: attachment.fileName, size: 1024 })
+  const options = { conversationId: 'conversation', invoke, planning: false, access }
   registerAttachmentImport(registry, options)
-  const invoke = vi.fn(async (_scope: string, command: string) => command === 'authorize.external' ? { authorized: true } : { handle: 'native-file', name: attachment.fileName, size: 1024 })
   const release = vi.fn(async () => {})
-  const api = { agent: { invoke }, files: { release }, policy: { read: vi.fn(async () => ({})) } } as unknown as PluginBackendApi
+  const api = { files: { release }, policy: { read: vi.fn(async () => ({})) } } as unknown as PluginBackendApi
   const context: ToolExecutionContext = { conversationId: options.conversationId, runId: 'run', planning: false, operation: { id: 'operation', api, cancellation: valleyCancellationOf(new AbortController()) }, state: async () => {}, approve: async () => false }
   const executor = new ToolExecutor(registry, repository)
   const call = { id: 'import-call', name: 'attachment_import', arguments: { path: 'generated/Mechanik Lösung.pdf' } }
@@ -30,9 +30,9 @@ describe('generated attachment import', () => {
   it('authorizes the local effect before opening an owned handle and returns the original name and MIME', async () => {
     const value = fixture()
     expect(await value.executor.execute(value.call, value.context)).toEqual({ success: true, value: attachment })
-    expect(value.invoke.mock.calls.map(call => call[1])).toEqual(['authorize.external', 'projects.openFile'])
-    expect(value.invoke).toHaveBeenNthCalledWith(1, 'scope', 'authorize.external', { target: { kind: 'tool', id: 'channel.attachment_import', sideEffect: 'write' }, arguments: { destination: { kind: 'chat', conversationId: 'conversation' }, content: { type: 'attachment_import', rootId: 'root', path: 'generated/Mechanik Lösung.pdf' } } })
-    expect(value.invoke).toHaveBeenNthCalledWith(2, 'scope', 'projects.openFile', { rootId: 'root', path: 'generated/Mechanik Lösung.pdf' })
+    expect(value.invoke.mock.calls.map(call => call[0])).toEqual(['authorize.external', 'projects.openFile'])
+    expect(value.invoke).toHaveBeenNthCalledWith(1, 'authorize.external', { target: { kind: 'tool', id: 'channel.attachment_import', sideEffect: 'write' }, arguments: { destination: { kind: 'chat', conversationId: 'conversation' }, content: { type: 'attachment_import', rootId: 'root', path: 'generated/Mechanik Lösung.pdf' } } })
+    expect(value.invoke).toHaveBeenNthCalledWith(2, 'projects.openFile', { rootId: 'root', path: 'generated/Mechanik Lösung.pdf' })
     expect(hooks.importFile).toHaveBeenCalledWith({ fileHandle: 'native-file', fileName: 'Mechanik Lösung.pdf', kind: 'file', chatId: 'conversation' }, value.context.operation.api)
     expect(hooks.reference).toHaveBeenCalledWith('conversation', [{ role: 'assistant', content: '', attachmentIds: [attachment.id] }], value.context.operation.api)
     expect(value.release).toHaveBeenCalledWith(['native-file'])
