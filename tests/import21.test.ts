@@ -4,12 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { initBackend } from '../src/backend/runtime'
 import { channelConversationId } from '../src/backend/channels/conversation'
+import { ChannelReplyService } from '../src/backend/channels/replies'
 import { readChannelConfigurations } from '../src/backend/configuration/channels'
 import { readProject } from '../src/backend/configuration/conversations'
 import { dropInInstructionNotes } from '../src/backend/configuration/instructions'
 import { formatMarkdown } from '../src/backend/configuration/markdown'
 import { effectiveSettings, readSettingsDocument, saveSettings } from '../src/backend/configuration/settings'
 import { resumeAttachmentCleanup } from '../src/backend/attachments'
+import { SessionCoordinator } from '../src/backend/engine/coordinator'
 import { channelStore } from '../src/backend/persistence/channelStore'
 import { chatStore, type ChatFile } from '../src/backend/persistence/chatStore'
 import { import21, type ImportMark } from '../src/backend/persistence/import21'
@@ -325,6 +327,23 @@ describe('the import of Assistant 2.x', () => {
       expect(second.log).toContain(`chats/${MOSS}: ${paths[1]} could not be opened at two starts (EBUSY); the chat was imported without it.`)
       expect((await readChat('/realm', MOSS))!.messages[0].attachmentIds).toEqual([PICTURE])
     } finally { storage.stat = stat }
+  })
+
+  it('does not send an old answer again, neither at the first start nor at a change of the chat', async () => {
+    settings()
+    await oldChat(`channels/${BOT}/${OLD_CHANNEL}`, { id: OLD_CHANNEL, source: 'telegram', channelId: BOT, chatRef: '9001' }, [said('a', 'Is it raining?'), { id: 'b', role: 'assistant', content: 'Not yet.', ts: 2 }],
+      { queue: [{ id: TURN, conversationId: OLD_CHANNEL, text: 'And now?', attachments: [], createdAt: 1, priority: 0, editing: false }] })
+    await import21()
+    const id = channelConversationId(BOT, '9001'), send = vi.fn(async () => ({ id: 'sent', state: 'ACCEPTED', providerMessageIds: [] })), run = vi.fn()
+    const replies = new ChannelReplyService(channelStore(), { send } as never)
+    const coordinator = new SessionCoordinator(chatStore(), { run, project: async session => { await replies.deliver(session) }, publish: () => {} })
+    await coordinator.restore()
+    await coordinator.change(id, async thread => { thread.mode = 'plan'; return {} })
+    expect(send).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    // An answer of this version goes out.
+    await coordinator.change(id, async thread => { thread.messages.push({ id: 'c', role: 'assistant', content: 'Now it is.', ts: 3 }); return {} })
+    expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('starts no connection whose Guard layers cannot be read', async () => {

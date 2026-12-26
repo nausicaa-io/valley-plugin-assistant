@@ -74,7 +74,9 @@ const oldChatSettings = conversationSettingsSchema.passthrough()
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 /** The folder name 2.x made of a chat id. */
 const safeSegment = (value: string): string => value.replace(/[^A-Za-z0-9._ -]/g, '_').replace(/\.\.+/g, '_') || '_'
-const isGroup =(chat: string): boolean => /^-\d/.test(chat.trim())
+/** The id this version looks for when the next message of a Telegram or WhatsApp chat arrives. */
+const conversationOf = (meta: OldMeta): string | undefined => meta.source && meta.channelId && meta.chatRef ? channelConversationId(meta.channelId, meta.chatRef, meta.channelTopicId) : undefined
+const isGroup = (chat: string): boolean => /^-\d/.test(chat.trim())
 const parseJson = (text: string | null): unknown => { try { return text ? JSON.parse(text) as unknown : null } catch { return null } }
 
 /** A note's text for its new folder: an include that was relative to the old one names its note in full. */
@@ -342,7 +344,7 @@ class Import {
 
   /** The id a chat gets: a Telegram or WhatsApp chat the one its next message looks for, any other its own. */
   private async target({ key, meta }: Source): Promise<{ id: string; present: boolean }> {
-    const channel = meta.source && meta.channelId && meta.chatRef ? channelConversationId(meta.channelId, meta.chatRef, meta.channelTopicId) : undefined
+    const channel = conversationOf(meta)
     for (const id of new Set([channel, meta.id, safeSegment(meta.id)])) {
       if (!id || !isChatId(id)) continue
       const saved = await this.store.meta(id) as (ChatFile & { imported?: ImportMark }) | null
@@ -374,6 +376,8 @@ class Import {
     const queue = this.queue(source, id, session, pendingMessages)
     const { events, moved } = await this.copyAttachments(source, id, [...messages.flatMap(message => message.attachmentFiles ?? []), ...queue.flatMap(turn => turn.attachments)] as InboundAttachment[], messages.flatMap(message => message.attachmentIds ?? []))
     for (const file of [...messages.flatMap(message => message.attachmentFiles ?? []), ...queue.flatMap(turn => turn.attachments)]) file.path = moved.get(file.path) ?? file.path
+    // An answer without a delivery mark is sent at the next change of its chat: what 2.x wrote counts as delivered.
+    if (conversationOf(source.meta)) for (const [index, message] of messages.entries()) if (message.role === 'assistant') message.channelDeliveryId ??= `imported:${message.id ?? index}`
     // Every id a message names must be a file of the chat, or no later save of the chat goes through; `attachmentFiles` still says what was there.
     const copied = new Set(events.map(event => event.attachment.id))
     for (const message of messages) if (message.attachmentIds) message.attachmentIds = message.attachmentIds.filter(value => {
