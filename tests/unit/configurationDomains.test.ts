@@ -26,9 +26,9 @@ describe('reviewed Assistant configuration domains', () => {
     const ambientSingle = vi.spyOn(api.storage, 'writeDocument').mockRejectedValue(new Error('Ambient write forbidden'))
     const handlers = configurationDomainHandlers(root, scoped)
     const call = async (method: keyof typeof configurationDomainSchemas, input: unknown = {}) => {
-      const contract = commandContracts.find(entry => entry.method === `command.${method}`)!
+      const contract = commandContracts.find(entry => entry.command.id === method)!
       expect(contract, method).toBeDefined(); expect(contract.input(input), JSON.stringify(contract.input.errors)).toBe(true)
-      return assertCommandOutput(`command.${method}`, input, await handlers[method](input)) as any
+      return assertCommandOutput(method, await handlers[method](input)) as any
     }
     try {
       const profiles = await call('configuration.profiles')
@@ -97,7 +97,7 @@ describe('reviewed Assistant configuration domains', () => {
     const first = await handlers['configuration.channels.set']({ connections: { bot: { type: 'fixture', name: 'Bot', allowFrom: ['1'], enabled: false } }, expectedRevisions: initial.configurationRevisions }) as any
     channels[0].running = true
     const next = await handlers['configuration.channels.set']({ connections: { bot: { type: 'fixture', name: 'Renamed', allowFrom: ['2'], enabled: true } }, expectedRevisions: first.configurationRevisions }) as any
-    assertCommandOutput('command.configuration.channels.set', {}, next)
+    assertCommandOutput('configuration.channels.set', next)
     expect(stops).toHaveBeenCalledOnce(); expect(channels[0].running).toBe(false)
     expect(next.application).toMatchObject({ state: 'deferred', connectionIds: ['bot'], reason: expect.stringContaining('Restart is pending') })
     await expect(handlers['configuration.channels.set']({ connections: {}, expectedRevisions: first.configurationRevisions })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })

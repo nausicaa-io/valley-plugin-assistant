@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MainWorkspaceViewProps } from '@valley/plugin-sdk'
 import { PLUGIN_SURFACE_V1 } from '@valley/plugin-sdk'
 import { createMockValleyApi } from './mock'
-import config from '../config.json'
-import { register } from '../src/index'
+import { PageView, PanelView, register } from '../src/index'
+import { PLUGIN_ID } from '../src/identity'
 import { getStore } from '../src/store'
 import { Transcript } from '../src/transcript/Transcript'
 import { buildTranscript } from '../src/transcript/model'
@@ -14,18 +14,17 @@ let dispose: (() => unknown) | undefined
 afterEach(async () => { cleanup(); await dispose?.(); dispose = undefined })
 
 async function mount() {
-  const mock = createMockValleyApi({ manifest: { id: 'assistant' } })
+  const mock = createMockValleyApi()
   mock.chatThreads.set('canopy', { id: 'canopy', title: 'Canopy survey', createdAt: 1, updatedAt: 2, messages: [{ role: 'assistant', content: 'Canopy layers counted.' }] })
   mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow notes', createdAt: 1, updatedAt: 1, messages: [{ role: 'assistant', content: 'Meadow grasses listed.' }] })
   dispose = register(mock.api)
   const store = getStore(mock.api)
   await store.whenReady
   await store.openChat('meadow')
-  const views = new Map(vi.mocked(mock.api.registerView).mock.calls)
-  const Panel = views.get(config.uiSlots.left_sidebar) as React.ComponentType
-  const Page = views.get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
+  const Panel = PanelView as React.ComponentType
+  const Page = PageView as React.ComponentType<MainWorkspaceViewProps>
   const openMain = vi.spyOn(mock.api.workspace, 'openMainTab')
-  const focus = (instanceId?: string) => act(() => { mock.emitState({ activePluginTab: { pluginId: 'assistant', ...(instanceId ? { instanceId } : {}) } }) })
+  const focus = (instanceId?: string) => act(() => { mock.emitState({ activePluginTab: { pluginId: PLUGIN_ID, ...(instanceId ? { instanceId } : {}) } }) })
   return { mock, store, Panel, Page, openMain, focus }
 }
 

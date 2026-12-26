@@ -46,7 +46,7 @@ describe('tool output spill', () => {
     expect(store.memory.text(`${store.outputsDir('moss')}/k2.txt`)).toBe(text)
     expect(spilled.content.startsWith(fitBytes(text, SPILL_HEAD_BYTES))).toBe(true)
     expect(spilled.content).toContain(fitBytes(text, SPILL_TAIL_BYTES, true))
-    expect(spilled.content).toContain('Full result stored at: .valley/plugins/data/assistant/chats/moss/outputs/k2.txt')
+    expect(spilled.content).toContain('Full result stored at: .valley/plugins/data/nausicaa.assistant/chats/moss/outputs/k2.txt')
     expect(spilled.content).toContain(`output_read using callId "k2" and offset ${bytes(fitBytes(text, SPILL_HEAD_BYTES))}`)
     expect(bytes(spilled.content)).toBeLessThan(SPILL_HEAD_BYTES + SPILL_TAIL_BYTES + 400)
     // The preview is short enough that trimming under pressure never touches it.

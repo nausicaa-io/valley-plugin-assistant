@@ -4,9 +4,12 @@ import type { PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 import type { ValleyPluginApi } from '../src/api'
 import type { ComponentProps } from 'react'
 import { vi } from 'vitest'
+import manifest from '../manifest.json'
+import config from '../config.json'
 export type MockOptions = Parameters<typeof createHostMock>[0] & { channels?: ChannelInfo[]; commands?: CustomCommand[]; aiConfig?: AssistantConfig; aiUsage?: AiUsageStats; aiModels?: Record<string, AiModelInfo[]>; aiProviders?: AiProviderStatus[]; aiConnections?: AiConnectionStatus[] }
+const declared = { ...manifest, ...config } as unknown as MockOptions['manifest']
 export function createMockValleyApi(options: MockOptions = {}) {
-  const mock = createHostMock(options)
+  const mock = createHostMock({ published: config.ui.published as MockOptions['published'], ...options, manifest: { ...declared, ...options.manifest } })
   const driverCalls = mock.driverCalls
   const aiStreamListeners = new Set<(event: AiStreamEvent) => void>()
   const channelMessageListeners = new Set<(message: ChannelMessage) => void>()

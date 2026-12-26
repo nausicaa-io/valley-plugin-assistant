@@ -86,7 +86,7 @@ describe('compaction through the turn service', () => {
     expect(read).toMatchObject({ success: true, value: { text: full.slice(0, 100), offset: 0, nextOffset: 100, totalBytes: full.length } })
     const log = await runtime.store.log(chat.id), tool = log.messages.find(message => message.toolCallId === 'k9')!
     expect(tool.spill).toEqual({ file: 'k9.txt', bytes: full.length, chars: full.length })
-    expect(tool.content).toContain('Full result stored at: .valley/plugins/data/assistant/chats/spill/outputs/k9.txt')
+    expect(tool.content).toContain('Full result stored at: .valley/plugins/data/nausicaa.assistant/chats/spill/outputs/k9.txt')
     expect(channelFixture.files.text(`${runtime.store.outputsDir(chat.id)}/k9.txt`)).toBe(full)
     // The trajectory keeps the result once: its record names the stored file and holds no copy of the output.
     const recorder = new TrajectoryRecorder(chat.id, 'run', trajectorySink({ storage: {} as never, rpc: { emit: () => {} } }, runtime.store))
@@ -98,7 +98,7 @@ describe('compaction through the turn service', () => {
     expect(line).not.toContain('row 2999: moss')
     expect(line.length).toBeLessThan(1500)
     // The Step tab reads the whole result from the stored file, with its size and path, also from a store opened afresh (a restart).
-    const stored = { outputChars: full.length, outputBytes: full.length, outputPath: '.valley/plugins/data/assistant/chats/spill/outputs/k9.txt' }
+    const stored = { outputChars: full.length, outputBytes: full.length, outputPath: '.valley/plugins/data/nausicaa.assistant/chats/spill/outputs/k9.txt' }
     for (const store of [runtime.store, chatStore(api, '/realm')]) {
       const detail = await trajectoryDetail(chat.id, `${chat.id}:run:0`, log.messages, store)
       expect(detail).toMatchObject({ ...stored, output: full })

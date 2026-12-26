@@ -267,7 +267,7 @@ it('shows a structured tool error as its code and message, and colours JSON resu
 
 it('shows a spilled result with its stored size, and says plainly when its stored file is gone', async () => {
   const spilled: TrajectoryRecord = { ...base, id: 't4', turnId: 'run-b', turnStartedAt: 5000, position: 3, kind: 'tool', text: 'files_read', toolName: 'files_read', callId: 'k4', modelRecordId: 'm2', resultPreview: 'row 0: moss', startedAt: 6500, completedAt: 6600 }
-  const records = [...log, spilled], path = '.valley/plugins/data/assistant/chats/fern-chat/outputs/k4.txt'
+  const records = [...log, spilled], path = '.valley/plugins/data/nausicaa.assistant/chats/fern-chat/outputs/k4.txt'
   let present = true
   call.mockImplementation(async (method: string, input: { id?: string }) => {
     if (method === 'trajectory.read') return { records, total: records.length }

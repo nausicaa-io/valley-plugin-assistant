@@ -28,7 +28,7 @@ Assistant also lives in the right sidebar, with its chat list, search, projects 
 
 ## Your data and access
 
-- **Chats are files in your realm.** Each chat is a folder in `.valley/plugins/data/assistant/chats/` that holds its settings, messages, attachments, plans and the recorded steps of each turn. Projects and personalities are Markdown notes beside it.
+- **Chats are files in your realm.** Each chat is a folder in `.valley/plugins/data/nausicaa.assistant/chats/` that holds its settings, messages, attachments, plans and the recorded steps of each turn. Projects and personalities are Markdown notes beside it.
 - **You choose the reach.** Under the composer, **Realm only** keeps file and terminal work inside the realm; **Full access** also allows files, folders and terminal commands outside it. Valley's Guards and unsaved-editor protection apply in both.
 - **Projects share context.** A project gives its chats shared instructions and working folders, which can be outside the realm. Removing a folder revokes access; deleting a project keeps its files and turns its chats into standalone chats.
 - **Instructions and personalities.** Every Markdown file in the `instructions/` folder of Assistant's data is applied to every chat; **Personalities** set the tone and instructions a new chat starts from.

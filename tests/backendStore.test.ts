@@ -47,7 +47,7 @@ afterEach(async () => {
 describe('assistant store', () => {
   it('scaffolds linked Markdown defaults and a usable personality, and nothing else', async () => {
     await ensureScaffold(root)
-    const dir = join(root, '.valley', 'plugins', 'data', 'assistant')
+    const dir = join(root, '.valley', 'plugins', 'data', 'nausicaa.assistant')
     expect(await fs.readFile(join(dir, 'personalities', 'default.md'), 'utf8')).toContain('schemaVersion: 1')
     expect(await fs.readFile(join(dir, 'instructions', 'global.md'), 'utf8')).toContain('includes')
     // No home note and no rules folder: the tree is documented in the plugin README and rules are instruction notes.
@@ -56,7 +56,7 @@ describe('assistant store', () => {
   it('keeps rules as drop-in notes in instructions/ and refuses a built-in note name', async () => {
     await ensureScaffold(root)
     await writeRule(root, 'tone', 'Be concise and direct.', 0)
-    const dir = join(root, '.valley', 'plugins', 'data', 'assistant')
+    const dir = join(root, '.valley', 'plugins', 'data', 'nausicaa.assistant')
     expect(await fs.readFile(join(dir, 'instructions', 'tone.md'), 'utf8')).toBe('Be concise and direct.')
     expect((await readRules(root)).map(rule => rule.name)).toEqual(['tone'])
     await expect(writeRule(root, 'global', 'Replace the global note', 1)).rejects.toThrow()
@@ -107,9 +107,9 @@ describe('assistant store', () => {
     }
     await saveChat(root, thread)
     expect(await listChats(root)).toContainEqual({ id: 'chat-1', title: 'Greeting', updatedAt: 2, preview: 'hi there' })
-    assertCommandOutput('listChats', {}, { chats: await listChats(root) })
+    assertCommandOutput('listChats', { chats: await listChats(root) })
     const read = await readChat(root, 'chat-1')
-    assertCommandOutput('readChat', {}, { thread: read })
+    assertCommandOutput('readChat', { thread: read })
     expect(read?.messages).toHaveLength(2)
     expect(read?.messages[1]).toMatchObject({ role: 'assistant', content: 'hi there' })
     await deleteChat(root, 'chat-1')
@@ -134,7 +134,7 @@ describe('assistant store', () => {
     await saveChat(root, thread)
     expect((await readChat(root, thread.id))?.messages).toEqual(thread.messages)
     // History is append-only: two messages, the corrected first one, then the follow-up.
-    const file = join(root, '.valley', 'plugins', 'data', 'assistant', 'chats', thread.id, 'events.jsonl')
+    const file = join(root, '.valley', 'plugins', 'data', 'nausicaa.assistant', 'chats', thread.id, 'events.jsonl')
     expect((await fs.readFile(file, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line)).map(event => [event.type, event.index, event.message.content])).toEqual([['message', 0, 'original'], ['message', 1, 'answer'], ['message', 0, 'corrected'], ['message', 2, 'follow-up']])
   })
 
@@ -158,13 +158,13 @@ describe('assistant store', () => {
     expect(await readCommands(root)).toEqual([])
     await saveCommands(root, [{ name: 'fieldlog', prompt: 'Summarize the habitat survey.', description: 'daily', argument: '<plot>' }], (await readCommandsSnapshot(root)).configurationRevisions)
     expect(await readCommands(root)).toEqual([{ name: 'fieldlog', prompt: 'Summarize the habitat survey.', description: 'daily', argument: '<plot>' }])
-    const onDisk = await fs.readFile(join(root, '.valley', 'plugins', 'data', 'assistant', 'commands/fieldlog.md'), 'utf8')
+    const onDisk = await fs.readFile(join(root, '.valley', 'plugins', 'data', 'nausicaa.assistant', 'commands/fieldlog.md'), 'utf8')
     // One note per command named by its file: description and arguments in the frontmatter, the prompt as the body.
     // The name is there for Assistant 2.x, which reads the same notes and refuses one without it.
     expect(onDisk).toMatch(/^---\nname: fieldlog\ndescription: daily\narguments: <plot>\nincludes: \[\]\n---\n/)
     expect(onDisk).toContain('Summarize the habitat survey.')
     // The old index note is not read; a command is its note, and removing it from the list removes the note.
-    await fs.writeFile(join(root, '.valley', 'plugins', 'data', 'assistant', 'commands.md'), '---\ncommands: [ghost]\n---\n')
+    await fs.writeFile(join(root, '.valley', 'plugins', 'data', 'nausicaa.assistant', 'commands.md'), '---\ncommands: [ghost]\n---\n')
     expect((await readCommands(root)).map(command => command.name)).toEqual(['fieldlog'])
     await saveCommands(root, [], (await readCommandsSnapshot(root)).configurationRevisions)
     expect(await readCommands(root)).toEqual([])
@@ -200,7 +200,7 @@ describe('assistant store', () => {
     })
     const [def] = await listPersonalities(root)
     expect(def.id).toBe('default')
-    expect(def.instructionsPath).toBe('.valley/plugins/data/assistant/personalities/default.md')
+    expect(def.instructionsPath).toBe('.valley/plugins/data/nausicaa.assistant/personalities/default.md')
     expect(def.routingPath).toBe(def.instructionsPath)
   })
 
@@ -246,7 +246,7 @@ it.each(['telegram', 'whatsapp'] as const)('preserves %s identity and last-chat 
 })
 
 it('lists 3,000 chats as bounded summary pages without message bodies', async () => {
-  const chats = join(root, '.valley', 'plugins', 'data', 'assistant', 'chats')
+  const chats = join(root, '.valley', 'plugins', 'data', 'nausicaa.assistant', 'chats')
   const body = 'Lichen and moss share the north face of the boulder; '.repeat(20)
   const write = async (index: number) => {
     const id = `chat-moss-${String(index).padStart(4, '0')}`, dir = join(chats, id)

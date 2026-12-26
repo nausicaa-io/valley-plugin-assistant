@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginCredentialApi } from '@valley/plugin-sdk/pluginNetwork'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
-import type { PluginBackendOperationContext, PluginBackendApi } from '@valley/plugin-sdk'
+import type { PluginBackendCommandContext, PluginBackendOperationContext, PluginBackendApi } from '@valley/plugin-sdk'
+import * as commandHandlers from '../src/backend/commandHandlers'
 import { initBackend } from '../src/backend/runtime'
 import { releaseFileAccess, readFile, writeFile, storageLocation } from '../src/backend/filesystem'
 import { readChat, saveChat } from '../src/backend/store'
@@ -14,7 +15,7 @@ import { channelManager } from '../src/backend/channels/manager'
 import { dispatchTelegram } from '../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../src/backend/channels/adapters/whatsapp'
 import { activityRequest, appendActivity } from '../src/backend/activity'
-import { importAttachment, discardAttachment, resumeAttachmentCleanup } from '../src/backend/attachments'
+import { importAttachment, discardAttachment, resumeAttachmentCleanup, unmarkChatDeleting } from '../src/backend/attachments'
 import { deleteChat, renameChat, listChats, clearChat, rebuildChatSearch } from '../src/backend/threads'
 import { projectRequest, resumeProjectCleanup, executionContext, executionFile } from '../src/backend/projects'
 import { datasetFixture } from './backendDatasetFixture'
@@ -34,6 +35,13 @@ const snapshot = (path: string) => {
   return value
 }
 const operation = (owner: PluginBackendOperationContext['api'] = api as unknown as PluginBackendApi): PluginBackendOperationContext => ({ id: crypto.randomUUID(), api: owner, cancellation: valleyCancellationOf(new AbortController()) })
+interface CommandEnvelope { input?: unknown; snapshot?: unknown; value?: unknown; execution?: Partial<PluginBackendCommandContext['execution']> }
+/** Runs a handler a declared command names, as Valley does: one registered as an operation answers the whole envelope, an export gets the input alone. */
+const commandOf = (name: string) => async (envelope: CommandEnvelope, context: PluginBackendOperationContext = operation()): Promise<unknown> => {
+  const registered = rpc.handleOperation.mock.calls.find(([method]) => method === name)?.[1]
+  if (registered) return registered(envelope, context)
+  return (commandHandlers as unknown as Record<string, commandHandlers.CommandHandler>)[name](envelope.input, { ...context, execution: { id: crypto.randomUUID(), correlationId: crypto.randomUUID(), ...envelope.execution } as PluginBackendCommandContext['execution'] })
+}
 const encoder = new TextEncoder(), decoder = new TextDecoder()
 const locate = (location: { handle: string; path: string }) => `${grants.get(location.handle)}/${location.path}`.replace(/\/$/, '')
 const credentials = { presence: vi.fn<PluginCredentialApi['presence']>(async () => 'stored'), state: vi.fn<PluginCredentialApi['state']>(async () => 'ok'), handle: vi.fn<PluginCredentialApi['handle']>(async () => 'opaque-handle'), set: vi.fn<PluginCredentialApi['set']>(), delete: vi.fn<PluginCredentialApi['delete']>() }
@@ -100,7 +108,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('starts with settings and a personality it cannot read, so the chats stay reachable, and says what is wrong', async () => {
-    const data = '.valley/plugins/data/assistant'
+    const data = '.valley/plugins/data/nausicaa.assistant'
     files.set(`${data}/settings.v2.md`, encoder.encode('---\nshowTelegram: [\n---\n'))
     files.set(`${data}/personalities/default.md`, encoder.encode('---\nid: default\nrouting: later\n---\n\nWritten by another version.'))
     files.set(`${data}/chats/moss/chat.json`, encoder.encode(JSON.stringify({ id: 'moss', title: 'Moss survey', createdAt: 1, updatedAt: 1, messageCount: 1 })))
@@ -118,7 +126,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('switches one skill on and no other when the list of switched-off skills cannot be read', async () => {
-    files.set('.valley/plugins/data/assistant/settings.v2.md', encoder.encode('---\nschemaVersion: 2\ndisabledSkills: [review, Research]\n---\n'))
+    files.set('.valley/plugins/data/nausicaa.assistant/settings.v2.md', encoder.encode('---\nschemaVersion: 2\ndisabledSkills: [review, Research]\n---\n'))
     const dispose = register(api as unknown as PluginBackendApi)
     try {
       const call = (method: string, input: unknown = {}) => (rpc.handle.mock.calls.find(([name]) => name === method)![1] as (input: unknown) => Promise<unknown>)(input)
@@ -187,19 +195,18 @@ describe('Assistant package persistence', () => {
     })
     const dispose = register(api as unknown as PluginBackendApi)
     try {
-      const command = (name: string) => rpc.handleOperation.mock.calls.find(([method]) => method === name)![1]
       const read = (name: string) => rpc.handle.mock.calls.find(([method]) => method === name)![1]
       // Ratings were removed (21 Nov): no backend method reads or writes them.
       expect(rpc.handle.mock.calls.filter(([method]) => String(method).startsWith('ratings.'))).toEqual([])
       expect(rpc.handle.mock.calls.some(([method]) => method === 'session.compactions')).toBe(true)
-      const result = Promise.resolve(command('command.session.submit')({ id: 'wire-turn', conversationId: id, text: 'Create one note' }, operation()))
+      const result = commandOf('sessionSubmitCommand')({ input: { id: 'wire-turn', conversationId: id, text: 'Create one note' } })
       await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-      expect(wire(await command('command.session.snapshot')({ conversationId: id }, operation()))).toMatchObject({ state: 'INFERRING', streamingText: 'Note created' })
+      expect(wire(await commandOf('sessionSnapshotCommand')({ input: { conversationId: id } }))).toMatchObject({ state: 'INFERRING', streamingText: 'Note created' })
       expect(wire(await read('session.snapshot')({ conversationId: id }))).toMatchObject({ state: 'INFERRING' })
       finish()
       expect(wire(await result)).toMatchObject({ state: 'IDLE', streamingText: '', thread: { messages: [{ content: 'Note created.' }] } })
       expect(observed.at(-1)).toMatchObject({ session: { state: 'IDLE' }, event: { type: 'finished' } })
-      expect(wire(await command('command.readChat')({ id }, operation()))).toMatchObject({ thread: { messages: [{ content: 'Note created.' }] } })
+      expect(wire(await commandOf('readChatCommand')({ input: { id } }))).toMatchObject({ thread: { messages: [{ content: 'Note created.' }] } })
       expect(wire(await read('ai.readChat')({ id }))).toMatchObject({ thread: { messages: [{ content: 'Note created.' }] } })
       expect(wire(await readChat('/realm', id))).toMatchObject({ id })
     } finally { finish?.(); await dispose(); run.mockRestore(); rpc.emit.mockReset() }
@@ -280,7 +287,7 @@ describe('Assistant package persistence', () => {
     expect(await search.get({ id: thread.id })).toBeNull()
   })
   it('clears the spilled full results and the compaction of the cleared messages with /clear and keeps the chat', async () => {
-    const id = 'clear-spill', outputs = `.valley/plugins/data/assistant/chats/${id}/outputs`
+    const id = 'clear-spill', outputs = `.valley/plugins/data/nausicaa.assistant/chats/${id}/outputs`
     await saveChat('/realm', { id, title: 'Rows', createdAt: 1, updatedAt: 1, messages: [{ id: 'u1', role: 'user', content: 'Count rows' }, { id: 'a1', role: 'assistant', content: '', toolCalls: [{ id: 'k1', name: 'files_read', arguments: {} }] }, { id: 't1', role: 'tool', toolCallId: 'k1', content: 'preview', spill: { file: 'k1.txt', bytes: 20000, chars: 20000 } }] })
     files.set(`${outputs}/k1.txt`, encoder.encode('row\n'.repeat(5000)))
     await chatStore().append(id, [{ type: 'compaction', compaction: { id: 'c1', stage: 'trim', messageIds: ['t1'], charsBefore: 20000, charsAfter: 5000 } }])
@@ -343,7 +350,7 @@ describe('Assistant package persistence', () => {
     await saveChat('/realm', thread)
     expect((await readChat('/realm', thread.id))?.pendingMessages).toEqual(thread.pendingMessages)
     const queued = (await readChat('/realm', thread.id))!.pendingMessages![0].attachments![0]
-    expect(queued.path).toBe('.valley/plugins/data/assistant/chats/queued-chat/attachments/moss.txt')
+    expect(queued.path).toBe('.valley/plugins/data/nausicaa.assistant/chats/queued-chat/attachments/moss.txt')
     await discardAttachment(attachment.id!, thread.id)
     expect(files.has(queued.path)).toBe(true)
   })
@@ -392,9 +399,8 @@ describe('Assistant package persistence', () => {
     const owner = { ...api, storage: { ...api.storage, move: vi.fn(api.storage.move), write: vi.fn(api.storage.write) } } as unknown as PluginBackendOperationContext['api']
     const dispose = register(api as unknown as PluginBackendApi)
     try {
-      const handler = rpc.handleOperation.mock.calls.find(([method]) => method === 'command.session.submit')![1]
       let completed = false
-      const result = Promise.resolve(handler({ id: 'owned-turn', conversationId: 'owned-submit', text: 'Hello' }, operation(owner))).then(value => { completed = true; return value })
+      const result = commandOf('sessionSubmitCommand')({ input: { id: 'owned-turn', conversationId: 'owned-submit', text: 'Hello' } }, operation(owner)).then(value => { completed = true; return value })
       await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
       expect(completed).toBe(false)
       finish(); expect(await result).toMatchObject({ state: 'IDLE', thread: { messages: [{ content: 'Owner reply' }] } })
@@ -415,17 +421,15 @@ describe('Assistant package persistence', () => {
     })
     const dispose = register(api as unknown as PluginBackendApi)
     try {
-      const send = rpc.handleOperation.mock.calls.find(([method]) => method === 'command.sendMessage')![1]
-      const reconcile = rpc.handleOperation.mock.calls.find(([method]) => method === 'command.sendMessage.reconcile')![1]
+      const send = commandOf('sendMessageCommand'), reconcile = commandOf('sendMessageReconcile')
       const envelope = { input: { id: 'owned-send', text: 'Write fern.md' }, execution: { id: 'send-execution', correlationId: 'send-correlation' } }
-      const result = Promise.resolve(send(envelope, operation()))
+      const result = send(envelope)
       await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
       expect(await reconcile(envelope, operation())).toEqual({ outcome: 'pending' })
       finish()
-      const sent = await result
-      assertCommandOutput('command.sendMessage', envelope.input, sent)
-      expect(sent).toMatchObject({ value: { id: 'owned-send', messages: [{ id: 'send-execution', role: 'user', content: 'Write fern.md' }, { role: 'assistant', content: 'Sent reply' }] } })
-      expect(await send(envelope, operation())).toMatchObject({ value: { messages: [{ id: 'send-execution' }, { content: 'Sent reply' }] } })
+      const sent = assertCommandOutput('send-message', await result)
+      expect(sent).toMatchObject({ id: 'owned-send', messages: [{ id: 'send-execution', role: 'user', content: 'Write fern.md' }, { role: 'assistant', content: 'Sent reply' }] })
+      expect(await send(envelope, operation())).toMatchObject({ messages: [{ id: 'send-execution' }, { content: 'Sent reply' }] })
       expect(run).toHaveBeenCalledOnce()
       expect(await reconcile(envelope, operation())).toMatchObject({ outcome: 'applied', value: { id: 'owned-send', messages: [{ id: 'send-execution' }, { content: 'Sent reply' }] } })
       expect(await reconcile({ ...envelope, execution: { id: 'never-sent' } }, operation())).toEqual({ outcome: 'not-applied' })
@@ -450,13 +454,13 @@ describe('Assistant package persistence', () => {
       // Started first, so the backend's own startup reads never wait on the held policy.
       await available()
       api.policy.read = (async () => { await held; return policyRead() }) as typeof policyRead
-      const send = rpc.handleOperation.mock.calls.find(([method]) => method === 'command.sendMessage')![1]
+      const send = commandOf('sendMessageCommand')
       const reads = Array.from({ length: 64 }, () => Promise.resolve(available()))
       const refused = await Promise.resolve(available()).then(() => null, (error: unknown) => error)
       expect(refused).toMatchObject({ message: 'Too many Assistant requests are pending', code: 'ASSISTANT_BUSY', outcome: 'not-applied', retryable: true, details: { pending: 64, turns: 0 } })
       expect((refused as { details: { oldestAgeMs: number } }).details.oldestAgeMs).toBeGreaterThanOrEqual(0)
       const envelope = { input: { id: 'busy-send', text: 'Still heard' }, execution: { id: 'busy-execution', correlationId: 'busy-correlation' } }
-      expect(await send(envelope, operation())).toMatchObject({ value: { id: 'busy-send', messages: [{ id: 'busy-execution', content: 'Still heard' }, { content: 'Busy reply' }] } })
+      expect(await send(envelope, operation())).toMatchObject({ id: 'busy-send', messages: [{ id: 'busy-execution', content: 'Still heard' }, { content: 'Busy reply' }] })
       expect(run).toHaveBeenCalledOnce()
       release()
       expect(await Promise.all(reads)).toHaveLength(64)
@@ -483,25 +487,25 @@ describe('Assistant package persistence', () => {
     })
     const dispose = register(api as unknown as PluginBackendApi)
     try {
-      const command = (name: string) => rpc.handleOperation.mock.calls.find(([method]) => method === name)![1]
+      const reconcile = commandOf('sendMessageReconcile')
       const cancel = async (id: string) => {
         const controller = new AbortController(), envelope = { input: { id, text: 'List streams, then write fern.md' }, execution: { id: `${id}-turn` } }
         const running = new Promise<void>(resolve => { entered = resolve })
-        const result = Promise.resolve(command('command.sendMessage')(envelope, { ...operation(), cancellation: valleyCancellationOf(controller) })).catch((error: unknown) => error)
+        const result = commandOf('sendMessageCommand')(envelope, { ...operation(), cancellation: valleyCancellationOf(controller) }).catch((error: unknown) => error)
         await running; controller.abort()
         return { envelope, error: await result }
       }
       const untouched = await cancel('cancelled-send')
       expect(untouched.error).toMatchObject({ outcome: 'not-applied' })
-      expect(await command('command.session.snapshot')({ conversationId: 'cancelled-send' }, operation())).toMatchObject({ state: 'INTERRUPTED', currentTurn: { id: 'cancelled-send-turn' } })
-      expect(await command('command.sendMessage.reconcile')(untouched.envelope, operation())).toEqual({ outcome: 'not-applied' })
+      expect(await commandOf('sessionSnapshotCommand')({ input: { conversationId: 'cancelled-send' } })).toMatchObject({ state: 'INTERRUPTED', currentTurn: { id: 'cancelled-send-turn' } })
+      expect(await reconcile(untouched.envelope)).toEqual({ outcome: 'not-applied' })
       const touched = await cancel('touched-send')
       expect(touched.error).toMatchObject({ message: expect.any(String) })
       expect((touched.error as { outcome?: string }).outcome).toBeUndefined()
-      expect(await command('command.sendMessage.reconcile')(touched.envelope, operation())).toEqual({ outcome: 'pending' })
+      expect(await reconcile(touched.envelope)).toEqual({ outcome: 'pending' })
       const discovered = await cancel('discovered-send')
       expect(discovered.error).toMatchObject({ outcome: 'not-applied' })
-      expect(await command('command.sendMessage.reconcile')(discovered.envelope, operation())).toEqual({ outcome: 'not-applied' })
+      expect(await reconcile(discovered.envelope)).toEqual({ outcome: 'not-applied' })
       expect(run).toHaveBeenCalledTimes(3)
     } finally { await dispose(); run.mockRestore() }
   })
@@ -524,9 +528,8 @@ describe('Assistant package persistence', () => {
     const owner = closing(api) as unknown as PluginBackendOperationContext['api']
     const dispose = register(api as unknown as PluginBackendApi)
     try {
-      const send = rpc.handleOperation.mock.calls.find(([method]) => method === 'command.sendMessage')![1]
       const envelope = { input: { id: 'closed-send', text: 'List streams, then write fern.md' }, execution: { id: 'closed-send-turn' } }
-      const result = Promise.resolve(send(envelope, { ...operation(owner), cancellation: valleyCancellationOf(controller) })).catch((error: unknown) => error)
+      const result = commandOf('sendMessageCommand')(envelope, { ...operation(owner), cancellation: valleyCancellationOf(controller) }).catch((error: unknown) => error)
       await running; controller.abort()
       expect(await result).toMatchObject({ outcome: 'not-applied' })
     } finally { await dispose(); run.mockRestore() }
@@ -542,8 +545,7 @@ describe('Assistant package persistence', () => {
       const ready = rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]
       await ready({})
       const background = vi.spyOn(api.storage, 'move')
-      const handler = rpc.handleOperation.mock.calls.find(([method]) => method === 'command.renameChat')![1]
-      const result = Promise.resolve(handler({ id: 'revoked-rename', title: 'Denied title' }, operation(owner)))
+      const result = commandOf('renameChatCommand')({ input: { id: 'revoked-rename', title: 'Denied title' } }, operation(owner))
       await vi.waitFor(() => expect(release).toBeTypeOf('function')); revoked = true; release()
       await expect(result).rejects.toThrow('Operation revoked')
       expect(background).not.toHaveBeenCalled()
@@ -558,10 +560,8 @@ describe('Assistant package persistence', () => {
     const dispose = register(api as unknown as PluginBackendApi)
     try {
       await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
-      const handler = (method: string) => rpc.handleOperation.mock.calls.find(([name]) => name === method)![1]
-      for (const [method, input] of [['command.renameChat', { title: 'Ghost' }], ['command.setChatPinned', { pinned: true }]] as const) {
-        for (const id of ['missing-chat', '..']) await expect(Promise.resolve(handler(method)({ id, ...input }, operation()))).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied', retryable: false })
-        await expect(Promise.resolve(handler(method)({ id: 'removed-chat', ...input }, operation()))).rejects.toMatchObject({ message: expect.stringContaining('deleted'), outcome: 'not-applied', retryable: false })
+      for (const [method, input] of [['renameChatCommand', { title: 'Ghost' }], ['setChatPinnedCommand', { pinned: true }], ['updateChatCommand', { patch: { pinned: true } }]] as const) {
+        for (const id of ['missing-chat', '..', 'removed-chat']) await expect(commandOf(method)({ input: { id, ...input } })).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied', retryable: false })
       }
       expect([...files.keys()].filter(file => file.includes('missing-chat') || file.includes('removed-chat'))).toEqual([])
     } finally { await dispose() }
@@ -592,12 +592,12 @@ describe('Assistant package persistence', () => {
     const originalOpen = vi.mocked(api.storage.open).getMockImplementation()!
     let finish!: () => void
     vi.mocked(api.storage.open).mockImplementationOnce(async input => { await new Promise<void>(resolve => { finish = resolve }); return originalOpen(input) })
-    const held = writeFile('/realm/.valley/plugins/data/assistant/old.txt', 'Old accepted text')
+    const held = writeFile('/realm/.valley/plugins/data/nausicaa.assistant/old.txt', 'Old accepted text')
     await vi.waitFor(() => expect(api.storage.open).toHaveBeenCalledOnce())
     const replacement = { storage: { open: vi.fn(), write: vi.fn(), close: vi.fn() } } as unknown as PluginBackendApi
     initBackend(replacement)
     finish(); await held
-    expect(files.get('.valley/plugins/data/assistant/old.txt')).toEqual(encoder.encode('Old accepted text'))
+    expect(files.get('.valley/plugins/data/nausicaa.assistant/old.txt')).toEqual(encoder.encode('Old accepted text'))
     expect(replacement.storage.write).not.toHaveBeenCalled()
     await releaseFileAccess(api as unknown as PluginBackendApi)
     expect(replacement.storage.close).not.toHaveBeenCalled()
@@ -609,7 +609,7 @@ describe('Assistant package persistence', () => {
 
 
   it('starts and says so once when something of Assistant 2 could not be copied', async () => {
-    const data = '.valley/plugins/data/assistant'
+    const data = '.valley/plugins/data/nausicaa.assistant'
     files.set(`${data}/settings.md`, encoder.encode('---\nschemaVersion: 1\n---\n\n# Assistant settings\n'))
     files.set(`${data}/chats/fern/settings.json`, encoder.encode('{"id":"fe'))
     const dispose = register(api as unknown as PluginBackendApi)
@@ -623,7 +623,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('says that settings of Assistant 2 were left out because these were changed here already', async () => {
-    const data = '.valley/plugins/data/assistant', own = '---\nschemaVersion: 2\nshowTelegram: false\n---\n\n# Changed here\n'
+    const data = '.valley/plugins/data/nausicaa.assistant', own = '---\nschemaVersion: 2\nshowTelegram: false\n---\n\n# Changed here\n'
     files.set(`${data}/settings.md`, encoder.encode('---\nschemaVersion: 1\n---\n\n# Assistant settings\n'))
     files.set(`${data}/settings.v2.md`, encoder.encode(own))
     const dispose = register(api as unknown as PluginBackendApi)
@@ -635,7 +635,7 @@ describe('Assistant package persistence', () => {
   })
 
   it('starts no channel while the messages Assistant 2 answered already are not known', async () => {
-    const data = '.valley/plugins/data/assistant', datasets = api.data
+    const data = '.valley/plugins/data/nausicaa.assistant', datasets = api.data
     files.set(`${data}/settings.md`, encoder.encode('---\nschemaVersion: 1\n---\n\n# Assistant settings\n'))
     const ensureStarted = vi.spyOn(channelManager, 'ensureStarted').mockResolvedValue(), hold = vi.spyOn(channelManager, 'hold')
     const start = async () => {
@@ -660,20 +660,20 @@ describe('Assistant package persistence', () => {
     try {
       const listChats = rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]
       await listChats({})
-      expect(api.storage.open).toHaveBeenCalledWith({ area: 'metadata', path: 'plugins/data/assistant', kind: 'directory', mode: 'read' })
-      expect(api.storage.open).toHaveBeenCalledWith({ area: 'metadata', path: 'plugins/data/assistant', kind: 'directory', mode: 'write' })
-      expect(vi.mocked(api.storage.open).mock.calls.every(([request]) => request.area === 'metadata' && request.path === 'plugins/data/assistant')).toBe(true)
-      expect(files.has('.valley/plugins/data/assistant/settings.v2.md')).toBe(true)
-      expect(files.has('.valley/plugins/data/assistant/state/import-2x.json')).toBe(false)
-      expect(files.has('.valley/plugins/data/assistant/instructions/global.md')).toBe(true)
+      expect(api.storage.open).toHaveBeenCalledWith({ area: 'metadata', path: 'plugins/data/nausicaa.assistant', kind: 'directory', mode: 'read' })
+      expect(api.storage.open).toHaveBeenCalledWith({ area: 'metadata', path: 'plugins/data/nausicaa.assistant', kind: 'directory', mode: 'write' })
+      expect(vi.mocked(api.storage.open).mock.calls.every(([request]) => request.area === 'metadata' && request.path === 'plugins/data/nausicaa.assistant')).toBe(true)
+      expect(files.has('.valley/plugins/data/nausicaa.assistant/settings.v2.md')).toBe(true)
+      expect(files.has('.valley/plugins/data/nausicaa.assistant/state/import-2x.json')).toBe(false)
+      expect(files.has('.valley/plugins/data/nausicaa.assistant/instructions/global.md')).toBe(true)
       // Personalities live only in personalities/<id>.md.
-      expect(files.has('.valley/plugins/data/assistant/instructions/personality.md')).toBe(false)
-      expect(files.has('.valley/plugins/data/assistant/personalities/default.md')).toBe(true)
+      expect(files.has('.valley/plugins/data/nausicaa.assistant/instructions/personality.md')).toBe(false)
+      expect(files.has('.valley/plugins/data/nausicaa.assistant/personalities/default.md')).toBe(true)
     } finally { await dispose() }
   })
 
   it('reads a saved conversation when writes are denied and writes nothing', async () => {
-    const directory = '.valley/plugins/data/assistant/chats/read-only'
+    const directory = '.valley/plugins/data/nausicaa.assistant/chats/read-only'
     files.set(`${directory}/chat.json`, encoder.encode(JSON.stringify({ id: 'read-only', title: 'Canopy', createdAt: 1, updatedAt: 2, profileId: 'profile-a' })))
     files.set(`${directory}/events.jsonl`, encoder.encode(JSON.stringify({ type: 'message', at: 1, index: 0, message: { role: 'user', content: 'Forest inventory' } }) + '\n'))
     const original = vi.mocked(api.storage.open).getMockImplementation()!
@@ -689,27 +689,27 @@ describe('Assistant package persistence', () => {
   })
 
   it('keeps saved history readable when write access is denied and upgrades only for a write', async () => {
-    const file = '/realm/.valley/plugins/data/assistant/chats/old/thread.jsonl'
-    files.set('.valley/plugins/data/assistant/chats/old/thread.jsonl', encoder.encode('saved history'))
+    const file = '/realm/.valley/plugins/data/nausicaa.assistant/chats/old/thread.jsonl'
+    files.set('.valley/plugins/data/nausicaa.assistant/chats/old/thread.jsonl', encoder.encode('saved history'))
     expect(await readFile(file)).toBe('saved history')
     expect(await readFile(file)).toBe('saved history')
     expect(api.storage.open).toHaveBeenCalledTimes(1)
-    expect(api.storage.open).toHaveBeenLastCalledWith({ area: 'metadata', path: 'plugins/data/assistant', kind: 'directory', mode: 'read' })
+    expect(api.storage.open).toHaveBeenLastCalledWith({ area: 'metadata', path: 'plugins/data/nausicaa.assistant', kind: 'directory', mode: 'read' })
 
     vi.mocked(api.storage.open).mockRejectedValueOnce(new Error('Write access denied'))
     await expect(writeFile(file, 'replacement')).rejects.toThrow('Write access denied')
     expect(await readFile(file)).toBe('saved history')
     expect(api.storage.open).toHaveBeenCalledTimes(2)
-    expect(api.storage.open).toHaveBeenLastCalledWith({ area: 'metadata', path: 'plugins/data/assistant', kind: 'directory', mode: 'write' })
+    expect(api.storage.open).toHaveBeenLastCalledWith({ area: 'metadata', path: 'plugins/data/nausicaa.assistant', kind: 'directory', mode: 'write' })
 
     await writeFile(file, 'new history')
     expect(await readFile(file)).toBe('new history')
     expect(api.storage.open).toHaveBeenCalledTimes(3)
-    expect(api.storage.open).toHaveBeenLastCalledWith({ area: 'metadata', path: 'plugins/data/assistant', kind: 'directory', mode: 'write' })
+    expect(api.storage.open).toHaveBeenLastCalledWith({ area: 'metadata', path: 'plugins/data/nausicaa.assistant', kind: 'directory', mode: 'write' })
   })
 
   it('reads saved chats and appends only new messages to the same history file', async () => {
-    const directory = '.valley/plugins/data/assistant/chats/old'
+    const directory = '.valley/plugins/data/nausicaa.assistant/chats/old'
     files.set(`${directory}/chat.json`, encoder.encode(JSON.stringify({ id: 'old', title: 'Blüten', createdAt: 1, updatedAt: 2 })))
     const initial = JSON.stringify({ type: 'message', at: 1, index: 0, message: { role: 'user', content: 'Grüsse ä ö ü ß' } }) + '\n'
     files.set(`${directory}/events.jsonl`, encoder.encode(initial))
@@ -724,11 +724,11 @@ describe('Assistant package persistence', () => {
   })
   it('preserves Unicode across text chunks and arbitrary binary attachment bytes', async () => {
     const text = 'a'.repeat(256 * 1024 - 1) + '🪷 ä ö ü ß'
-    await writeFile('/realm/.valley/plugins/data/assistant/large.txt', text)
-    expect(await readFile('/realm/.valley/plugins/data/assistant/large.txt')).toBe(text)
+    await writeFile('/realm/.valley/plugins/data/nausicaa.assistant/large.txt', text)
+    expect(await readFile('/realm/.valley/plugins/data/nausicaa.assistant/large.txt')).toBe(text)
     const binary = Uint8Array.from([0, 255, 128, 42])
-    await writeFile('/realm/.valley/plugins/data/assistant/attachment.bin', binary)
-    expect(files.get('.valley/plugins/data/assistant/attachment.bin')).toEqual(binary)
+    await writeFile('/realm/.valley/plugins/data/nausicaa.assistant/attachment.bin', binary)
+    expect(files.get('.valley/plugins/data/nausicaa.assistant/attachment.bin')).toEqual(binary)
     await expect(storageLocation('/realm/unapproved/secret')).rejects.toThrow('no storage binding')
   })
   it('keeps channel credentials in device-local broker storage and returns only opaque handles', async () => {
@@ -755,7 +755,7 @@ describe('Assistant package persistence', () => {
     const thread = (id: string, ids: string[]) => ({ id, title: id, createdAt: 1, updatedAt: 1, messages: [{ role: 'user' as const, content: 'See attachments', attachmentIds: ids }] })
     await saveChat('/realm', thread('first', [own.id!, inbox.id!]))
     await saveChat('/realm', thread('second', [other.id!]))
-    expect([own.path, inbox.path]).toEqual(['.valley/plugins/data/assistant/chats/first/attachments/own.png', 'My inbox/first/inbox.txt'])
+    expect([own.path, inbox.path]).toEqual(['.valley/plugins/data/nausicaa.assistant/chats/first/attachments/own.png', 'My inbox/first/inbox.txt'])
     // An attachment belongs to one chat: another chat cannot take it over.
     await expect(saveChat('/realm', thread('third', [own.id!]))).rejects.toThrow('Attachment is unavailable')
     files.set('project/generated.ts', encoder.encode('project source'))
@@ -782,13 +782,13 @@ describe('Assistant package persistence', () => {
       await sink.writeSchemas!([{ id: 'schema', conversationId: chat, name: 'files_read', description: 'Read', parameters: {} } as never])
       await channelStore().put('telegram', 'receipt', { id: `inbound:telegram:${chat}`, conversationId: chat, channelId: 'telegram', chatRef: chat, receivedAt: Date.now() })
       await channelStore().put('telegram', 'delivery', { id: `reply:${chat}:a1`, conversationId: chat, destination: { kind: 'telegram', conversationId: chat, channelId: 'telegram', chatRef: chat }, content: { type: 'text', text: 'Forty plots.' }, state: 'ACCEPTED', providerMessageIds: ['p1'] } as never)
-      files.set(`.valley/plugins/data/assistant/chats/${chat}/plans/r1/plan.md`, encoder.encode('# Plan'))
+      files.set(`.valley/plugins/data/nausicaa.assistant/chats/${chat}/plans/r1/plan.md`, encoder.encode('# Plan'))
     }
     const traces = (chat: string) => [...files.keys()].filter(file => file.includes(chat) || decoder.decode(files.get(file)).includes(chat))
     expect(traces(id).map(file => file.replace(/[0-9a-f]{64}/, '<ref>'))).toEqual(expect.arrayContaining([
-      `.valley/plugins/data/assistant/chats/${id}/chat.json`, `.valley/plugins/data/assistant/chats/${id}/events.jsonl`, `.valley/plugins/data/assistant/chats/${id}/run.json`,
-      `.valley/plugins/data/assistant/chats/${id}/trajectory.jsonl`, `.valley/plugins/data/assistant/chats/${id}/tool-schemas.json`, `.valley/plugins/data/assistant/chats/${id}/attachments/plot.png`,
-      `.valley/plugins/data/assistant/chats/${id}/outputs/<ref>.txt`, `Inbox/${id}/inbox.txt`, '.valley/plugins/data/assistant/channels/telegram/inbound.jsonl', '.valley/plugins/data/assistant/channels/telegram/outbound.jsonl', `.valley/plugins/data/assistant/chats/${id}/plans/r1/plan.md`]))
+      `.valley/plugins/data/nausicaa.assistant/chats/${id}/chat.json`, `.valley/plugins/data/nausicaa.assistant/chats/${id}/events.jsonl`, `.valley/plugins/data/nausicaa.assistant/chats/${id}/run.json`,
+      `.valley/plugins/data/nausicaa.assistant/chats/${id}/trajectory.jsonl`, `.valley/plugins/data/nausicaa.assistant/chats/${id}/tool-schemas.json`, `.valley/plugins/data/nausicaa.assistant/chats/${id}/attachments/plot.png`,
+      `.valley/plugins/data/nausicaa.assistant/chats/${id}/outputs/<ref>.txt`, `Inbox/${id}/inbox.txt`, '.valley/plugins/data/nausicaa.assistant/channels/telegram/inbound.jsonl', '.valley/plugins/data/nausicaa.assistant/channels/telegram/outbound.jsonl', `.valley/plugins/data/nausicaa.assistant/chats/${id}/plans/r1/plan.md`]))
     expect(await api.data.dataset('chat_search').get({ id })).not.toBeNull()
     await deleteChat('/realm', id)
     expect(traces(id)).toEqual([])
@@ -815,7 +815,7 @@ describe('Assistant package persistence', () => {
     await resumeAttachmentCleanup()
   })
   it('leaves the chat folders of an older Assistant alone at start and drops only its own old draft', async () => {
-    const base = '.valley/plugins/data/assistant'
+    const base = '.valley/plugins/data/nausicaa.assistant'
     const older = new Map([[`${base}/chats/older/settings.json`, JSON.stringify({ id: 'older', title: 'Moss survey', createdAt: 1, updatedAt: 1 })], [`${base}/chats/older/thread.jsonl`, `${JSON.stringify({ role: 'user', content: 'Count the moss' })}\n`], [`${base}/channels/telegram-moss/-100200/settings.json`, JSON.stringify({ id: 'tg-telegram-moss--100200', title: 'Moss group', createdAt: 1, updatedAt: 1 })]])
     for (const [file, text] of older) files.set(file, encoder.encode(text))
     // Every file of this fixture was written in 1970, so both folders are older than a day.
@@ -841,7 +841,7 @@ describe('Assistant package persistence', () => {
   })
   it('discards an unsent upload without deleting an attachment a message of its chat uses', async () => {
     const draft = await importAttachment({ fileName: 'draft.txt', kind: 'file', bytes: encoder.encode('draft') })
-    expect(draft.path).toMatch(/^\.valley\/plugins\/data\/assistant\/state\/unclaimed\/[0-9a-f-]{36}\/draft\.txt$/)
+    expect(draft.path).toMatch(/^\.valley\/plugins\/data\/nausicaa\.assistant\/state\/unclaimed\/[0-9a-f-]{36}\/draft\.txt$/)
     await discardAttachment(draft.id!, undefined)
     expect([...files.keys()].filter(file => file.includes('/unclaimed/'))).toEqual([])
     const unsent = await importAttachment({ fileName: 'unsent.txt', kind: 'file', bytes: encoder.encode('unsent'), chatId: 'saved' })
@@ -849,12 +849,12 @@ describe('Assistant package persistence', () => {
     await saveChat('/realm', { id: 'saved', title: 'saved', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: '', attachmentIds: [saved.id!] }] })
     await discardAttachment(saved.id!, 'saved')
     await discardAttachment(unsent.id!, 'saved')
-    expect(files.has('.valley/plugins/data/assistant/chats/saved/attachments/saved.txt')).toBe(true)
-    expect(files.has('.valley/plugins/data/assistant/chats/saved/attachments/unsent.txt')).toBe(false)
+    expect(files.has('.valley/plugins/data/nausicaa.assistant/chats/saved/attachments/saved.txt')).toBe(true)
+    expect(files.has('.valley/plugins/data/nausicaa.assistant/chats/saved/attachments/unsent.txt')).toBe(false)
   })
 
   it('keeps the attachments of each conversation in its own folder and removes that folder with the conversation', async () => {
-    const root = '.valley/plugins/data/assistant/chats/fern/attachments'
+    const root = '.valley/plugins/data/nausicaa.assistant/chats/fern/attachments'
     const first = await importAttachment({ fileName: '../Fern notes.txt', kind: 'file', bytes: encoder.encode('fronds'), chatId: 'fern' })
     const second = await importAttachment({ fileName: 'Fern notes.txt', kind: 'file', bytes: encoder.encode('fronds'), chatId: 'fern' })
     expect(first.path).toBe(`${root}/Fern notes.txt`)
@@ -935,7 +935,7 @@ describe('Assistant package persistence', () => {
     await saveChat('/realm', thread)
     expect((await readChat('/realm', thread.id))?.projectId).toBeUndefined()
     expect((await readChat('/realm', thread.id))?.messages).toEqual(thread.messages)
-    expect(files.has('.valley/plugins/data/assistant/chats/project-chat/attachments/flower.txt')).toBe(true)
+    expect(files.has('.valley/plugins/data/nausicaa.assistant/chats/project-chat/attachments/flower.txt')).toBe(true)
     // The project was its note; nothing of it remains.
     expect([...files.keys()].filter(file => file.includes('/projects/'))).toEqual([])
     expect((await chatStore().log(thread.id)).attachments.size).toBe(1)
@@ -943,8 +943,7 @@ describe('Assistant package persistence', () => {
 
   it('answers command deleteChat and clearChat with an undo receipt that rewrites the exact chat bytes and drops the deletion records', async () => {
     const dispose = register(api as unknown as PluginBackendApi)
-    const operationOf = (method: string) => rpc.handleOperation.mock.calls.find(([name]) => name === method)![1]
-    const envelope = (id: string, expectedRevision?: unknown) => ({ input: { id }, execution: { id: crypto.randomUUID(), correlationId: crypto.randomUUID(), expectedRevision } })
+    const envelope = (id: string) => ({ input: { id } })
     const chatFiles = (id: string) => new Map([...files].filter(([file]) => file.includes(`/chats/${id}/`)).map(([file, bytes]) => [file, Buffer.from(bytes).toString('base64')]))
     const rows = async (id: string) => ({ search: await api.data.dataset('chat_search').get({ id }) })
     try {
@@ -956,22 +955,24 @@ describe('Assistant package persistence', () => {
         const before = chatFiles(id), baseline = await rows(id)
         // A saved chat is its chat.json and its history: no per-chat settings note or last-valid copies.
         expect([...before.keys()].map(file => file.split('/').pop()).sort()).toEqual(['chat.json', 'events.jsonl'])
-        const result = await Promise.resolve(operationOf(`command.${name}`)(envelope(id), operation())) as { value: unknown; undo: { snapshot: unknown; expectedRevision: string; affectedEntities: string[] } }
+        const result = await commandOf(`${name}Command`)(envelope(id)) as { value: unknown; undo: { snapshot: unknown; expectedRevision: string; affectedEntities: string[] } }
         expect(result.value).toBeNull()
         expect(result.undo.affectedEntities).toEqual([id])
         expect(chatFiles(id)).not.toEqual(before)
-        expect(await operationOf('command.chat.revision')(envelope(id), operation())).toBe(result.undo.expectedRevision)
-        expect(await operationOf('command.chat.undo')({ snapshot: result.undo.snapshot, execution: { id: crypto.randomUUID(), correlationId: crypto.randomUUID(), expectedRevision: result.undo.expectedRevision } }, operation())).toBeNull()
+        expect(await commandOf('chatRevision')(envelope(id))).toBe(result.undo.expectedRevision)
+        expect(rpc.emit).toHaveBeenCalledWith('conversations.edited', { id, operation: name === 'deleteChat' ? 'deleted' : 'cleared' })
+        expect(await commandOf('chatUndo')({ snapshot: result.undo.snapshot, execution: { expectedRevision: result.undo.expectedRevision } })).toBeNull()
+        expect(rpc.emit).toHaveBeenCalledWith('conversations.edited', { id, operation: 'restored' })
         expect(chatFiles(id)).toEqual(before)
         expect(await rows(id)).toEqual(baseline)
         expect(await readChat('/realm', id)).toMatchObject({ id, messages: [{ content: 'Moss\r\nfern' }, { content: 'Canopy äöü' }] })
-        const again = await Promise.resolve(operationOf(`command.${name}`)(envelope(id), operation())) as typeof result
+        const again = await commandOf(`${name}Command`)(envelope(id)) as typeof result
         await saveChat('/realm', { id: `${id}-other`, title: 'Other', createdAt: 1, updatedAt: 1, messages: [] })
         if (name === 'clearChat') await renameChat('/realm', id, 'Newer title')
         // Another writer saved a newer chat in the same folder after the deletion.
-        else files.set(`.valley/plugins/data/assistant/chats/${id}/chat.json`, encoder.encode(JSON.stringify({ id, title: 'Recreated', createdAt: 5, updatedAt: 5 })))
+        else files.set(`.valley/plugins/data/nausicaa.assistant/chats/${id}/chat.json`, encoder.encode(JSON.stringify({ id, title: 'Recreated', createdAt: 5, updatedAt: 5 })))
         const newer = chatFiles(id)
-        await expect(Promise.resolve(operationOf('command.chat.undo')({ snapshot: again.undo.snapshot, execution: { expectedRevision: again.undo.expectedRevision } }, operation()))).rejects.toMatchObject({ code: 'UNDO_CONFLICT_STALE_TARGET', outcome: 'not-applied' })
+        await expect(commandOf('chatUndo')({ snapshot: again.undo.snapshot, execution: { expectedRevision: again.undo.expectedRevision } })).rejects.toMatchObject({ code: 'UNDO_CONFLICT_STALE_TARGET', outcome: 'not-applied' })
         expect(chatFiles(id)).toEqual(newer)
       }
     } finally { await dispose() }
@@ -979,15 +980,13 @@ describe('Assistant package persistence', () => {
 
   it('offers no chat receipt for attachments, missing chats or a forged snapshot and keeps the private ai rpc unchanged', async () => {
     const dispose = register(api as unknown as PluginBackendApi)
-    const operationOf = (method: string) => rpc.handleOperation.mock.calls.find(([name]) => name === method)![1]
-    const envelope = (id: string) => ({ input: { id }, execution: { id: crypto.randomUUID(), correlationId: crypto.randomUUID() } })
     try {
       await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
       const file = await importAttachment({ fileName: 'moss.txt', kind: 'file', bytes: encoder.encode('moss'), chatId: 'with-attachment' })
       await saveChat('/realm', { id: 'with-attachment', title: 'Fern', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Moss', attachmentIds: [file.id!] }] })
-      expect(await operationOf('command.clearChat')(envelope('with-attachment'), operation())).toEqual({ value: null })
-      expect(await operationOf('command.deleteChat')(envelope('missing-chat'), operation())).toEqual({ value: null })
-      await expect(Promise.resolve(operationOf('command.chat.undo')({ snapshot: { id: '..', entries: [{ path: '../escape', kind: 'file', base64: '' }] }, execution: { expectedRevision: 'x' } }, operation()))).rejects.toThrow()
+      expect(await commandOf('clearChatCommand')({ input: { id: 'with-attachment' } })).toEqual({ value: null })
+      expect(await commandOf('deleteChatCommand')({ input: { id: 'missing-chat' } })).toEqual({ value: null })
+      await expect(commandOf('chatUndo')({ snapshot: { id: '..', entries: [{ path: '../escape', kind: 'file', base64: '' }] }, execution: { expectedRevision: 'x' } })).rejects.toThrow()
       expect([...files.keys()].some(file => file.includes('escape'))).toBe(false)
       for (const name of ['deleteChat', 'clearChat']) {
         const id = `rpc-${name}`
@@ -999,6 +998,151 @@ describe('Assistant package persistence', () => {
     } finally { await dispose() }
   })
 
+  describe('declared commands without a window', () => {
+    type Receipt = { value: Record<string, unknown> | null; undo: { snapshot: unknown; expectedRevision: string; affectedEntities: string[] } }
+    let dispose: () => unknown
+    beforeEach(async () => {
+      dispose = register(api as unknown as PluginBackendApi)
+      await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
+    })
+    afterEach(async () => { await dispose() })
+    // Several tests use this conversation, and a deleted one is refused for the life of the backend.
+    const saved = (id: string) => (unmarkChatDeleting(id), saveChat)('/realm', { id, title: 'Fern', createdAt: 1, updatedAt: 1, pinned: true, model: { provider: 'forest', model: 'canopy' }, messages: [{ role: 'user', content: 'Moss' }] })
+
+    it('registers no name for the interface that a declared handler has, or Valley refuses the whole backend', () => {
+      const names = Object.keys(commandHandlers), requests = rpc.handle.mock.calls.map(([method]) => String(method))
+      expect(requests.filter(method => names.includes(method))).toEqual([])
+      for (const [method] of rpc.handleOperation.mock.calls) if (/Command$/.test(String(method))) expect(names).toContain(method)
+    })
+
+    it('answers "not running" after the backend was stopped', async () => {
+      await dispose()
+      await expect(commandHandlers.listChatsCommand({}, { ...operation(), execution: {} as PluginBackendCommandContext['execution'] })).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE', outcome: 'not-applied' })
+    })
+
+    it('creates a conversation, lists and reads it and tells the interface', async () => {
+      const created = assertCommandOutput('create-chat', await commandOf('createChatCommand')({ input: { title: ' Canopy survey ' } })) as { id: string }
+      expect(created).toMatchObject({ title: 'Canopy survey', messages: [] })
+      expect(rpc.emit).toHaveBeenCalledWith('conversations.edited', { id: created.id, operation: 'created' })
+      await saved('fern')
+      expect(assertCommandOutput('listChats', await commandOf('listChatsCommand')({ input: {} }))).toMatchObject({ chats: [{ id: 'fern' }] })
+      expect(assertCommandOutput('readChat', await commandOf('readChatCommand')({ input: { id: created.id } }))).toMatchObject({ thread: { title: 'Canopy survey' } })
+      await expect(commandOf('createChatCommand')({ input: { title: '  ' } })).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
+    })
+
+    it('changes only what update-chat and update-properties name, and their undo gives exactly that back', async () => {
+      const subject = { pluginId: 'nausicaa.assistant', surface: 'main_workspace', view: {}, item: { id: 'fern', title: 'Fern', state: {} } }
+      for (const [command, handler, input] of [
+        ['update-chat', 'updateChatCommand', { id: 'fern', patch: { pinned: false, model: null, title: 'Moss' } }],
+        ['update-properties', 'updatePropertiesCommand', { subject, values: { pinned: false, model: null, title: 'Moss' } }],
+        ['renameChat', 'renameChatCommand', { id: 'fern', title: 'Moss' }],
+        ['setChatPinned', 'setChatPinnedCommand', { id: 'fern', pinned: false }]
+      ] as const) {
+        await deleteChat('/realm', 'fern'); await saved('fern')
+        const before = await commandOf('chatPropertiesRevision')({ input })
+        expect(before).toMatch(/^[a-f0-9]{64}$/)
+        const receipt = await commandOf(handler)({ input }) as Receipt
+        assertCommandOutput(command, receipt.value)
+        expect(receipt.undo.affectedEntities).toEqual(['fern'])
+        expect(await commandOf('chatPropertiesRevision')({ input })).toBe(receipt.undo.expectedRevision)
+        expect(receipt.undo.expectedRevision).not.toBe(before)
+        const changed = await readChat('/realm', 'fern')
+        expect(changed).toMatchObject({ title: command === 'setChatPinned' ? 'Fern' : 'Moss', messages: [{ content: 'Moss' }] })
+        expect(await commandOf('chatPropertiesUndo')({ snapshot: receipt.undo.snapshot, execution: { expectedRevision: receipt.undo.expectedRevision } })).toBeNull()
+        expect(await readChat('/realm', 'fern')).toMatchObject({ title: 'Fern', pinned: true, model: { provider: 'forest', model: 'canopy' }, messages: [{ content: 'Moss' }] })
+        // A second undo, or one after somebody changed the conversation again, is refused.
+        await expect(commandOf('chatPropertiesUndo')({ snapshot: receipt.undo.snapshot, execution: { expectedRevision: receipt.undo.expectedRevision } })).rejects.toMatchObject({ outcome: 'not-applied' })
+      }
+      expect(await commandOf('chatPropertiesRevision')({ input: { id: 'missing' } })).toBeNull()
+    })
+
+    it('refuses policy fields, a foreign panel and an unknown conversation without writing', async () => {
+      await saved('fern')
+      const before = decoder.decode(files.get('.valley/plugins/data/nausicaa.assistant/chats/fern/chat.json'))
+      const subject = { pluginId: 'nausicaa.assistant', item: { id: 'fern' } }
+      for (const values of [{ guard: { defaultWrite: { decision: 'allow' } } }, { dangerousMode: { enabled: true } }, { approvalToken: 'injected' }, {}]) {
+        await expect(commandOf('updatePropertiesCommand')({ input: { subject, values } })).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
+        await expect(commandOf('updateChatCommand')({ input: { id: 'fern', patch: values } })).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
+      }
+      await expect(commandOf('updatePropertiesCommand')({ input: { subject: { ...subject, pluginId: 'mail' }, values: { pinned: true } } })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+      for (const name of ['stopChatCommand', 'sendMessageCommand']) await expect(commandOf(name)({ input: { id: 'missing', ...(name === 'sendMessageCommand' ? { text: 'Hello' } : {}) } })).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
+      expect(decoder.decode(files.get('.valley/plugins/data/nausicaa.assistant/chats/fern/chat.json'))).toBe(before)
+    })
+
+    it('says whether a stop really landed and keeps a running conversation unchanged', async () => {
+      await saved('fern')
+      expect(assertCommandOutput('stop-chat', await commandOf('stopChatCommand')({ input: { id: 'fern' } }))).toEqual({ id: 'fern', stopped: true })
+      let entered!: () => void
+      const running = new Promise<void>(resolve => { entered = resolve })
+      const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, _turn, controls) => {
+        entered()
+        await new Promise<void>((_resolve, reject) => controls.signal.addEventListener('abort', () => reject(new Error('Execution interrupted')), { once: true }))
+      })
+      try {
+        const sent = commandOf('sendMessageCommand')({ input: { id: 'fern', text: 'List ferns' } }).catch((error: unknown) => error)
+        await running
+        await expect(commandOf('updateChatCommand')({ input: { id: 'fern', patch: { pinned: false } } })).rejects.toMatchObject({ code: 'CONVERSATION_BUSY', outcome: 'not-applied' })
+        expect(await commandOf('stopChatCommand')({ input: { id: 'fern' } })).toEqual({ id: 'fern', stopped: true })
+        expect(await sent).toBeInstanceOf(Error)
+        expect(await readChat('/realm', 'fern')).toMatchObject({ pinned: true })
+      } finally { run.mockRestore() }
+    })
+
+    it('keeps a pin set between two turns of the same conversation', async () => {
+      await saved('fern')
+      const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, turn, controls) => {
+        await controls.message({ id: turn!.id, role: 'user', content: turn!.text })
+        await controls.message({ role: 'assistant', content: 'Listed.' })
+      })
+      try {
+        await commandOf('sendMessageCommand')({ input: { id: 'fern', text: 'List ferns' } })
+        await commandOf('updateChatCommand')({ input: { id: 'fern', patch: { pinned: false, title: 'Fern list' } } })
+        await commandOf('sendMessageCommand')({ input: { id: 'fern', text: 'List mosses' } })
+        const after = await readChat('/realm', 'fern')
+        expect(after?.pinned ?? false).toBe(false)
+        expect(after?.title).toBe('Fern list')
+      } finally { run.mockRestore() }
+    })
+
+    it('answers one question with a model and no tools, history or saved conversation', async () => {
+      const complete = vi.fn(async (request: { messages: Array<{ role: string }>; tools?: unknown }) => ({ text: request.messages.at(-1)!.role === 'user' ? 'Three layers.' : '' }))
+      const owner = { ...api, ai: { ...api.ai, complete } } as unknown as PluginBackendOperationContext['api']
+      const before = [...files.keys()].filter(file => file.includes('/chats/'))
+      const answer = assertCommandOutput('ask', await commandOf('askCommand')({ input: { question: 'How many layers?' } }, operation(owner)))
+      expect(answer).toBe('Three layers.')
+      expect(complete.mock.calls[0][0].tools ?? []).toEqual([])
+      expect(await commandOf('askText')({ value: answer })).toBe('Three layers.')
+      expect([...files.keys()].filter(file => file.includes('/chats/'))).toEqual(before)
+      await expect(commandOf('askCommand')({ input: { question: ' ' } }, operation(owner))).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    })
+
+    it('reads the providers again and says how many are set up', async () => {
+      const result = assertCommandOutput('providers-reload', await commandOf('providersReloadCommand')({ input: {} }))
+      expect(await commandOf('providersReloadText')({ value: result })).toMatch(/0/)
+      expect(await commandOf('providersReloadText')({ value: { providers: [{ configured: true }, { configured: false }] } })).toMatch(/1/)
+    })
+
+    it('answers each revision the write that follows compares, and null for what is not there', async () => {
+      const revision = (name: string, input: unknown = {}) => commandOf(name)({ input })
+      const settings = await commandOf('configurationReadCommand')({ input: {} }) as { revision: number }
+      expect(await revision('configurationSettingsRevision')).toBe(settings.revision)
+      const patched = assertCommandOutput('configuration.patch', await commandOf('configurationPatchCommand')({ input: { expectedRevision: settings.revision, patch: { showTimestamps: false } } })) as { revision: number }
+      expect(await revision('configurationSettingsRevision')).toBe(patched.revision)
+      await expect(commandOf('configurationPatchCommand')({ input: { expectedRevision: settings.revision, patch: { showTimestamps: true } } })).rejects.toMatchObject({ code: 'REVISION_CONFLICT', outcome: 'not-applied' })
+      for (const name of ['configurationCommandsRevision', 'configurationChannelsRevision']) expect(await revision(name)).toMatch(/^[a-f0-9]{64}$/)
+      expect(await revision('configurationConversationRevision', { id: 'missing' })).toBeNull()
+      expect(await revision('configurationProjectRevision', { id: 'missing' })).toBeNull()
+      expect(await revision('sessionQueueRevision', { conversationId: 'missing' })).toBeNull()
+      await saved('fern')
+      const queue = await revision('sessionQueueRevision', { conversationId: 'fern' }), plan = await revision('sessionPlanRevision', { conversationId: 'fern' })
+      await commandOf('sessionPlanCommand')({ input: { conversationId: 'fern' } })
+      expect(await revision('sessionPlanRevision', { conversationId: 'fern' })).not.toBe(plan)
+      expect(await revision('sessionQueueRevision', { conversationId: 'fern' })).toBe(queue)
+      const rule = await revision('configurationRuleRevision', { name: 'review' })
+      await commandOf('configurationRuleSetCommand')({ input: { name: 'review', content: 'Verify results.', expectedRevision: 0 } })
+      expect(await revision('configurationRuleRevision', { name: 'review' })).not.toBe(rule)
+    })
+  })
 })
 
 

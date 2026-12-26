@@ -298,14 +298,14 @@ describe('renderer and backend unload ownership', () => {
     expect(backend.model).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['clear-chat', 'delete-chat'] as const)('does not resurrect journalled work after explicit %s and restart', async operation => {
+  it.each(['clearChat', 'deleteChat'] as const)('does not resurrect journalled work after explicit %s and restart', async operation => {
     const backend = fixture()
     backend.model.mockImplementation(async (_session, _turn, controls) => { await controls.message({ role: 'assistant', content: 'Discarded moss answer' }) })
     const { store, dispose } = await start(backend)
     await store.send('Discard this conversation')
     const id = store.getSnapshot().active!.id
     await until(() => backend.coordinator.snapshot(id)?.state === 'IDLE')
-    expect(await backend.api.commands.executeOwn(operation, { id })).toMatchObject({ ok: true })
+    expect(await backend.api.assistant[operation](id)).toMatchObject({ ok: true })
     await backend.runBeforeUnload(); await dispose(); await backend.coordinator.close(); await backend.restore()
     expect(backend.coordinator.snapshot(id)).toBeNull()
     expect(backend.chatThreads.has(id)).toBe(false)

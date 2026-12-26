@@ -3,8 +3,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { afterEach, expect, it, vi } from 'vitest'
 import type { MainWorkspaceViewProps } from '@valley/plugin-sdk'
 import { createMockValleyApi } from './mock'
-import config from '../config.json'
-import { register } from '../src/index'
+import { PageView, register } from '../src/index'
 import { getStore } from '../src/store'
 
 let dispose: (() => unknown) | undefined
@@ -15,13 +14,13 @@ const connections = [{ id: 'research', provider: 'openai', label: 'Research', pr
 
 async function mount() {
   const guard = { defaultWrite: { decision: 'confirm', allowPreApproval: false }, tools: {}, commands: {}, files: { visitMode: 'allow-all-except-blocked', defaultRead: { decision: 'allow' }, defaultWrite: { decision: 'confirm', allowPreApproval: false }, allowedToVisit: ['**/*'], allowedToWrite: ['**/*.md'], blocked: [], readOverrides: {}, writeOverrides: {} }, dangerousMode: { enabled: false, scope: 'off' }, pluginPresets: {} }
-  const mock = createMockValleyApi({ manifest: { id: 'assistant' }, aiConnections: connections as never, aiConfig: { instructions: '', rules: [], routing: { auto: false, default: { provider: 'openai', model: 'fern-large' }, rules: [] }, guard, providers: [], connections } as never })
+  const mock = createMockValleyApi({ aiConnections: connections as never, aiConfig: { instructions: '', rules: [], routing: { auto: false, default: { provider: 'openai', model: 'fern-large' }, rules: [] }, guard, providers: [], connections } as never })
   mock.chatThreads.set('meadow', { id: 'meadow', title: 'Meadow notes', createdAt: 1, updatedAt: 1, messages: [{ id: 'u1', role: 'user', content: 'List the meadow grasses', ts: 1 }, { id: 'a1', role: 'assistant', content: 'Meadow grasses listed.', ts: 2 }] })
   const original = mock.api.backend.call
   const call = vi.fn(async (method: string, payload: unknown) => {
     if (method === 'commands.menu') return menu
     if (method === 'session.compact') return { outcome: 'nothing' }
-    if (method === 'chat.export') return { path: '.valley/plugins/data/assistant/chats/meadow/attachments/Meadow notes.md' }
+    if (method === 'chat.export') return { path: '.valley/plugins/data/nausicaa.assistant/chats/meadow/attachments/Meadow notes.md' }
     if (method === 'fences.update') return { changed: true }
     return original(method, payload)
   })
@@ -30,7 +29,7 @@ async function mount() {
   const store = getStore(mock.api)
   await store.whenReady
   await store.openChat('meadow')
-  const Page = new Map(vi.mocked(mock.api.registerView).mock.calls).get(config.uiSlots.main_workspace) as React.ComponentType<MainWorkspaceViewProps>
+  const Page = PageView as React.ComponentType<MainWorkspaceViewProps>
   const view = render(<Page navigation={{ setController: vi.fn() }} />)
   const input = await view.findByRole('textbox', { name: 'Message Assistant' }) as HTMLTextAreaElement
   const type = (text: string) => fireEvent.change(input, { target: { value: text } })
@@ -142,7 +141,7 @@ it('refuses state changes while the chat runs, and exports, copies and renames t
   type('/rename Grass survey'); fireEvent.keyDown(input, { key: 'Enter' })
   await waitFor(() => expect(store.getSnapshot().active?.title).toBe('Grass survey'))
   type('/export'); fireEvent.keyDown(input, { key: 'Enter' })
-  await waitFor(() => expect(mock.api.workspace.openFile).toHaveBeenCalledWith('.valley/plugins/data/assistant/chats/meadow/attachments/Meadow notes.md'))
+  await waitFor(() => expect(mock.api.workspace.openFile).toHaveBeenCalledWith('.valley/plugins/data/nausicaa.assistant/chats/meadow/attachments/Meadow notes.md'))
   const exec = vi.fn(() => true)
   Object.defineProperty(document, 'execCommand', { configurable: true, value: exec })
   type('/copy'); fireEvent.keyDown(input, { key: 'Enter' })

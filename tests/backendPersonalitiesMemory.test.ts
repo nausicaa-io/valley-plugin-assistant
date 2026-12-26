@@ -28,7 +28,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
-const chorus = (...p: string[]): string => join(root, '.valley', 'plugins', 'data', 'assistant', ...p)
+const chorus = (...p: string[]): string => join(root, '.valley', 'plugins', 'data', 'nausicaa.assistant', ...p)
 const exists = (p: string): Promise<boolean> => fs.access(p).then(() => true, () => false)
 
 describe('personalities', () => {
@@ -36,7 +36,7 @@ describe('personalities', () => {
     const cfg = await readConfig(root)
     expect(cfg.instructions).toContain('Default personality')
     expect(await exists(chorus('personalities', 'default.md'))).toBe(true)
-    expect(await listPersonalities(root)).toEqual([expect.objectContaining({ id: 'default', instructionsPath: '.valley/plugins/data/assistant/personalities/default.md' })])
+    expect(await listPersonalities(root)).toEqual([expect.objectContaining({ id: 'default', instructionsPath: '.valley/plugins/data/nausicaa.assistant/personalities/default.md' })])
   })
 
   it('readConfig reads instructions/routing from the default personality', async () => {

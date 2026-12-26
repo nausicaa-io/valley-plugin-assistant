@@ -1,15 +1,16 @@
 import { createWorkflowAdapter } from './workflow'
 import * as fs from './filesystem'
-import { effectiveSettings, readSettingsDocument, saveSettings, settingsPatchSchema } from './configuration/settings'
+import { effectiveSettings, readSettingsDocument, saveSettings } from './configuration/settings'
 import { AssistantRuntime } from './engine/service'
+import { assistantCommands } from './commands'
+import { bindCommandHandlers } from './commandHandlers'
 import { configurationHandlers } from './configuration'
-import { configurationDomainHandlers, configurationDomainSchemas } from './configuration/domainCommands'
 import { ensureScaffold, readConfig, readCommands } from './store'
 import { listSkills, skillEntry, userSkillsNote } from './skills'
 import { installedPlugins, updateFences } from './fences'
 import { conversationMarkdown, exportFileName, transcriptMessages } from '../commands/transcript'
 import { configurationPath, relativeAssistantNote } from './configuration/markdown'
-import { rebuildChatSearch, listChats, readChat, renameChat, deleteChat, clearChat, setChatPinned, captureChat, chatRevision, restoreChat } from './threads'
+import { rebuildChatSearch, readChat } from './threads'
 import { z } from 'zod'
 import { executeProjectCommand, stopProjectProcesses } from './projectExecution'
 import { projectRequest, resumeProjectCleanup } from './projects'
@@ -26,7 +27,6 @@ import { channelManager } from './channels/manager'
 import { relayAiStream, cancelAllRuns } from './engine'
 import { transportValue } from './transport'
 import { admitTurn } from './engine/responsiveness'
-import { touchesEffects } from './engine/coordinator'
 import type { TurnSubmission } from '../contracts/execution'
 import type { OutboundDelivery } from './channels/deliveryQueue'
 import { trajectoryHandlers } from './trajectory/store'
@@ -109,80 +109,13 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     const target = await admission.step('binding the originating application window', () => context.api.agent.captureTarget())
     return runtime.submit({ ...input, ...(target ? { targetReference: target.reference } : {}) }, owner, admission)
   }, true), context.cancellation)
-  // send-message is owned by this backend, not by a window: its execution id is the turn id, so a reload neither cancels nor repeats the turn.
-  const sendEnvelope = z.object({ input: z.object({ id: z.string().trim().min(1).max(256), text: z.string().trim().min(1).max(500000) }).strict(), execution: z.object({ id: z.string().min(1).max(512) }).passthrough() })
-  const sendInput = (raw: unknown) => { const value = sendEnvelope.safeParse(raw); if (!value.success) throw Object.assign(new Error(value.error.issues[0]?.message ?? 'Invalid message'), { code: 'INVALID_INPUT', outcome: 'not-applied' }); return value.data }
-  // A turn that failed before any tool beyond catalog discovery ran changed nothing beyond its own history, so the caller sees a plain failure instead of an unknown outcome.
-  const untouched = async (id: string, turnId: string, owner?: PluginBackendOperationContext['api']) => {
-    const thread = (await runtime.coordinator.load(id, owner).catch(() => null))?.thread ?? await readChat(REALM_ROOT, id, owner).catch(() => null)
-    const messages = thread?.messages ?? [], start = messages.findIndex(item => item.id === turnId)
-    return Boolean(thread) && (start < 0 || !messages.slice(start + 1).some(item => touchesEffects(item, messages)))
-  }
-  const commandHandlers: Record<string, (input: unknown, owner: PluginBackendOperationContext['api'], context?: PluginBackendOperationContext) => Promise<unknown>> = {
-    'command.settings.read': (_input, owner) => readSettingsDocument(REALM_ROOT, owner),
-    'command.settings.patch': async (input, owner) => {
-      const value = z.object({ expectedRevision: z.number().int().nonnegative(), patch: settingsPatchSchema }).strict().parse(input)
-      try { await saveSettings(REALM_ROOT, value.patch, value.expectedRevision, owner); return { ok: true, data: await readSettingsDocument(REALM_ROOT, owner) } }
-      catch (error) {
-        if ((error as { code?: string }).code === 'REVISION_CONFLICT') return { ok: false, code: 'REVISION_CONFLICT', outcome: 'not-applied', error: 'Assistant settings changed; reload before patching', currentRevision: (error as { currentRevision?: number }).currentRevision }
-        throw error
-      }
-    },
-    'command.session.snapshot': async (input, owner) => runtime.coordinator.load(sessionInput.strict().parse(input).conversationId, owner),
-    'command.session.submit': async (input, owner, context) => { if (!context) throw new Error('Authenticated submission is required'); const value = z.object({ id: z.string().min(1).max(512), conversationId: z.string().min(1).max(256), text: z.string().min(1).max(500000) }).strict().parse(input); await admitSubmission(value, context, owner); return runtime.coordinator.waitForTurn(value.conversationId, value.id, context.cancellation) },
-    'command.sendMessage': async (raw, owner, context) => {
-      if (!context) throw new Error('Authenticated submission is required')
-      const { input: { id, text }, execution } = sendInput(raw)
-      const thread = await accepted(() => readChat(REALM_ROOT, id, owner), true).catch((error: unknown) => { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'not-applied' }) })
-      if (!thread) throw Object.assign(new Error(t('assistant.error.missingConversation')), { code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
-      if (thread.source) throw Object.assign(new Error(t('assistant.error.remoteMessage')), { code: 'REMOTE_CONVERSATION', outcome: 'not-applied' })
-      if (context.cancellation.aborted) throw Object.assign(new Error('The message was cancelled before it was sent'), { code: 'CANCELLED', outcome: 'not-applied' })
-      // A cancelled operation's own API refuses every further call, so after a cancel the history is read through the backend's API.
-      const settled = async (error: unknown): Promise<never> => { throw await untouched(id, execution.id, context.cancellation.aborted ? undefined : owner) && error && typeof error === 'object' ? Object.assign(error, { outcome: 'not-applied' }) : error }
-      const session = await admitSubmission({ id: execution.id, conversationId: id, text, targetFallback: 'sole-window' }, context, owner).then(() => runtime.coordinator.waitForTurn(id, execution.id, context.cancellation)).catch(settled)
-      if (session.error || session.state === 'FAILED' || session.state === 'INTERRUPTED') await settled(new Error(session.error ?? 'Conversation did not complete'))
-      return { value: session.thread ?? await readChat(REALM_ROOT, id, owner) }
-    },
-    'command.sendMessage.reconcile': async (raw, owner) => {
-      const { input: { id }, execution } = sendInput(raw)
-      const store = runtime.store.as(owner), row = await store.exists(id) ? (await store.log(id)).turns.get(execution.id) : undefined
-      if (!row || row.state === 'REMOVED') return { outcome: 'not-applied' }
-      const session = await runtime.coordinator.load(id, owner)
-      if (row.state === 'COMPLETED') return { outcome: 'applied', value: session?.thread ?? await readChat(REALM_ROOT, id, owner) }
-      const stopped = row.state === 'ACTIVE' && session?.currentTurn?.id === execution.id && ['FAILED', 'INTERRUPTED'].includes(session.state)
-      return { outcome: stopped && await untouched(id, execution.id, owner) ? 'not-applied' : 'pending' }
-    },
-    'command.session.stop': async (input, owner) => { await runtime.coordinator.stop(sessionInput.strict().parse(input).conversationId, owner); return null },
-    'command.session.resume': async (input, owner, context) => { const id = sessionInput.strict().parse(input).conversationId; await runtime.coordinator.resume(id, owner); await runtime.coordinator.waitForTurn(id, undefined, context?.cancellation); return null },
-    'command.session.queue': async (input, owner, context) => { const value = sessionInput.extend({ turnId: z.string().min(1).max(256), patch: z.object({ text: z.string().max(500000).optional(), editing: z.boolean().optional(), index: z.number().int().nonnegative().optional(), remove: z.boolean().optional() }).strict() }).strict().parse(input); await runtime.coordinator.edit(value.conversationId, value.turnId, value.patch, owner); if (!value.patch.remove && !runtime.coordinator.snapshot(value.conversationId)?.queue.find(turn => turn.id === value.turnId)?.editing) await runtime.coordinator.waitForTurn(value.conversationId, value.turnId, context?.cancellation); return null },
-    'command.session.steer': async (input, owner, context) => { const value = sessionInput.extend({ turnId: z.string().min(1).max(256) }).strict().parse(input); await runtime.coordinator.steer(value.conversationId, value.turnId, owner); await runtime.coordinator.waitForTurn(value.conversationId, value.turnId, context?.cancellation); return null },
-    'command.session.compact': async (input, owner) => runtime.compact(sessionInput.strict().parse(input).conversationId, owner),
-    'command.session.plan': async (input, owner) => { const value = sessionInput.strict().parse(input); await runtime.coordinator.change(value.conversationId, async thread => { thread.mode = 'plan'; if (thread.plan) thread.plan.status = 'changes'; return {} }, owner); return null }
-  }
-  for (const name of ['listChats', 'readChat', 'renameChat', 'setChatPinned'] as const) commandHandlers[`command.${name}`] = async (input, owner) => {
-    const method = aiDriver[name], payload = method.schema.parse(input)
-    const value = payload as { id: string; title: string; pinned: boolean }
-    if (name === 'listChats') return { chats: await listChats(REALM_ROOT, false, owner) }
-    if (name === 'readChat') return { thread: await readChat(REALM_ROOT, value.id, owner) }
-    if (name === 'renameChat') await renameChat(REALM_ROOT, value.id, value.title, owner)
-    if (name === 'setChatPinned') await setChatPinned(REALM_ROOT, value.id, value.pinned, owner)
-    return null
-  }
-  // deleteChat/clearChat answer with a command receipt whose undo rewrites the captured chat bytes (threads.ts restoreChat).
-  const chatId = (raw: unknown) => aiDriver.deleteChat.schema.parse((raw as { input?: unknown } | null)?.input).id
-  const capture = async (id: string, owner: PluginBackendOperationContext['api']) => runtime.coordinator.snapshot(id) ? null : captureChat(REALM_ROOT, id, owner)
-  for (const name of ['deleteChat', 'clearChat'] as const) commandHandlers[`command.${name}`] = async (raw, owner) => {
-    const id = chatId(raw), snapshot = await capture(id, owner)
-    await runtime.coordinator.remove(id, owner)
-    await (name === 'deleteChat' ? deleteChat : clearChat)(REALM_ROOT, id, owner)
-    return { value: null, ...(snapshot ? { undo: { snapshot, expectedRevision: await chatRevision(REALM_ROOT, id, owner), affectedEntities: [id] } } : {}) }
-  }
-  commandHandlers['command.chat.revision'] = (raw, owner) => chatRevision(REALM_ROOT, chatId(raw), owner)
-  commandHandlers['command.chat.undo'] = async (raw, owner) => { const value = raw as { snapshot?: unknown; execution?: { expectedRevision?: unknown } } | null; await restoreChat(REALM_ROOT, value?.snapshot, value?.execution?.expectedRevision, owner); return null }
+  // The commands Valley calls are exports of the entry (commandHandlers.ts); what beside them answers an undo, a revision
+  // or a text is an operation of the same name, and the Workflow blocks run the commands from here.
+  const commands = assistantCommands({ runtime, accepted, submit: admitSubmission })
   const offSessions = [
-    workflow.operation('chat.capture', (input, context) => accepted(async () => capture(z.object({ id: z.string().min(1).max(256) }).strict().parse(input).id, context.api))),
-    workflow.operation('chat.revision', (input, context) => accepted(async () => chatRevision(REALM_ROOT, z.object({ id: z.string().min(1).max(256) }).strict().parse(input).id, context.api))),
-    workflow.operation('chat.restore', (input, context) => accepted(async () => { const value = z.object({ snapshot: z.unknown(), expectedRevision: z.string().length(64) }).strict().parse(input); await restoreChat(REALM_ROOT, value.snapshot, value.expectedRevision, context.api); return null })),
+    bindCommandHandlers(commands.handlers),
+    ...Object.entries(commands.operations).map(([name, handler]) => api.rpc.handleOperation(name, handler)),
+    ...Object.entries(commands.handlers).map(([name, handler]) => workflow.local(name, (input, context) => handler(input, { ...context, execution: { id: context.id, correlationId: context.id } }))),
     workflow.local('workflow.telegram.send', (input, context) => accepted(async () => {
       const value = z.object({ conversationId: z.string().min(1).max(256), text: z.string().trim().min(1).max(500000) }).strict().parse(input)
       context.cancellation.throwIfAborted()
@@ -199,15 +132,6 @@ export function register(api: PluginBackendApi): () => Promise<void> {
       if (!delivery || !['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state) || !delivery.providerMessageIds.length) throw Object.assign(new Error('Telegram has no confirmed provider receipt'), { code: 'CHANNEL_OUTCOME_UNKNOWN', outcome: 'unknown', outcomeUnknown: true, fatal: true, transient: false, retryable: false })
       return { deliveryId: delivery.id, conversationId: value.conversationId, state: delivery.state, providerMessageIds: delivery.providerMessageIds }
     })),
-    ...Object.keys(configurationDomainSchemas).map(method => workflow.operation(`command.${method}`, (input, context) => accepted(async () => {
-      context.cancellation.throwIfAborted()
-      return configurationDomainHandlers(REALM_ROOT, context.api)[method as keyof typeof configurationDomainSchemas](input)
-    }))),
-    ...['configuration.status', 'configuration.note', 'configuration.note.set', 'configuration.link', 'configuration.conversation', 'configuration.conversation.set', 'configuration.project', 'configuration.project.set'].map(method => workflow.operation(`command.${method}`, (input, context) => accepted(async () => {
-      context.cancellation.throwIfAborted()
-      return configurationHandlers(REALM_ROOT, context.api)[method](input)
-    }))),
-    ...Object.entries(commandHandlers).map(([method, handler]) => workflow.operation(method, (input, context) => ['command.session.submit', 'command.sendMessage'].includes(method) ? handler(input, context.api, context).then(transportValue) : accepted(async () => { context.cancellation.throwIfAborted(); return handler(input, context.api, context) }))),
     ...Object.entries(configurationHandlers(REALM_ROOT)).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input)))),
     api.rpc.handle('session.channelSend', input => accepted(async () => runtime.sendAsChannel(sessionInput.extend({ id: z.string().uuid(), text: z.string().trim().min(1).max(500000) }).strict().parse(input), api))),
     api.rpc.handle('session.snapshot', input => accepted(async () => runtime.coordinator.load(sessionInput.parse(input).conversationId))),

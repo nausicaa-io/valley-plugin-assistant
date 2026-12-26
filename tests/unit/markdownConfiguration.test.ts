@@ -30,11 +30,11 @@ const saveNote = (name: string, text: string) => fs.writeFile(configurationPath(
 describe('canonical Markdown configuration', () => {
   it('patches reviewed settings atomically and rejects a stale revision while preserving Markdown', async () => {
     const initial = await readSettingsDocument(root)
-    assertCommandOutput('command.settings.read', {}, initial)
+    assertCommandOutput('configuration.read', initial)
     await expect(saveSettings(root, { showTimestamps: false }, undefined as never)).rejects.toMatchObject({ code: 'REVISION_REQUIRED' })
     await saveSettings(root, { showTimestamps: false }, initial.revision)
     const current = await readSettingsDocument(root)
-    assertCommandOutput('command.settings.patch', {}, { ok: true, data: current })
+    assertCommandOutput('configuration.patch', current)
     expect(current.revision).not.toBe(initial.revision)
     await expect(saveSettings(root, { showTimestamps: true }, initial.revision)).rejects.toMatchObject({ code: 'REVISION_CONFLICT', outcome: 'not-applied' })
     expect((await readSettingsDocument(root)).values.showTimestamps).toBe(false)
@@ -43,12 +43,12 @@ describe('canonical Markdown configuration', () => {
     const handlers = configurationHandlers(root)
     const initial = await handlers['configuration.settings']({}) as Awaited<ReturnType<typeof readSettingsDocument>>
     await expect(handlers['configuration.set']({ key: 'showTimestamps', value: false })).rejects.toThrow()
-    await expect(handlers['configuration.link']({ key: 'global', path: '.valley/plugins/data/assistant/instructions/tools.md' })).rejects.toThrow()
+    await expect(handlers['configuration.link']({ key: 'global', path: '.valley/plugins/data/nausicaa.assistant/instructions/tools.md' })).rejects.toThrow()
     const writes = await Promise.allSettled(Array.from({ length: 10 }, () => handlers['configuration.set']({ key: 'showTimestamps', value: false, expectedRevision: initial.revision })))
     expect(writes.filter(result => result.status === 'fulfilled')).toHaveLength(1)
     expect(writes.filter(result => result.status === 'rejected')).toHaveLength(9)
-    await expect(handlers['configuration.link']({ key: 'global', path: '.valley/plugins/data/assistant/instructions/tools.md', expectedRevision: initial.revision })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })
-    expect((await readSettingsDocument(root)).values.instructions.global).toBe('.valley/plugins/data/assistant/instructions/global.md')
+    await expect(handlers['configuration.link']({ key: 'global', path: '.valley/plugins/data/nausicaa.assistant/instructions/tools.md', expectedRevision: initial.revision })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })
+    expect((await readSettingsDocument(root)).values.instructions.global).toBe('.valley/plugins/data/nausicaa.assistant/instructions/global.md')
   })
 
   it('advances integer revisions for external edits, preserves no-ops and uses the admitted storage owner', async () => {
@@ -77,13 +77,13 @@ describe('canonical Markdown configuration', () => {
   it('validates the typed configuration commands against actual owner results', async () => {
     await ensureScaffold(root)
     const api = backendApi(), handlers = configurationHandlers(root, api)
-    const call = async (method: string, input: unknown = {}) => assertCommandOutput(`command.${method}`, input, await handlers[method](input)) as Record<string, unknown>
+    const call = async (method: string, input: unknown = {}) => assertCommandOutput(method, await handlers[method](input)) as Record<string, unknown>
     await call('configuration.status')
     const noteTarget = { scope: 'instructions', noteId: 'global' }
     const note = await call('configuration.note', noteTarget)
     await call('configuration.note.set', { ...noteTarget, expectedRevision: note.revision, body: 'Use the reviewed configuration.', includes: [] })
     const settings = await readSettingsDocument(root)
-    await call('configuration.link', { key: 'global', path: '.valley/plugins/data/assistant/instructions/tools.md', expectedRevision: settings.revision })
+    await call('configuration.link', { key: 'global', path: '.valley/plugins/data/nausicaa.assistant/instructions/tools.md', expectedRevision: settings.revision })
     await saveChat(root, thread())
     const conversation = await call('configuration.conversation', { id: 'chat-1' })
     await call('configuration.conversation.set', { id: 'chat-1', expectedRevision: conversation.revision, patch: { profileId: 'reviewed' } })
@@ -100,7 +100,7 @@ describe('canonical Markdown configuration', () => {
   it('compiles ready-to-use defaults for mixed and planning channel work with room for local guidance', async () => {
     for (const channel of ['telegram', 'whatsapp']) {
       const names = ['global', 'personality', 'tools', 'realm', 'external', 'plan', channel]
-      const paths = names.map(name => `.valley/plugins/data/assistant/instructions/${name}.md`)
+      const paths = names.map(name => `.valley/plugins/data/nausicaa.assistant/instructions/${name}.md`)
       const bundle = await compileInstructionRoots(paths, async path => { const name = path.split('/').pop()!.replace('.md', ''); return formatMarkdown({ includes: [] }, name === 'personality' ? defaultPersonalitySeed : instructionSeeds[name]) })
       expect(bundle.bytes).toBeLessThan(INSTRUCTION_LIMIT - 512)
       expect(bundle.text).toContain('command_list')
@@ -114,13 +114,13 @@ describe('canonical Markdown configuration', () => {
     const file = configurationPath(root, 'instructions/global.md')
     await fs.writeFile(file, formatMarkdown({ includes: [], custom: 'preserve' }, 'Follow the task.'))
     const draft = await handlers['configuration.note'](target) as { hash: string; revision: number }
-    await handlers['configuration.note.set']({ ...target, expectedRevision: draft.revision, body: 'Discover plugin help.', includes: ['.valley/plugins/data/assistant/instructions/tools.md'] })
+    await handlers['configuration.note.set']({ ...target, expectedRevision: draft.revision, body: 'Discover plugin help.', includes: ['.valley/plugins/data/nausicaa.assistant/instructions/tools.md'] })
     const saved = parseMarkdown(await fs.readFile(file, 'utf8'), z.object({ custom: z.string(), includes: z.array(z.string()) }))
     expect(saved.metadata.custom).toBe('preserve')
     expect(saved.body).toBe('Discover plugin help.')
     await expect(handlers['configuration.note.set']({ ...target, expectedRevision: draft.revision, body: 'Stale edit', includes: [] })).rejects.toThrow('changed')
     const latest = await handlers['configuration.note'](target) as { hash: string; revision: number }
-    await expect(handlers['configuration.note.set']({ ...target, expectedRevision: latest.revision, body: 'Loop', includes: ['.valley/plugins/data/assistant/instructions/global.md'] })).rejects.toThrow('cycle')
+    await expect(handlers['configuration.note.set']({ ...target, expectedRevision: latest.revision, body: 'Loop', includes: ['.valley/plugins/data/nausicaa.assistant/instructions/global.md'] })).rejects.toThrow('cycle')
     expect(await fs.readFile(file, 'utf8')).toContain('Discover plugin help.')
   })
 
@@ -160,8 +160,8 @@ describe('canonical Markdown configuration', () => {
       await saveCurrentSettings({ commandReporting: 'concise' })
       expect((await saved()).metadata).toMatchObject({ ...newer, commandReporting: 'concise' })
       // A link is one setting: changing it leaves the others, also one this version refuses.
-      await configurationHandlers(root)['configuration.link']({ key: 'tools', path: '.valley/plugins/data/assistant/instructions/plan.md', expectedRevision: (await readSettingsDocument(root)).revision })
-      expect((await saved()).metadata.instructions).toMatchObject({ ...newer.instructions, tools: '.valley/plugins/data/assistant/instructions/plan.md' })
+      await configurationHandlers(root)['configuration.link']({ key: 'tools', path: '.valley/plugins/data/nausicaa.assistant/instructions/plan.md', expectedRevision: (await readSettingsDocument(root)).revision })
+      expect((await saved()).metadata.instructions).toMatchObject({ ...newer.instructions, tools: '.valley/plugins/data/nausicaa.assistant/instructions/plan.md' })
       await expect(saveCurrentSettings({ commandReporting: 'silent' })).rejects.toThrow()
     })
 
@@ -203,7 +203,7 @@ describe('canonical Markdown configuration', () => {
       // One entry that cannot be read may be any skill.
       await saveNote('settings.v2.md', formatMarkdown({ schemaVersion: 2, disabledSkills: ['review', 'Research'] }, ''))
       expect((await listSkills(root, (await effectiveSettings(root)).disabledSkills)).skills.filter(skill => skill.enabled)).toEqual([])
-      assertCommandOutput('command.settings.read', {}, await readSettingsDocument(root))
+      assertCommandOutput('configuration.read', await readSettingsDocument(root))
     })
 
     it('keeps a skill off whose entry became unreadable', async () => {
@@ -226,7 +226,7 @@ describe('canonical Markdown configuration', () => {
     })
 
     it('keeps the links that applied when the whole group cannot be read and one is set', async () => {
-      const own = '.valley/plugins/data/assistant/instructions/external.md', tools = '.valley/plugins/data/assistant/instructions/plan.md'
+      const own = '.valley/plugins/data/nausicaa.assistant/instructions/external.md', tools = '.valley/plugins/data/nausicaa.assistant/instructions/plan.md'
       await effectiveSettings(root)
       await saveCurrentSettings({ instructions: { global: own } })
       await effectiveSettings(root)
@@ -335,15 +335,15 @@ describe('canonical Markdown configuration', () => {
     await saveNote('instructions/Fern care.md', formatMarkdown({ includes: [] }, '# Fern care\n\nWater ferns weekly.'))
     await saveNote('instructions/custom tools.md', formatMarkdown({ includes: [] }, '# Linked tools\n\nLinked elsewhere.'))
     await saveNote('instructions/notes.txt', 'Not Markdown')
-    await saveCurrentSettings({ instructions: { ...(await readSettingsDocument(root)).values.instructions, tools: noteReference('.valley/plugins/data/assistant/instructions/custom tools.md') } })
+    await saveCurrentSettings({ instructions: { ...(await readSettingsDocument(root)).values.instructions, tools: noteReference('.valley/plugins/data/nausicaa.assistant/instructions/custom tools.md') } })
     const scope = { conversationId: 'chat-1', mode: 'execute' as const, context: 'REALM' as const }
     const bundle = await compileInstructions(root, scope)
     expect(bundle.text).toContain('Water ferns weekly.')
     expect(bundle.text.match(/Linked elsewhere\./g)).toHaveLength(1)
-    expect(bundle.sources.map(source => source.path)).toContain('.valley/plugins/data/assistant/instructions/Fern care.md')
+    expect(bundle.sources.map(source => source.path)).toContain('.valley/plugins/data/nausicaa.assistant/instructions/Fern care.md')
     const handlers = configurationHandlers(root)
     const listed = async () => ((await handlers['configuration.status']({ scope: 'instructions' })) as { notes: Array<{ id: string; path: string }> }).notes.filter(note => note.id.startsWith('extra:'))
-    expect(await listed()).toEqual([{ id: 'extra:Fern care.md', group: 'instructions', path: '.valley/plugins/data/assistant/instructions/Fern care.md' }])
+    expect(await listed()).toEqual([{ id: 'extra:Fern care.md', group: 'instructions', path: '.valley/plugins/data/nausicaa.assistant/instructions/Fern care.md' }])
     expect(await handlers['configuration.instruction.create']({ name: 'Moss / survey' })).toEqual({ id: 'extra:Moss survey.md' })
     await expect(handlers['configuration.instruction.create']({ name: 'Moss survey' })).rejects.toThrow('already exists')
     await expect(handlers['configuration.instruction.create']({ name: 'global' })).rejects.toThrow('built-in')
@@ -366,7 +366,7 @@ describe('canonical Markdown configuration', () => {
     const saved = JSON.parse(await fs.readFile(join(dir, 'chat.json'), 'utf8'))
     expect(saved).toMatchObject({ profileId: 'profile-a', reasoningEffort: 'high', configurationRevision: 1 })
     const current = (await readChat(root, original.id))!
-    expect(current).toMatchObject({ profileId: 'profile-a', reasoningEffort: 'high', configurationRevision: 1, instructionsPath: '.valley/plugins/data/assistant/chats/chat-1/instructions.md' })
+    expect(current).toMatchObject({ profileId: 'profile-a', reasoningEffort: 'high', configurationRevision: 1, instructionsPath: '.valley/plugins/data/nausicaa.assistant/chats/chat-1/instructions.md' })
     // A settings change needs the revision that was read and raises it; a stale one is refused.
     await expect(saveChat(root, { ...current, profileId: 'profile-b', configurationRevision: 0 })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })
     await saveChat(root, { ...current, profileId: 'profile-b' })
@@ -511,7 +511,7 @@ describe('bounded explicit instruction graphs', () => {
     await expect(readInstructionNote(root, 'Notes/private.md')).rejects.toThrow('Blocked by Guards')
     expect(guard).toHaveBeenCalledWith('Notes/private.md', 'read')
     await expect(readInstructionNote(root, '.valley/private.md')).rejects.toThrow('another plugin')
-    await expect(readInstructionNote(root, '.valley/plugins/data/assistant/../other/private.md')).rejects.toThrow('another plugin')
+    await expect(readInstructionNote(root, '.valley/plugins/data/nausicaa.assistant/../other/private.md')).rejects.toThrow('another plugin')
   })
 })
 

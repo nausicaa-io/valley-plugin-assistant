@@ -7,7 +7,7 @@ import type { StoredTrajectoryRecord } from '../src/trajectory/types'
 const incoming = (patch: Partial<ChannelMessage> = {}): ChannelMessage => ({ channelId: 'telegram', chatRef: '123', senderId: 'sender', providerEventId: 'event-1', providerMessageId: 'message-1', from: 'sender', text: 'Describe moss', receivedAt: 1, ...patch } as ChannelMessage)
 // The chat's trajectory.jsonl as written: the latest line of each record, in recording order.
 const rows = async (_fixture: unknown, conversationId: string) => {
-  const text = channelFixture.files.text(`/realm/.valley/plugins/data/assistant/chats/${conversationId}/trajectory.jsonl`) ?? ''
+  const text = channelFixture.files.text(`/realm/.valley/plugins/data/nausicaa.assistant/chats/${conversationId}/trajectory.jsonl`) ?? ''
   const latest = new Map<string, StoredTrajectoryRecord>()
   for (const line of text.split('\n').filter(Boolean)) { const record = JSON.parse(line) as StoredTrajectoryRecord; latest.set(record.id, record) }
   return [...latest.values()].sort((a, b) => a.position - b.position)

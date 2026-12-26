@@ -56,7 +56,7 @@ describe('backend channel interactions', () => {
 
   it('imports a generated document, discovers its durable reference, and sends the preserved original', async () => {
     const { runtime, api } = createBackendChannelFixture()
-    const document = { id: '6944b2e6-9c5c-423e-8755-f1c0a13774c9', path: '.valley/plugins/data/assistant/attachment/report', fileName: 'Mechanik Lösung.pdf', mime: 'application/pdf', kind: 'pdf' as const, sha256: 'hash', state: 'ready' as const, createdAt: 1 }
+    const document = { id: '6944b2e6-9c5c-423e-8755-f1c0a13774c9', path: '.valley/plugins/data/nausicaa.assistant/attachment/report', fileName: 'Mechanik Lösung.pdf', mime: 'application/pdf', kind: 'pdf' as const, sha256: 'hash', state: 'ready' as const, createdAt: 1 }
     vi.mocked(importAttachmentFile).mockResolvedValueOnce(document)
     vi.mocked(listConversationAttachments).mockResolvedValue([document])
     vi.mocked(conversationAttachmentMetadata).mockResolvedValue({ attachment: document, bytes: 1024 })

@@ -1,4 +1,3 @@
-import Ajv from 'ajv'
 import { readdirSync, readFileSync as readStyleFile } from 'node:fs'
 import { join as joinStylePath } from 'node:path'
 import { DEFAULT_PALETTE } from '@valley/plugin-sdk/palette'
@@ -9,85 +8,31 @@ import { createMockValleyApi } from '@valley/plugin-testkit'
 import * as plugin from '../src/index'
 import manifest from '../manifest.json'
 import config from '../config.json'
-import { createMockValleyApi as createAssistantMock } from './mock'
-import { getStore } from '../src/store'
-import { createAssistantApi } from '../src/api'
 import { injectStyles } from '../src/styles'
 
-const id = manifest.id
-const withoutProperties = false
-const requiresWritePreview = false
 const declared = { ...manifest, ...config } as unknown as ValleyPluginManifest
 
 afterEach(() => { document.head.querySelectorAll('style[id]').forEach((style) => style.remove()); delete document.documentElement.dataset.theme })
 
 describe('package host contracts', () => {
-  it('registers attributed command schemas and declared contextual surfaces', async () => {
+  it('registers nothing Valley reads from the declarations and provides a surface for every slot', async () => {
     const mock = createMockValleyApi({ manifest: declared })
     const registered = vi.spyOn(mock.api.commands, 'register')
     const dispose = plugin.register(mock.api)
     try {
       await Promise.resolve()
-      const validator = new Ajv({ strict: false })
-      const specs = registered.mock.calls.map(([spec]) => spec as typeof spec & { outputSchema?: Record<string, unknown> })
-      expect(specs.length).toBeGreaterThan(0)
-      for (const spec of specs) {
-        expect(spec.outputSchema, spec.id).toBeDefined()
-        expect(() => validator.compile(spec.outputSchema!), spec.id).not.toThrow()
-      }
-      const commands = mock.api.commands.list()
-      expect(commands.length, `${id} did not register its commands`).toBeGreaterThan(0)
-      expect(commands.filter((command) => command.acceptsInput && !command.inputSchema).map((command) => command.id)).toEqual([])
-      expect(commands.every((command) => command.pluginId === id && command.id.startsWith(`${id}:`))).toBe(true)
-      if (requiresWritePreview) {
-        expect(mock.commands.filter((command) => command.sideEffect === 'write' && (!command.preview || !command.revision)).map((command) => command.id)).toEqual([])
-      }
-      const properties = mock.api.interop.extensions.providers(METADATA_PANEL_SEGMENT_V1)
-      const declaredExtensions = (declared.provides ?? []).filter((contract) => contract.kind === 'extension').map((contract) => contract.id)
-      if (withoutProperties) {
-        expect(declaredExtensions).not.toContain(METADATA_PANEL_SEGMENT_V1.id)
-        expect(properties).toEqual([])
-      } else {
-        expect(declaredExtensions).toContain(METADATA_PANEL_SEGMENT_V1.id)
-        expect(properties.length, `${id} did not register contextual Properties`).toBeGreaterThan(0)
-      }
-      expect(declaredExtensions).toContain(PLUGIN_SURFACE_V1.id)
-      for (const { extension } of properties) {
-        expect(extension.pluginSurfaces === undefined || extension.pluginSurfaces.every((surface) => surface === 'main_workspace')).toBe(true)
-        expect(extension.inspect, `${id}:${extension.id} is missing machine-readable Properties`).toBeTypeOf('function')
-        if (extension.editCommand) {
-          expect(extension.editCommand).not.toContain(':')
-          expect(commands.find((command) => command.id === `${id}:${extension.editCommand}`), extension.editCommand).toMatchObject({ pluginId: id, sideEffect: 'write' })
-        }
-      }
+      expect(registered).not.toHaveBeenCalled()
+      expect(mock.api.registerView).not.toHaveBeenCalled()
+      expect(mock.api.interop.extensions.providers(METADATA_PANEL_SEGMENT_V1)).toEqual([])
+      expect(mock.api.interop.extensions.providers(SEARCH_RESULT_ACTION_V1)).toEqual([])
+      expect(config.provides).toEqual([expect.objectContaining({ id: PLUGIN_SURFACE_V1.id, kind: 'extension' })])
       const surfaces = mock.api.interop.extensions.providers(PLUGIN_SURFACE_V1).map(({ extension }) => extension.surface)
-      for (const surface of Object.keys(declared.uiSlots ?? {})) expect(surfaces, `${id}:${surface}`).toContain(surface)
-      if (Object.keys(declared.fileViews ?? {}).length) expect(surfaces).toContain('main_workspace')
-      if (properties.some(({ extension }) => extension.pluginSurfaces?.includes('main_workspace'))) expect(surfaces).toContain('main_workspace')
-      expect(new Set(commands.map((command) => command.id)).size).toBe(commands.length)
-    } finally { dispose() }
-  })
-  it('opens search hits in the existing chat without sending a message', async () => {
-    const mock = createAssistantMock({ manifest: declared })
-    const dispose = plugin.register(mock.api)
-    try {
-      const store = getStore(createAssistantApi(mock.api))
-      await store.whenReady
-      const open = vi.spyOn(store, 'openChat').mockResolvedValue(true)
-      const tab = vi.spyOn(mock.api.workspace, 'openMainTab')
-      const cards = mock.api.interop.extensions.providers(SEARCH_RESULT_ACTION_V1)
-      expect(cards).toHaveLength(1)
-      const card = cards[0].extension
-      expect(await card.open({ id: 'fern-chat' }, {})).toBe(true)
-      expect(open).toHaveBeenCalledWith('fern-chat')
-      expect(tab).toHaveBeenCalledWith()
-      expect(await card.open({ id: '' }, {})).toBe(false)
-      open.mockResolvedValue(false)
-      expect(await card.open({ id: 'deleted-chat' }, {})).toBe(false)
-      expect(tab).toHaveBeenCalledTimes(1)
-      expect(config.searchSources[0]).toMatchObject({ dataset: 'assistant.chat_search', fields: ['title', 'content'], cardKind: card.cardKind })
+      for (const surface of Object.keys(config.uiSlots)) expect(surfaces, surface).toContain(surface)
+      const edit = config.ui.propertiesSegments.flatMap(segment => 'editCommand' in segment && segment.editCommand ? [segment.editCommand] : [])
+      expect(edit).toEqual(['update-properties'])
+      expect(config.ui.commands.find(command => command.id === edit[0])).toMatchObject({ sideEffect: 'write' })
+      expect(config.searchSources[0]).toMatchObject({ dataset: 'chat_search', fields: ['title', 'content'], cardKind: config.ui.searchCards[0].cardKind })
     } finally { await dispose() }
-    expect(mock.api.interop.extensions.providers(SEARCH_RESULT_ACTION_V1)).toHaveLength(0)
   })
   it('owns and disposes its stylesheet in every theme', () => {
     for (const theme of ['dark', 'light']) {

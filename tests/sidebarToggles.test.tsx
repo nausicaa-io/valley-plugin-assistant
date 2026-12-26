@@ -496,7 +496,7 @@ it.each(['Telegram', 'WhatsApp'])('opens the selected %s connection settings fro
   expect(screen.getByRole('textbox', { name: 'Search chats' })).toHaveValue('')
   expect(document.querySelector('.assistant-panel-head')).toHaveTextContent('Chat')
   fireEvent.click(screen.getByRole('button', { name: 'Connection settings' }))
-  expect(open).toHaveBeenCalledWith(`plugin:assistant#${source.toLowerCase()}`)
+  expect(open).toHaveBeenCalledWith(`plugin:nausicaa.assistant#${source.toLowerCase()}`)
 })
 
 

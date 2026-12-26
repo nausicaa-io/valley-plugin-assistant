@@ -104,7 +104,7 @@ describe('normalising an image for a model', () => {
   })
 })
 
-const ref = (n: number, page?: number): AiImageRef => ({ name: `shot-${n}.png`, path: `.valley/plugins/data/assistant/chats/chat-1/attachments/shot-${n}.png`, key: `key${n}-model`, mime: 'image/png', width: 100 + n, height: 50, bytes: 10, ...(page ? { page } : {}) })
+const ref = (n: number, page?: number): AiImageRef => ({ name: `shot-${n}.png`, path: `.valley/plugins/data/nausicaa.assistant/chats/chat-1/attachments/shot-${n}.png`, key: `key${n}-model`, mime: 'image/png', width: 100 + n, height: 50, bytes: 10, ...(page ? { page } : {}) })
 const conversation = (): AiMessage[] => [
   { role: 'system', content: 'System' },
   { role: 'user', content: 'Two screenshots', images: [ref(1), ref(2)] },
@@ -126,7 +126,7 @@ describe('the newest images of a request', () => {
     expect(load).toHaveBeenCalledTimes(3)
     expect(sent[1].attachments).toBeUndefined()
     expect(sent[1].content).toBe(`Two screenshots\n${imageReference(ref(1), false)}\n${imageReference(ref(2), false)}`)
-    expect(sent[1].content).toContain('[image shot-1.png: 101×50, saved at .valley/plugins/data/assistant/chats/chat-1/attachments/shot-1.png; view it again with attachment_view]')
+    expect(sent[1].content).toContain('[image shot-1.png: 101×50, saved at .valley/plugins/data/nausicaa.assistant/chats/chat-1/attachments/shot-1.png; view it again with attachment_view]')
     expect(sent[3].content).toBe(`Another\n${imageReference(ref(3), true)}`)
     expect(sent.every(message => !('images' in message))).toBe(true)
     expect(sent.at(-1)).toMatchObject({ runtimeContext: true, content: '<runtime-context>' })
@@ -157,7 +157,7 @@ describe('the request size limit', () => {
     const sent = await withRequestImages(messages, load)
     // Newest first: 3 (500 KB) fits, 2 (900 KB) would pass 1.5 MB with it, 1 (300 KB) still fits.
     expect(sent[0].attachments?.map(item => Buffer.from(item.dataBase64, 'base64').length)).toEqual([300_000, 500_000])
-    expect(sent[0].content).toContain('[image shot-2.png: 102×50, saved at .valley/plugins/data/assistant/chats/chat-1/attachments/shot-2.png; not sent with this request because it would exceed the request size limit]')
+    expect(sent[0].content).toContain('[image shot-2.png: 102×50, saved at .valley/plugins/data/nausicaa.assistant/chats/chat-1/attachments/shot-2.png; not sent with this request because it would exceed the request size limit]')
     const total = JSON.stringify(sent).length
     expect(total).toBeLessThan(1_500_000)
   })

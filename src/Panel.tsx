@@ -8,6 +8,7 @@ import { usePluginSetting, useAssistant, useChannels } from './hooks'
 import { BarChart, Chat, ChevronLeft, ChevronRight, Clock, Coins, Plug, Search, More, Pencil, PinFilled, PinOutline, Compose, Telegram, Trash, WhatsApp, X } from './icons'
 import { LuSettings } from './settingsIcons'
 import { uiText } from './localization'
+import { PLUGIN_ID } from './identity'
 import { ConversationProperties } from './surfaces'
 import { ErrorNotice } from './Preferences'
 import { focusedPinnedChat, openChatTab, opensInNewTab } from './tabs'
@@ -235,7 +236,7 @@ export const Panel: FC<{ navigation?: { source: SourceFilter; onSourceChange(sou
         <Search className="search-field-icon" />
         <input className="search-field-input" placeholder={uiText('assistant.sidebar.search')} aria-label={uiText('assistant.sidebar.search')} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setQuery('') }} />
       </div>
-      {channelView ? <button className="assistant-iconbtn" title={uiText('assistant.channel.settings')} aria-label={uiText('assistant.channel.settings')} onClick={() => api.workspace.openSettings(`plugin:assistant#${filter}`)}><LuSettings /></button> : <button className="assistant-iconbtn" title={uiText('auto.009bf6b90cde')} aria-label={uiText('auto.009bf6b90cde')} onClick={() => void newChat()}><Compose /></button>}
+      {channelView ? <button className="assistant-iconbtn" title={uiText('assistant.channel.settings')} aria-label={uiText('assistant.channel.settings')} onClick={() => api.workspace.openSettings(`plugin:${PLUGIN_ID}#${filter}`)}><LuSettings /></button> : <button className="assistant-iconbtn" title={uiText('auto.009bf6b90cde')} aria-label={uiText('auto.009bf6b90cde')} onClick={() => void newChat()}><Compose /></button>}
     </div>
     <div className={`assistant-sidebar-scroll${channelView ? ' assistant-channel-scroll' : ''}`}>
       {error && <ErrorNotice error={error} />}

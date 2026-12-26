@@ -57,7 +57,7 @@ Assistant also lives in the right sidebar, with its chat list, search, projects 
 
 ## Your data and access
 
-- **Chats are files in your realm.** Each chat is a folder in `.valley/plugins/data/assistant/chats/` that holds its settings, messages, attachments, plans and the recorded steps of each turn. Projects and personalities are Markdown notes beside it.
+- **Chats are files in your realm.** Each chat is a folder in `.valley/plugins/data/nausicaa.assistant/chats/` that holds its settings, messages, attachments, plans and the recorded steps of each turn. Projects and personalities are Markdown notes beside it.
 - **You choose the reach.** Under the composer, **Realm only** keeps file and terminal work inside the realm; **Full access** also allows files, folders and terminal commands outside it. Valley's Guards and unsaved-editor protection apply in both.
 - **Projects share context.** A project gives its chats shared instructions and working folders, which can be outside the realm. Removing a folder revokes access; deleting a project keeps its files and turns its chats into standalone chats.
 - **Instructions and personalities.** Every Markdown file in the `instructions/` folder of Assistant's data is applied to every chat; **Personalities** set the tone and instructions a new chat starts from.
@@ -113,14 +113,14 @@ These settings sit in main Settings beside Accounts. Core owns provider requests
 
 Every turn runs inside the plugin backend (`src/backend/runtimes/`): a model step through core AI, its tool calls one after another, the next step, until a step makes no tool calls. A turn stops after 40 model steps or 15 minutes, a transient provider failure that streamed nothing is retried twice with backoff, and an empty answer once. Turns of different conversations run concurrently and Stop cancels only its own. The loop follows the DeepSeek Harness agent loop (MIT, see `THIRD_PARTY_NOTICES.md`); nothing native ships and no process starts per turn. New chats remain in memory until their first submitted message or queued turn; empty stored conversations are hidden without deleting their data.
 
-Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses manifest API 5 and the vendored SDK 8.7.1. Every Markdown file in `instructions/` other than the built-in notes is a drop-in instruction (a rule) applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
+Assistant is a manually installed plugin, with the same sandbox and SDK contracts as other plugins. It uses plugin format 6 and the vendored SDK 9.1.0: views, routes, commands, bookmarks, search and Properties are declared in `config.json`, and its commands run in the backend, also while no window shows the Assistant. Every Markdown file in `instructions/` other than the built-in notes is a drop-in instruction (a rule) applied to every conversation; Settings → Assistant → Instructions lists them under Always applied, where they are added, edited and removed. Folder overrides remain empty when unset; effective defaults are resolved at use time. Clearing an override preserves a visibly empty input.
 
 ## Data
 
-Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK dataset it writes is `chat_search`, a cache rebuilt from the chat files; the eight datasets of Assistant 2.x are declared so they can be read (see Coming from Assistant 2).
+Everything lives under `.valley/plugins/data/nausicaa.assistant/`, in files. The only SDK dataset it writes is `chat_search`, a cache rebuilt from the chat files; the eight datasets of Assistant 2.x are declared so they can be read (see Coming from Assistant 2).
 
 ```text
-assistant/
+nausicaa.assistant/
 ├── settings.v2.md                 all plugin settings (frontmatter) and instruction links; a value this version refuses is
 │                                  named in Settings and stays in the note; the last valid one applies, else its stricter
 │                                  side (no turn without the default personality, no skill, no automatic names)

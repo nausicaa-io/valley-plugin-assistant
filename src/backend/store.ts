@@ -114,8 +114,10 @@ export async function writeRule(realmRoot: string, name: string, content: string
   if (!isSafeName(name) || isBuiltInInstructionNote(`${name}.md`)) throw new Error(t('assistant.backend.invalidRule', { value: name }))
   await writeDocument(path.join(rulesDir(realmRoot), `${name}.md`), content, expectedRevision, api)
 }
+/** The revision a save of this rule must name; a note that is not there has one too. */
+export const ruleRevision = async (realmRoot: string, name: string, api?: ConfigurationApi): Promise<number | null> => isSafeName(name) ? (await readDocument(path.join(rulesDir(realmRoot), `${name}.md`), api)).revision : null
 
-// ── Personalities (plugins/data/assistant/personalities/<id>.md) ─────────────────────
+// ── Personalities (personalities/<id>.md in the data folder) ─────────────────────
 // Reusable profiles: name · default flag · instructions · routing.
 
 export const DEFAULT_PROFILE_ID = 'default'
@@ -123,6 +125,7 @@ export const DEFAULT_PROFILE_ID = 'default'
 function profileInstructionsPath(realmRoot: string, id: string): string {
   return path.join(personalitiesDir(realmRoot), `${id}.md`)
 }
+export const profileRevision = async (realmRoot: string, id: string, api?: ConfigurationApi): Promise<number | null> => isSafeName(id) ? (await readDocument(profileInstructionsPath(realmRoot, id), api)).revision : null
 
 const personalityKeys = z.object({
   schemaVersion: z.number().int().min(1).default(1), id: z.string(), name: z.string().min(1), isDefault: z.boolean(), routing: savedRoutingSchema, includes: includesSchema
@@ -216,7 +219,7 @@ export async function deletePersonality(realmRoot: string, id: string, expectedR
   await writeDocument(profileInstructionsPath(realmRoot, id), null, expectedRevision, api)
 }
 
-// ── Custom slash commands (plugins/data/assistant/commands/<name>.md) ───────
+// ── Custom slash commands (commands/<name>.md in the data folder) ───────
 // One note per command, named by its file: frontmatter `description` and `arguments` (the menu's hint), optional
 // `includes`; the body is the prompt. `commands.md` is no longer read (20 Nov). Narrowed by per-connection and per-chat
 // command lists at dispatch time.

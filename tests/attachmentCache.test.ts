@@ -17,7 +17,7 @@ beforeEach(() => { shared.files = memoryFiles(); initBackend(api) })
 
 async function chatWithImage(id: string) {
   const sha = (id === 'chat-a' ? 'a' : 'b').repeat(64), key = cacheKey(id, sha)
-  const ref: AiImageRef = { name: 'screen.png', path: `.valley/plugins/data/assistant/chats/${id}/attachments/screen.png`, key: `${key}-model`, mime: 'image/jpeg', width: 2048, height: 1280, bytes: 4 }
+  const ref: AiImageRef = { name: 'screen.png', path: `.valley/plugins/data/nausicaa.assistant/chats/${id}/attachments/screen.png`, key: `${key}-model`, mime: 'image/jpeg', width: 2048, height: 1280, bytes: 4 }
   const page: AiImageRef = { ...ref, name: 'scan.pdf page 2', key: `${key}-p2`, page: 2 }
   const store = chatStore(api)
   await store.commit(id, { meta: { id, title: 'Farne', createdAt: 1, updatedAt: 1 }, messages: [{ id: 'u1', role: 'user', content: 'Look', images: [ref, page] }], events: [
@@ -42,5 +42,5 @@ it('removes the chat\'s cache entries with the chat and leaves other chats\' ent
   await deleteChatData('chat-a', api)
   for (const file of a.files) expect(shared.files.files.has(file)).toBe(false)
   for (const file of b.files) expect(shared.files.files.has(file)).toBe(true)
-  expect(shared.files.tree('/realm/.valley/plugins/data/assistant/chats').some(name => name.startsWith('chat-a'))).toBe(false)
+  expect(shared.files.tree('/realm/.valley/plugins/data/nausicaa.assistant/chats').some(name => name.startsWith('chat-a'))).toBe(false)
 })

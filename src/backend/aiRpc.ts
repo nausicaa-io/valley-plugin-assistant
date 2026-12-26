@@ -13,8 +13,8 @@ import { defineDriver, defineDriverMethod } from './contract'
 /**
  * Main-process AI capability behind the assistant plugin: starts streamed runs
  * (tokens/tool-calls flow back via `ai`/`stream` driver events), discovers
- * models, manages encrypted provider keys, and owns the `.valley/assistant`
- * config + chat store. Keys are write-only — never returned to the renderer.
+ * models, manages encrypted provider keys, and owns the configuration and
+ * chats of the plugin's data folder. Keys are write-only — never returned to the renderer.
  */
 const provider = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
 
@@ -187,7 +187,7 @@ export const aiDriver = defineDriver({
       await appendGuardAudit(root, payload.entry)
       return { ok: true }
     }),
-  // Pending channel approvals (C8) — persisted to `.valley/assistant/runtime/` so a
+  // Pending channel approvals (C8) — persisted in the plugin's data folder so a
   // Telegram button tapped after a restart is recognized (and the runtime trail is
   // legible). The live promise/resolver stays renderer-side; only this record is on disk.
   addPending: defineDriverMethod(z.object({
@@ -209,10 +209,6 @@ export const aiDriver = defineDriver({
       return { ok: true }
     }),
   listPending: defineDriverMethod(z.object({}).optional(), async (root) => ({ pending: await listPending(root) })),
-  // Plugin guard presets (C15): the snapshot the Guards "Plugin presets" panel
-  // renders — which plugins ship presets, their applied/skipped state, and whether
-  // a newer version needs review. The command/tool catalog itself is built
-  // renderer-side (from getAllCommands + the assistant tool catalog).
   listChats: defineDriverMethod(z.object({ limit: z.number().int().min(1).max(500).optional(), cursor: z.string().min(1).max(1024).optional() }).optional(), (root, payload) => listChatPage(root, payload ?? {})),
   readChat: defineDriverMethod(z.object({ id: z.string() }), async (root, payload) => ({ thread: await readChat(root, payload.id) })),
   saveChat: defineDriverMethod(z.object({ thread: chatThread }), (root, payload) => saveChat(root, payload.thread)),

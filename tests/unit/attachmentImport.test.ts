@@ -9,7 +9,7 @@ import { memoryStore } from '../memoryFiles'
 
 const hooks = vi.hoisted(() => ({ importFile: vi.fn(), reference: vi.fn() }))
 vi.mock('../../src/backend/attachments', () => ({ importAttachmentFile: hooks.importFile, referenceAttachments: hooks.reference }))
-const attachment = { id: 'b05d45cd-0d72-446e-9fdb-66ed917b1bd9', fileName: 'Mechanik Lösung.pdf', mime: 'application/pdf', kind: 'pdf' as const, path: '.valley/plugins/data/assistant/attachment/blob' }
+const attachment = { id: 'b05d45cd-0d72-446e-9fdb-66ed917b1bd9', fileName: 'Mechanik Lösung.pdf', mime: 'application/pdf', kind: 'pdf' as const, path: '.valley/plugins/data/nausicaa.assistant/attachment/blob' }
 beforeEach(() => { hooks.importFile.mockReset().mockResolvedValue(attachment); hooks.reference.mockReset().mockResolvedValue(undefined) })
 
 function fixture() {

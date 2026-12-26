@@ -13,7 +13,9 @@ it('may reach only the hosts of the channels it speaks to itself: model requests
 })
 
 it('declares no permission it does not use: accounts, native tools, another runtime or a cache of its own', () => {
-  expect(Object.keys(permissions).sort()).toEqual(['ai', 'credentials', 'incomingHttp', 'largeData', 'mcp', 'network', 'process', 'projectRoots', 'storage'])
+  expect(Object.keys(permissions).sort()).toEqual(['ai', 'credentials', 'incomingHttp', 'largeData', 'mcp', 'network', 'process', 'projectRoots', 'realm', 'storage'])
+  // Its file tools read and write notes anywhere in the realm, each write past the Guards; it reads no index.
+  expect(permissions.realm).toEqual({ read: 'all', write: 'all', index: false })
   // A turn runs in the plugin's backend: no program is shipped or started for it.
   expect(permissions.process).toEqual({ shell: true })
   expect(permissions.ai).toEqual(['discovery', 'chat', 'transcription'])

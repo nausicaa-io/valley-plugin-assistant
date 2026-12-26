@@ -181,16 +181,41 @@ async function reindex(realmRoot: string, id: string, api: OwnerApi): Promise<vo
   await updateChatSearch(async () => { const thread = await readChat(realmRoot, id, api); if (thread) await indexChat(thread, api) }, api)
 }
 
-export async function renameChat(realmRoot: string, id: string, value: string, api: OwnerApi = backendApi()): Promise<void> {
-  const title = clampChatTitle(value)
-  if (!title) throw new Error('Chat title is empty')
+export const chatPropertiesSchema = z.object({
+  title: z.string().max(10000), pinned: z.boolean(), profileId: z.string().max(256).nullable(),
+  model: z.object({ provider: z.string().min(1).max(64), model: z.string().min(1).max(512), connectionId: z.string().min(1).max(256).optional() }).strict().nullable(),
+  reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).nullable(),
+  commands: z.array(z.object({ name: z.string().trim().min(1).max(256), prompt: z.string().trim().min(1).max(500000), description: z.string().max(10000).optional(), argument: z.string().max(10000).optional() }).strict()).max(100)
+}).strict()
+/** What a person sets on a conversation. A null personality or effort, like a null model, means the default. */
+export type ChatProperties = z.infer<typeof chatPropertiesSchema>
+const propertiesOf = (meta: ChatFile): ChatProperties => ({ title: meta.title, pinned: meta.pinned === true, profileId: meta.profileId ?? null, model: meta.model ?? null, reasoningEffort: meta.reasoningEffort ?? null, commands: structuredClone(meta.commands ?? []) })
+
+export async function chatProperties(realmRoot: string, id: string, api: OwnerApi = backendApi()): Promise<ChatProperties | null> {
+  const meta = isChatId(id) ? await chatStore(api, realmRoot).meta(id) : null
+  return meta && propertiesOf(meta)
+}
+
+/** Changes a conversation's properties in its chat file and leaves its history alone. `expected` guards an undo. */
+export async function updateChatProperties(realmRoot: string, id: string, patch: Partial<ChatProperties>, api: OwnerApi = backendApi(), expected?: (current: ChatProperties) => boolean): Promise<void> {
+  const title = patch.title === undefined ? undefined : clampChatTitle(patch.title)
+  if (title === '') throw Object.assign(new Error('Chat title is empty'), { code: 'INVALID_INPUT', outcome: 'not-applied' })
   const store = chatStore(api, realmRoot)
   return runExclusive(`chat:${id}`, async () => {
     const meta = await existingChat(store, id, api)
-    await store.writeMeta(id, { ...meta, ...(meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}), title, titleOrigin: 'manual', titleRevision: (meta.titleRevision ?? 0) + 1 })
-    await reindex(realmRoot, id, api)
+    if (expected && !expected(propertiesOf(meta))) throw stale()
+    const { title: _title, pinned, ...values } = patch
+    const next: ChatFile = { ...meta, ...(Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value ?? undefined])) as Partial<ChatFile>), ...(pinned === undefined ? {} : { pinned: pinned || undefined }), model: values.model === undefined ? meta.model ?? null : values.model }
+    if (!next.commands?.length) delete next.commands
+    if (title !== undefined) Object.assign(next, meta.source ? { channelIdentity: meta.channelIdentity || meta.title } : {}, { title, titleOrigin: 'manual', titleRevision: (meta.titleRevision ?? 0) + 1 })
+    if (Object.keys(values).length) Object.assign(next, settingsRevision(meta, { ...next, configurationRevision: meta.configurationRevision ?? 0 }))
+    await store.writeMeta(id, next)
+    if (title !== undefined) await reindex(realmRoot, id, api)
   }, api)
 }
+
+export const renameChat = (realmRoot: string, id: string, title: string, api: OwnerApi = backendApi()): Promise<void> => updateChatProperties(realmRoot, id, { title }, api)
+export const setChatPinned = (realmRoot: string, id: string, pinned: boolean, api: OwnerApi = backendApi()): Promise<void> => updateChatProperties(realmRoot, id, { pinned }, api)
 
 export async function applyGeneratedTitle(realmRoot: string, id: string, title: string, expected: { title: string; revision: number }, api: OwnerApi = backendApi()): Promise<boolean> {
   if (!isChatId(id) || !title.trim()) return false
@@ -203,14 +228,6 @@ export async function applyGeneratedTitle(realmRoot: string, id: string, title: 
     await reindex(realmRoot, id, api)
     api.rpc.emit('conversations.changed', { id })
     return true
-  }, api)
-}
-
-export async function setChatPinned(realmRoot: string, id: string, pinned: boolean, api: OwnerApi = backendApi()): Promise<void> {
-  const store = chatStore(api, realmRoot)
-  return runExclusive(`chat:${id}`, async () => {
-    const meta = await existingChat(store, id, api)
-    await store.writeMeta(id, { ...meta, pinned: pinned || undefined })
   }, api)
 }
 

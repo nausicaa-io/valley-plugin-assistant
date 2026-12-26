@@ -25,20 +25,20 @@ const mockPreviews = () => {
 it('shows host audio and video previews without autoplay and preserves unreadable sticker metadata', async () => {
   const { api, players, createLocalPlayer } = mockPreviews()
   const { container } = render(<MessageAttachments files={[
-    { fileName: 'Bird call.ogg', path: '.valley/plugins/data/assistant/attachment/bird.ogg', kind: 'audio', mime: 'audio/ogg', metadata: { media: 'voice', duration: 4 } },
-    { fileName: 'Forest.webm', path: '.valley/plugins/data/assistant/attachment/forest.webm', kind: 'file', mime: 'video/webm', metadata: { media: 'videoNote' } },
-    { fileName: 'Moss.tgs', path: '.valley/plugins/data/assistant/attachment/moss.tgs', kind: 'file', mime: 'application/x-tgsticker', metadata: { media: 'sticker', animated: true, interpretation: 'unavailable' } },
+    { fileName: 'Bird call.ogg', path: '.valley/plugins/data/nausicaa.assistant/attachment/bird.ogg', kind: 'audio', mime: 'audio/ogg', metadata: { media: 'voice', duration: 4 } },
+    { fileName: 'Forest.webm', path: '.valley/plugins/data/nausicaa.assistant/attachment/forest.webm', kind: 'file', mime: 'video/webm', metadata: { media: 'videoNote' } },
+    { fileName: 'Moss.tgs', path: '.valley/plugins/data/nausicaa.assistant/attachment/moss.tgs', kind: 'file', mime: 'application/x-tgsticker', metadata: { media: 'sticker', animated: true, interpretation: 'unavailable' } },
   ]} />)
   await waitFor(() => expect(container.querySelector('[data-media-session]')).toBeTruthy())
   expect(container.querySelector('audio, video')).toBeNull()
   expect(createLocalPlayer).toHaveBeenCalledTimes(2)
   expect(createLocalPlayer).toHaveBeenCalledWith(expect.objectContaining({ preview: true }))
   expect(players.every(player => player.play.mock.calls.length === 0)).toBe(true)
-  expect(players[0].load).toHaveBeenCalledWith(expect.objectContaining({ path: '.valley/plugins/data/assistant/attachment/bird.ogg' }), { autoplay: false, position: 0 })
+  expect(players[0].load).toHaveBeenCalledWith(expect.objectContaining({ path: '.valley/plugins/data/nausicaa.assistant/attachment/bird.ogg' }), { autoplay: false, position: 0 })
   expect(screen.getByText('Moss.tgs')).toBeTruthy()
   expect(screen.getByText('Preview unavailable; the original is retained.')).toBeTruthy()
   fireEvent.click(screen.getAllByRole('button', { name: 'Open original' })[2])
-  expect(api.workspace.openFile).toHaveBeenCalledWith('.valley/plugins/data/assistant/attachment/moss.tgs')
+  expect(api.workspace.openFile).toHaveBeenCalledWith('.valley/plugins/data/nausicaa.assistant/attachment/moss.tgs')
 })
 
 it('routes preview controls to the player and disposes it when the message unmounts', async () => {
@@ -75,9 +75,9 @@ it('never previews executable documents or arbitrary remote paths', () => {
 it('shows an Office file\'s type from its extension with a document glyph, also for cards stored as application/zip', async () => {
   mockPreviews()
   const { container } = render(<MessageAttachments files={[
-    { fileName: 'sample.docx', path: '.valley/plugins/data/assistant/chats/c/attachments/sample.docx', kind: 'file', mime: 'application/zip' },
-    { fileName: 'plan.ods', path: '.valley/plugins/data/assistant/chats/c/attachments/plan.ods', kind: 'file', mime: 'application/vnd.oasis.opendocument.spreadsheet' },
-    { fileName: 'bundle.zip', path: '.valley/plugins/data/assistant/chats/c/attachments/bundle.zip', kind: 'file', mime: 'application/zip' }
+    { fileName: 'sample.docx', path: '.valley/plugins/data/nausicaa.assistant/chats/c/attachments/sample.docx', kind: 'file', mime: 'application/zip' },
+    { fileName: 'plan.ods', path: '.valley/plugins/data/nausicaa.assistant/chats/c/attachments/plan.ods', kind: 'file', mime: 'application/vnd.oasis.opendocument.spreadsheet' },
+    { fileName: 'bundle.zip', path: '.valley/plugins/data/nausicaa.assistant/chats/c/attachments/bundle.zip', kind: 'file', mime: 'application/zip' }
   ]} />)
   const details = [...container.querySelectorAll('.assistant-media-card')].map(card => card.querySelector('.assistant-media-detail')?.textContent)
   expect(details).toEqual(['DOCX', 'ODS', 'application/zip'])

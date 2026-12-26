@@ -26,13 +26,13 @@ async function setup(repository = memoryStore()) {
 describe('plan artifacts written by the plugin', () => {
   it('writes the four artifacts and the bound instruction snapshot into the chat folder, once per revision', async () => {
     const { repository, service, thread, plan } = await setup()
-    expect(plan.directory).toBe('.valley/plugins/data/assistant/chats/fern/plans/r1')
+    expect(plan.directory).toBe('.valley/plugins/data/nausicaa.assistant/chats/fern/plans/r1')
     expect(repository.memory.tree(`/realm/${plan.directory}`)).toEqual([...PLAN_FILES, 'instructions.md'].sort())
     for (const name of PLAN_FILES) expect(repository.memory.text(`/realm/${plan.directory}/${name}`)).toBe(files[name])
     expect(repository.memory.text(`/realm/${plan.directory}/instructions.md`)).toBe('Instructions')
     expect(plan.artifactHash).toBe(planHash(files))
     // Nothing goes to the old host path at the top of the data folder.
-    expect(repository.memory.tree('/realm/.valley/plugins/data/assistant/plans')).toEqual([])
+    expect(repository.memory.tree('/realm/.valley/plugins/data/nausicaa.assistant/plans')).toEqual([])
     await expect(service.present(thread, 'scope', plan.id, 1, files, { hash: state.hash, text: 'Instructions' })).rejects.toThrow('already exists')
     await expect(service.present({ ...thread, mode: 'execute' }, 'scope', plan.id, 7, files, { hash: state.hash, text: 'Instructions' })).rejects.toThrow('planning mode')
   })

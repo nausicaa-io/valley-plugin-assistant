@@ -21,7 +21,7 @@ import { datasetFixture } from './backendDatasetFixture'
 
 // ── A realm in memory ─────────────────────────────────────────────────────────
 
-const DATA = '.valley/plugins/data/assistant'
+const DATA = '.valley/plugins/data/nausicaa.assistant'
 const files = new Map<string, Uint8Array>(), grants = new Map<string, string>(), revisions = new Map<string, { content: string | null; revision: number }>()
 /** Files that cannot be looked at now, and files that can be seen but not read. */
 const busy = new Set<string>(), locked = new Set<string>()

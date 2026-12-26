@@ -4,7 +4,7 @@ import { backendApi } from '../runtime'
 
 type OwnerApi = Pick<PluginBackendOperationContext['api'], 'storage'>
 
-/** The file operations the Assistant's stores need. Paths are absolute virtual paths (`<realm>/.valley/plugins/data/assistant/…`). */
+/** The file operations the Assistant's stores need. Paths are absolute virtual paths (`<realm>/.valley/plugins/data/<plugin id>/…`). */
 export interface StoreFiles {
   read(file: string): Promise<string | null>
   /** The text from byte `offset` to the end and the end offset; null when the file is missing. */
