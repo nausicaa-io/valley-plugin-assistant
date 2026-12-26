@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AiChatThread, ChannelMessage } from '../src/types'
 import type { RuntimeHooks } from '../src/backend/runtimes'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
@@ -7,6 +7,7 @@ import { telegramQuestion, whatsappQuestion } from '../src/backend/channels/ques
 import { validateContent, WHATSAPP_LIMITS } from '../src/backend/channels/capabilities'
 import { ChannelActions } from '../src/backend/channels/actions'
 import { acceptsSender } from '../src/backend/channels/senders'
+import { QUESTION_TTL_MS } from '../src/backend/questions'
 import { t } from '../src/backend/runtime'
 
 const options = (...labels: string[]) => labels.map(label => ({ label }))
@@ -229,9 +230,63 @@ describe('answer buttons on WhatsApp', () => {
   })
 })
 
-describe('answer buttons in the app', () => {
-  const appThread = (): AiChatThread => ({ id: '9c3f1d22-7c55-4d8e-8f0e-3a1f6a1b2c4d', title: 'Beds', createdAt: 1, updatedAt: 1, messages: [] })
+const appThread = (): AiChatThread => ({ id: '9c3f1d22-7c55-4d8e-8f0e-3a1f6a1b2c4d', title: 'Beds', createdAt: 1, updatedAt: 1, messages: [] })
 
+describe('a question past its time never blocks the chat', () => {
+  const real = Date.now
+  afterEach(() => { Date.now = real })
+  const pastItsTime = () => { Date.now = () => real() + QUESTION_TTL_MS + 1000 }
+  const lastUser = () => (channelFixture.infer.mock.calls.at(-1)![0] as { request: { messages: Array<{ role: string; content: string }> } }).request.messages.filter(item => item.role === 'user').at(-1)?.content
+  const group = (text: string, id: string, senderId: string) => message(text, id, { chatRef: '-100', senderId, chatType: 'supergroup' })
+  const askedInGroup = async (runtime: ReturnType<typeof createBackendChannelFixture>['runtime']) => {
+    channelFixture.channels[0].allowFrom = ['-100', 'sender', 'other']
+    channelFixture.infer.mockImplementationOnce(ask({ question: 'Which bed first?', options: options('North', 'South') }))
+    const { conversationId } = await runtime.inbound('telegram', group('Water the beds', 'ask-group', 'sender'))
+    await vi.waitFor(() => expect(runtime.coordinator.snapshot(conversationId)).toMatchObject({ state: 'AWAITING_QUESTION', error: null }))
+    return { conversationId, question: runtime.coordinator.snapshot(conversationId)!.thread!.question! }
+  }
+
+  it('runs another group member\'s message as an ordinary turn', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const { conversationId, question } = await askedInGroup(runtime)
+    pastItsTime()
+    await runtime.inbound('telegram', group('Water the lawn', 'later', 'other'))
+    await vi.waitFor(() => expect(runtime.coordinator.snapshot(conversationId)).toMatchObject({ state: 'IDLE', error: null }))
+    expect(lastUser()).toBe('Water the lawn')
+    expect((await runtime.store.log(conversationId)).questions.get(question.id)).toMatchObject({ state: 'CLOSED', closed: 'expired' })
+  })
+
+  it('lets another group member clear the chat', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const { conversationId } = await askedInGroup(runtime)
+    pastItsTime()
+    await runtime.inbound('telegram', group('/clear', 'clear', 'other'))
+    await vi.waitFor(() => expect(runtime.coordinator.snapshot(conversationId)).toMatchObject({ state: 'IDLE', error: null }))
+    expect(runtime.coordinator.snapshot(conversationId)!.thread).toMatchObject({ question: null })
+    expect(runtime.coordinator.snapshot(conversationId)!.thread!.messages.some(item => item.content.includes('Water the beds'))).toBe(false)
+  })
+
+  it('runs an option pressed too late in Valley as ordinary text', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const thread = appThread(); channelFixture.threads.set(thread.id, thread)
+    channelFixture.infer.mockImplementationOnce(ask({ question: 'Which bed first?', options: options('North', 'South') }))
+    await runtime.submit({ id: 'first', conversationId: thread.id, text: 'Water the beds' })
+    await vi.waitFor(() => expect(runtime.coordinator.snapshot(thread.id)?.state).toBe('AWAITING_QUESTION'))
+    const question = runtime.coordinator.snapshot(thread.id)!.thread!.question!
+    pastItsTime()
+    const late = { id: 'late', conversationId: thread.id, text: 'South', questionId: question.id, answerOption: 1 }
+    await runtime.submit(late)
+    await runtime.coordinator.waitForTurn(thread.id, 'late')
+    expect(runtime.coordinator.snapshot(thread.id)).toMatchObject({ state: 'IDLE', error: null })
+    expect(lastUser()).toBe('South')
+    // The same submission again is the same turn.
+    const calls = channelFixture.infer.mock.calls.length
+    await runtime.submit(late)
+    expect(channelFixture.infer).toHaveBeenCalledTimes(calls)
+  })
+})
+
+describe('answer buttons in the app', () => {
   it('answers by button, refuses a stale answer and lets a newer turn close a question that takes only options', async () => {
     const { runtime } = createBackendChannelFixture()
     const thread = appThread(); channelFixture.threads.set(thread.id, thread)

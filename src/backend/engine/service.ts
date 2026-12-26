@@ -233,10 +233,12 @@ export class AssistantRuntime {
       // Anything that does not answer it (a command, a turn after the question expired, other text where only the options
       // count) is a newer turn: the question closes and the turn runs as an ordinary one.
       const expired = ((await store.log(input.conversationId)).questions.get(open.id)?.expiresAt ?? 0) <= Date.now()
+      // An option pressed too late is that text, no longer an answer to the closed question.
+      const { questionId: _question, answerOption: _option, ...ordinary } = input
       await this.coordinator.change(input.conversationId, async thread => {
         if (thread.question?.id === open.id) thread.question = null
         if (thread.mode === 'plan' && thread.plan && thread.plan.status === 'review') thread.plan.status = 'changes'
-        return { turn: input, effects: [...effects, { type: 'question/closed', id: open.id, reason: expired ? 'expired' : 'superseded' }] }
+        return { turn: ordinary, effects: [...effects, { type: 'question/closed', id: open.id, reason: expired ? 'expired' : 'superseded' }] }
       }, api)
       return this.coordinator.snapshot(input.conversationId)!
     }
@@ -261,8 +263,10 @@ export class AssistantRuntime {
   private async questionAnswer(input: TurnSubmission, id: string, connectionId: string, senderId: string, thread: AiChatThread, api: PluginBackendOperationContext['api']) {
     const question: Question | undefined = (await this.store.as(api).log(input.conversationId)).questions.get(id)
     if (!question || question.state !== 'OPEN') return null
+    // Past its time a question is nobody's any more: whoever writes next starts an ordinary turn.
+    if (question.expiresAt <= Date.now()) return null
     if (question.connectionId !== connectionId || question.recipientId !== senderId) throw new Error('This question belongs to another sender')
-    if (question.expiresAt <= Date.now() || input.callbackData) return null
+    if (input.callbackData) return null
     const surface: QuestionSurface = connectionId === 'local' ? 'app' : surfaceOfThread(thread)
     if (input.answerOption !== undefined) {
       if (!question.options[input.answerOption] || question.options[input.answerOption].label !== input.text) throw new Error('This answer does not match the question\'s options')
