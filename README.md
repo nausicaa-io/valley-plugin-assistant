@@ -122,14 +122,16 @@ Everything lives under `.valley/plugins/data/assistant/`, in files. The only SDK
 ```text
 assistant/
 ├── settings.v2.md                 all plugin settings (frontmatter) and instruction links; a value this version refuses is
-│                                  named in Settings, replaced by the last valid one or the default, and stays in the note
+│                                  named in Settings and stays in the note; the last valid one applies, else its stricter
+│                                  side (no turn without the default personality, no skill, no automatic names)
 ├── instructions/                  built-in instruction notes plus drop-in notes (rules) applied to every conversation
 ├── personalities/<id>.md          one note per personality (frontmatter name and routing, body = instructions)
 ├── commands/<name>.md             custom slash commands: the file name is the command, frontmatter description and
 │                                  arguments (the menu's hint), the body is the prompt (`{args}` or `$ARGUMENTS`)
 ├── skills/<name>/SKILL.md         the user's own skills (and files they reference); a name of a bundled skill replaces it
 ├── projects/<project id>.md       name, source-folder grant ids and times in frontmatter, shared instructions in the body
-├── channels/index.md, policies.json   the enabled connections and their Guard layers
+├── channels/index.md, policies.json   the enabled connections and their Guard layers; no connection runs without the second
+│                                  file, and one taken out of the list by hand keeps its layers
 ├── channels/<channel id>/
 │   ├── channel.md                 connection settings and instructions (credentials stay in core)
 │   ├── inbound.jsonl              provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
