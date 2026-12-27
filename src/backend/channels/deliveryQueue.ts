@@ -37,7 +37,11 @@ const backoff = ([first, most]: readonly [number, number], attempts: number): nu
 
 /** The messages of one chat that wait: the first is tried when `dueAt` comes, the others follow it. */
 interface Lane { channelId: string; ids: string[]; state: DeliveryState; dueAt: number; attempts: number; timer?: ReturnType<typeof setTimeout> }
-interface Shared { owner: DeliveryQueue; lanes: Map<string, Lane>; changed: Set<(delivery: OutboundDelivery) => void>; arrived: Set<(delivery: OutboundDelivery) => void> }
+type ProviderState = 'DELIVERED' | 'READ' | 'FAILED'
+/** `early`: what WhatsApp said of a message whose id no record has yet; it can come before the answer to the request that sent it. */
+interface Shared { owner: DeliveryQueue; lanes: Map<string, Lane>; changed: Set<(delivery: OutboundDelivery) => void>; arrived: Set<(delivery: OutboundDelivery) => void>; early: Map<string, { state: ProviderState; error?: string }> }
+const STRENGTH: Record<ProviderState, number> = { FAILED: 0, DELIVERED: 1, READ: 2 }, EARLY_KEPT = 200
+const earlyKey = (channelId: string, providerMessageId: string): string => JSON.stringify([channelId, providerMessageId])
 // Every operation has a queue of its own access; what waits outlives the operation, so it is shared and belongs to the first queue, the backend's.
 const waiting = new WeakMap<object, Shared>()
 
@@ -53,7 +57,7 @@ export class DeliveryQueue {
   /** `open` prepares a waiting message for its next try: the same checks as the first one, with the backend's own access. */
   constructor(private channels: ChannelStore, private open?: (delivery: OutboundDelivery) => Promise<Dispatch>) {
     const known = waiting.get(channels.cache)
-    this.shared = known ?? { owner: this, lanes: new Map(), changed: new Set(), arrived: new Set() }
+    this.shared = known ?? { owner: this, lanes: new Map(), changed: new Set(), arrived: new Set(), early: new Map() }
     if (!known) waiting.set(channels.cache, this.shared)
   }
 
@@ -181,6 +185,12 @@ export class DeliveryQueue {
       // Between two parts the message counts as not finished: a stop here sends the rest later and nothing twice.
       if (part !== delivery.parts!.at(-1)) delivery.state = 'PENDING'
       await this.persist(delivery)
+      const channelId = channelOf(delivery.destination)
+      for (const id of part.providerMessageIds) {
+        const early = this.shared.early.get(earlyKey(channelId, id))
+        // It waits for this message to be done.
+        if (early) void this.providerReceipt(channelId, id, early.state, early.error).catch(() => undefined)
+      }
     }
     if (delivery.parts?.every(part => DONE.has(part.state))) delivery.state = 'ACCEPTED'
     await this.persist(delivery)
@@ -228,9 +238,15 @@ export class DeliveryQueue {
     })
   }
 
-  async providerReceipt(channelId: string, providerMessageId: string, state: 'DELIVERED' | 'READ' | 'FAILED', error?: string): Promise<void> {
+  /** What the provider says became of a message. One no record knows yet is kept in memory: its request may still wait for its answer. */
+  async providerReceipt(channelId: string, providerMessageId: string, state: ProviderState, error?: string): Promise<void> {
+    const { early } = this.shared, key = earlyKey(channelId, providerMessageId), known = early.get(key)
+    // Kept before the records are read, so a record written meanwhile finds it.
+    if (!known || STRENGTH[state] >= STRENGTH[known.state]) early.set(key, { state, error })
+    if (early.size > EARLY_KEPT) early.delete(early.keys().next().value!)
     for (const delivery of await this.channels.all<OutboundDelivery>(channelId, 'delivery')) {
       if (!delivery.providerMessageIds.includes(providerMessageId)) continue
+      early.delete(key)
       await runExclusive(`delivery:${delivery.id}`, async () => {
         const current = await this.get(channelId, delivery.id)
         if (!current) return
