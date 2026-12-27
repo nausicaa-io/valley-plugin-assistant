@@ -1157,6 +1157,19 @@ describe('Assistant package persistence', () => {
       } finally { run.mockRestore() }
     })
 
+    it('submits no turn to a Telegram or WhatsApp conversation, an unknown one or under the id of a plan approval', async () => {
+      const submit = vi.spyOn(AssistantRuntime.prototype, 'submit')
+      try {
+        await saved('fern')
+        for (const source of ['telegram', 'whatsapp'] as const) await saveChat('/realm', { id: source, title: 'Remote', createdAt: 1, updatedAt: 1, source, channelId: source, chatRef: '123', messages: [] })
+        const send = (conversationId: string, id = 'turn') => commandOf('sessionSubmitCommand')({ input: { id, conversationId, text: 'Hello' } })
+        for (const remote of ['telegram', 'whatsapp']) await expect(send(remote)).rejects.toMatchObject({ code: 'REMOTE_CONVERSATION', outcome: 'not-applied' })
+        await expect(send('no-such-chat')).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
+        await expect(send('fern', 'approval:plan')).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
+        expect(submit).not.toHaveBeenCalled()
+      } finally { submit.mockRestore() }
+    })
+
     it('keeps a pin set between two turns of the same conversation', async () => {
       await saved('fern')
       const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, turn, controls) => {
