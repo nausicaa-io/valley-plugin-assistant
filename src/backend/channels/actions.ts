@@ -1,6 +1,7 @@
 import type { ChannelStore } from '../persistence/channelStore'
 import { chatStore, type ChatStore } from '../persistence/chatStore'
 import { runExclusive } from '../fileQueue'
+import { t } from '../runtime'
 import type { MessageDestination, MessageContent } from '../../contracts/channel'
 import type { ChannelBus } from './bus'
 import type { OutboundDelivery } from './deliveryQueue'
@@ -119,7 +120,7 @@ export async function sendChannelChoices(channels: ChannelStore, bus: Pick<Chann
       const choices: Array<{ label: string; value: string }> = []
       if (!input.choices.length || input.choices.length > (input.destination.kind === 'whatsapp' ? 10 : 20)) throw new Error('Too many choices for this channel')
       for (const choice of input.choices) choices.push({ label: choice.label, value: await handles.issue(input.destination.conversationId, choice.value, actor) })
-      const content: ChoiceBundle['content'] = input.destination.kind === 'whatsapp' && choices.length > 3 ? { type: 'list', text: input.text, button: 'Choose answer', sections: [{ title: 'Answers', rows: choices.map(choice => ({ id: choice.value, title: [...choice.label].slice(0, 24).join('') })) }] } : { type: 'buttons', text: input.text, choices: choices.map(choice => ({ ...choice, label: input.destination.kind === 'whatsapp' ? [...choice.label].slice(0, 20).join('') : choice.label })) }
+      const content: ChoiceBundle['content'] = input.destination.kind === 'whatsapp' && choices.length > 3 ? { type: 'list', text: input.text, button: t('assistant.question.listButton'), sections: [{ title: t('assistant.question.listSection'), rows: choices.map(choice => ({ id: choice.value, title: [...choice.label].slice(0, 24).join('') })) }] } : { type: 'buttons', text: input.text, choices: choices.map(choice => ({ ...choice, label: input.destination.kind === 'whatsapp' ? [...choice.label].slice(0, 20).join('') : choice.label })) }
       bundle = { id, conversationId: input.destination.conversationId, destination: input.destination, content, kind: 'choices', state: 'WAITING' }
       await channels.put(channelId, 'reply', bundle)
     }

@@ -1,5 +1,6 @@
 import type { MessageContent, MessageDestination } from '../../contracts/channel'
 import type { AiMessage } from '../../types'
+import { t } from '../runtime'
 
 /** Every surface gets the same reply shape: a short opening line saying what will happen, then the work, then a summary. */
 export const replyShapeInstruction = 'Reply shape, on every surface: when you will use tools, start with one short sentence saying what you will do, written before the first tool call, and end with a short summary of what you did and the result. A question you can answer directly gets the answer itself, with no opening sentence, no summary and no remark about tools.'
@@ -10,13 +11,13 @@ export const stoppedNote = '[The user stopped this request before it finished. D
 export const modelMessages = <T extends { role: string; content: string; stopped?: boolean }>(messages: T[]): Omit<T, 'stopped'>[] => messages.map(({ stopped, ...message }) => stopped && message.role === 'user' ? { ...message, content: `${message.content}\n\n${stoppedNote}` } : message)
 
 export const clarifyInstruction = 'When you are not sure what the user means, or the request could reasonably mean different things that lead to different actions, do not guess: call ask_user with one short question and 2 to 6 options with short labels, so the user can tap an answer here, in Telegram or in WhatsApp. When you have a recommendation among them, pass its index as recommended. Their tap or typed answer continues this turn. Do not ask when one meaning is clearly the most likely or a sensible default exists; then act and say which you chose. An explicit request does not become unclear because of what is already open or what an earlier turn did: asked to open something in a new tab, open a new tab even when one is already open.'
-export const openingFallback = 'Working on it.'
+export const openingFallback = (): string => t('assistant.channel.workingOnIt')
 
 /** A failed turn ends with a plain reply saying so, in the app and on Telegram and WhatsApp, so a failure is never silent. */
 export function failureReply(runId: string | null, error: unknown): AiMessage {
   const raw = String(error)
   const code = (error as { code?: unknown } | null)?.code
-  return { id: `failure:${runId ?? crypto.randomUUID()}`, role: 'assistant', content: `This request failed and did not finish: ${raw.replace(/^Error:\s*/, '')}`, failure: raw, ...(typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,}$/.test(code) ? { failureCode: code } : {}), error: true, ts: Date.now() }
+  return { id: `failure:${runId ?? crypto.randomUUID()}`, role: 'assistant', content: t('assistant.channel.requestFailed', { error: raw.replace(/^Error:\s*/, '') }), failure: raw, ...(typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,}$/.test(code) ? { failureCode: code } : {}), error: true, ts: Date.now() }
 }
 
 type Send = (input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent }) => Promise<unknown>
@@ -45,7 +46,7 @@ export function channelPresence(input: { runId: string; destination: MessageDest
     async open(text: string | undefined) {
       if (opened || stopped) return
       opened = true
-      const line = text?.trim() || openingFallback
+      const line = text?.trim() || openingFallback()
       await input.send({ id: `opening:${input.runId}`, conversationId: destination.conversationId, destination, content: { type: 'text', text: line } })
     },
     /** Says once a turn that Valley asks for a permission. Plain text without buttons: it is answered in Valley only, never from the channel. */

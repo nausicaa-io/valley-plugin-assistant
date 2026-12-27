@@ -2,7 +2,7 @@ import type { SettingsDocument } from './backend/configuration/settings'
 import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
 import type { DriverResult } from '@valley/plugin-sdk/types'
 import type { ChannelsInfo, AiStreamEvent, ChannelMessage } from './types'
-import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardResult, AiModelsResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelsResult } from './apiTypes'
+import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardResult, AiModelsResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelAccessResult, ChannelsResult } from './apiTypes'
 export type ValleyPluginApi = HostApi & {
   assistant: AiDriver
   channels: ChannelDriver
@@ -87,6 +87,9 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         setConfig: (channelId, config, expectedRevisions) => driverCall('channels', 'setConfig', { channelId, config, expectedRevisions }) as Promise<ChannelsResult>,
         start: (channelId, expectedRevisions) => driverCall('channels', 'start', { channelId, expectedRevisions }) as Promise<ChannelsResult>,
         stop: (channelId, expectedRevisions) => driverCall('channels', 'stop', { channelId, expectedRevisions }) as Promise<ChannelsResult>,
+        access: (channelId) => driverCall('channels', 'access', { channelId }) as Promise<ChannelAccessResult>,
+        pair: (channelId) => driverCall('channels', 'pair', { channelId }) as Promise<ChannelAccessResult>,
+        allow: (channelId, senderId, chatRef) => driverCall('channels', 'allow', { channelId, senderId, chatRef }) as Promise<ChannelAccessResult>,
         send: (channelId, chatRef, text) => driverCall('channels', 'send', { channelId, chatRef, text }),
         sendButtons: (channelId, chatRef, text, buttons) =>
           driverCall('channels', 'sendButtons', { channelId, chatRef, text, buttons }),

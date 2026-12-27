@@ -2,7 +2,7 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 type OwnerApi = PluginBackendOperationContext['api']
 import type { ConfigurationApi } from '../configuration/documents'
 import { importAttachment, findAttachment } from '../attachments'
-import { t, backendApi } from '../runtime'
+import { t, backendApi, REALM_ROOT } from '../runtime'
 import path from 'path-browserify'
 import type { ChannelsInfo, ChannelInfo, ChannelMessage, CustomCommand, RoutingConfig } from '../../types'
 import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
@@ -29,6 +29,7 @@ import { telegramMenu } from '../../commands/registry'
 import { channelCapabilities } from './capabilities'
 import { DeliveryRejected } from './deliveryQueue'
 import { acceptsSender } from './senders'
+import { ChannelAccess } from './access'
 import { parseQuestionCallback } from '../../questions'
 import type { ChannelDispatchAttachment } from './mediaProbe'
 
@@ -94,15 +95,15 @@ function newInstanceId(type: string): string {
 }
 
 /**
- * Telegram's native "/" menu: the registry's channel commands, then the skills a channel chat can run and the user's custom
- * commands (`commands/<name>.md`), in the order of the composer's slash menu. A channel chat has no project, so skills that
- * need one are left out.
+ * Telegram's native "/" menu: the registry's channel commands, then the skills a channel chat can run, the connection's own
+ * commands and the user's custom commands (`commands/<name>.md`), in the order of the composer's slash menu. A channel chat
+ * has no project, so skills that need one are left out.
  */
-export async function channelCommandMenu(realmRoot: string, api?: OwnerApi): Promise<{ command: string; description: string }[]> {
+export async function channelCommandMenu(realmRoot: string, api?: OwnerApi, connection: CustomCommand[] = []): Promise<{ command: string; description: string }[]> {
   const owner = api ?? backendApi()
   const settings = await effectiveSettings(realmRoot, owner)
   const [{ skills }, custom] = await Promise.all([listSkills(realmRoot, settings.disabledSkills, owner), readCommands(realmRoot, owner)])
-  return telegramMenu(skills.filter(skill => skill.enabled && skill.userInvocable && !skill.requires.includes('project')).map(skillEntry), custom, t)
+  return telegramMenu(skills.filter(skill => skill.enabled && skill.userInvocable && !skill.requires.includes('project')).map(skillEntry), [...connection, ...custom], t)
 }
 
 class ChannelManager {
@@ -122,12 +123,46 @@ class ChannelManager {
   private held?: string
   /** The command menu last registered per channel, so an unchanged menu is never sent again. */
   private menus = new Map<string, string>()
+  /** The allow-list each running connection reads: pairing adds to it in place, so nobody has to restart the connection. */
+  private live = new Map<string, { root: string; allowFrom: string[] }>()
+  readonly access = new ChannelAccess({
+    allow: (id, ids) => this.addSenders(this.live.get(id)?.root ?? REALM_ROOT, id, ids),
+    reply: async (id, message, text) => { await this.dispatch(await this.origin(id, message), { type: 'text', text, format: 'plain' }) },
+    changed: id => emitDriverEvent('channels', 'channels.access', { channelId: id })
+  })
+
+  /** The chat a message came from, as a destination for an answer that belongs to no conversation. */
+  private async origin(id: string, message: ChannelInboundMessage): Promise<MessageDestination> {
+    const kind = this.instances.get(id)?.type ?? (await this.readConfig(REALM_ROOT))[id]?.type
+    if (kind !== 'telegram' && kind !== 'whatsapp') throw new Error(t('assistant.backend.unknownChannel', { value: id }))
+    return { kind, conversationId: `channel:${id}:${message.chatRef}`, channelId: id, chatRef: message.chatRef, topicId: message.topicId, chatType: message.chatType, ...(message.providerMessageId && !message.data ? { replyToMessageId: message.providerMessageId } : {}) }
+  }
+
+  /** Adds ids to a connection's allow-list, on disk and for the running connection. */
+  private async addSenders(realmRoot: string, id: string, ids: string[], again = true): Promise<void> {
+    const file = await this.readConfig(realmRoot), cfg = file[id]
+    if (!cfg) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
+    const missing = ids.filter(value => !cfg.allowFrom.some(entry => entry.trim() === value))
+    if (missing.length) {
+      cfg.allowFrom = [...cfg.allowFrom, ...missing]
+      try { await this.writeConfig(realmRoot, file, channelConfigurationRevisions(file)) } catch (error) {
+        // Settings saved in between: the list is read again, so neither change is lost.
+        if (!again || (error as { code?: string }).code !== 'REVISION_CONFLICT') throw error
+        return this.addSenders(realmRoot, id, ids, false)
+      }
+    }
+    const running = this.live.get(id)
+    if (running) running.allowFrom.push(...ids.filter(value => !running.allowFrom.some(entry => entry.trim() === value)))
+    emitDriverEvent('channels', 'channels.changed', {})
+  }
 
   /** Registers the command menu again on every running channel whose menu changed (skills or custom commands added, removed, switched). */
   async syncCommandMenus(realmRoot: string): Promise<void> {
-    const menu = await channelCommandMenu(realmRoot), text = JSON.stringify(menu)
+    const file = await this.readConfig(realmRoot)
     for (const [id, channel] of this.instances) {
-      if (!channel.registerCommands || this.menus.get(id) === text) continue
+      if (!channel.registerCommands) continue
+      const menu = await channelCommandMenu(realmRoot, undefined, file[id]?.commands), text = JSON.stringify(menu)
+      if (this.menus.get(id) === text) continue
       const token = await this.credential(realmRoot, id).catch(() => null)
       if (!token) continue
       this.menus.set(id, text)
@@ -174,14 +209,14 @@ class ChannelManager {
         if (message.data?.startsWith('choice:')) {
           if (!message.senderId) throw new Error('Configuration choice has no authenticated sender')
           const accepted = await new ChannelChoices(channelStore()).consume(message.data, { channelId: id, chatRef: message.chatRef, senderId: message.senderId, messageId: message.callbackMessageId }, (value, reply) => runtime.onInbound(id, reply ? { ...message, data: undefined, text: value } : { ...message, data: value }))
-          if (!accepted) throw new Error('This choice expired or belongs to another sender or message')
+          if (!accepted) throw new Error(t('assistant.channel.choiceGone'))
           return
         }
-        if (/^mdlp:|^mdls:/.test(message.data ?? '')) throw new Error('Unbound model choice rejected; use a current picker or /model')
+        if (/^mdlp:|^mdls:/.test(message.data ?? '')) throw new Error(t('assistant.channel.choiceGone'))
         if (message.data?.startsWith('action:')) {
           if (!this.actions || !runtime.onAction || !message.senderId) throw new Error('Plan action handler is unavailable')
           const accepted = await this.actions.consume(message.data, { channelId: id, chatRef: message.chatRef, senderId: message.senderId, messageId: message.callbackMessageId }, (action, actor) => runtime.onAction!(id, action, actor))
-          if (!accepted) throw new Error('This action has expired, was already used, or belongs to another conversation')
+          if (!accepted) throw new Error(t('assistant.channel.choiceGone'))
           return
         }
         await runtime.onInbound(id, message)
@@ -189,9 +224,7 @@ class ChannelManager {
       error: (id, error) => { const channel = this.instances.get(id); if (channel) channel.lastError = error; emitDriverEvent('channels', 'ingestion.failed', { channelId: id, error }); emitDriverEvent('channels', 'channels.changed', {}) },
       // dispatch only reaches allowed recipients, so a sender who is not allowed gets no reply.
       failed: async (id, message, error) => {
-        const config = (await this.readConfig('/realm'))[id]
-        if (config?.type !== 'telegram' && config?.type !== 'whatsapp') return
-        await this.dispatch({ kind: config.type, conversationId: `channel:${id}:${message.chatRef}`, channelId: id, chatRef: message.chatRef, topicId: message.topicId, chatType: message.chatType, ...(message.providerMessageId && !message.data ? { replyToMessageId: message.providerMessageId } : {}) }, { type: 'text', text: `This message failed and was not processed: ${error}`, format: 'plain' })
+        await this.dispatch(await this.origin(id, message), { type: 'text', text: t('assistant.channel.messageFailed', { error }), format: 'plain' })
       }
     })
   }
@@ -348,12 +381,15 @@ class ChannelManager {
     const secrets = await this.channelSecrets(realmRoot, channel.id, cfg)
     const current = (): boolean => version === this.generation && backendApi() === owner && this.instances.get(channel.id) === channel
     if (!current()) return
+    const allowFrom = [...cfg.allowFrom]
+    this.live.set(channel.id, { root: realmRoot, allowFrom })
     channel.start({
       token,
       config: this.runtimeConfig(cfg),
       secrets,
-      allowFrom: cfg.allowFrom,
-      ...(this.mediaQueue ? { ingest: async (msg: ChannelInboundMessage) => { if (!current()) throw new Error('Channel session is no longer active'); await this.mediaQueue!.accept(channel.id, msg) } } : {}),
+      allowFrom,
+      onRefused: async msg => { if (current()) await this.access.message(channel.id, msg, false) },
+      ...(this.mediaQueue ? { ingest: async (msg: ChannelInboundMessage) => { if (!current()) throw new Error('Channel session is no longer active'); if (await this.access.message(channel.id, msg, true)) return; await this.mediaQueue!.accept(channel.id, msg) } } : {}),
       onLifecycle: async event => {
         if (!current()) throw new Error('Channel session is no longer active')
         if (this.runtime) await this.runtime.onLifecycle(channel.id, event)
@@ -389,7 +425,7 @@ class ChannelManager {
         return withBackgroundOperation(realmRoot, () => this.saveInbound(realmRoot, channel.id, download))
       }
     })
-    const registration = channel.registerCommands ? channelCommandMenu(realmRoot).then(menu => { this.menus.set(channel.id, JSON.stringify(menu)); return channel.registerCommands!(token, menu) }) : undefined
+    const registration = channel.registerCommands ? channelCommandMenu(realmRoot, undefined, cfg.commands).then(menu => { this.menus.set(channel.id, JSON.stringify(menu)); return channel.registerCommands!(token, menu) }) : undefined
     if (registration) {
       this.registrations.add(registration)
       void registration.then(() => this.registrations.delete(registration), error => { this.registrations.delete(registration); if (current()) channel.lastError = error instanceof Error ? error.message : String(error) })
@@ -463,6 +499,7 @@ class ChannelManager {
     }
     await this.instances.get(id)?.stop()
     this.instances.delete(id)
+    this.live.delete(id); this.access.forget(id)
     await deleteSecret(realmRoot, channelKey(id))
     await deleteSecret(realmRoot, channelSecretKey(id, 'verifyToken'))
     await deleteSecret(realmRoot, channelSecretKey(id, 'appSecret'))
@@ -642,7 +679,7 @@ class ChannelManager {
       await channel.sendButtons(token, chatRef, text, buttons, this.runtimeConfig(cfg))
     } else {
       const hint = buttons.map((b) => `"${b.value}"`).join(' / ')
-      await channel.send(token, chatRef, `${text}\nReply ${hint}.`)
+      await channel.send(token, chatRef, `${text}\n${t('assistant.channel.replyWith', { choices: hint })}`)
     }
   }
 

@@ -117,7 +117,7 @@ export class ChannelReplyService {
           const binding = { conversationId: thread.id, planId: plan.id, revision: plan.revision!, artifactHash: plan.artifactHash!, instructionSnapshotId: plan.instructionSnapshotId! }
           const approve = await this.actions.issue({ ...binding, kind: 'plan.approve' }, actor, true)
           const refine = await this.actions.issue({ ...binding, kind: 'plan.refine' }, actor, true)
-          review = { id: reviewId, conversationId: thread.id, destination, state: 'WAITING', content: { type: 'buttons', text: `Review plan revision ${plan.revision}.`, choices: [{ label: t('assistant.plan.implement'), value: approve }, { label: t('assistant.plan.change'), value: refine }] } }
+          review = { id: reviewId, conversationId: thread.id, destination, state: 'WAITING', content: { type: 'buttons', text: t('assistant.channel.reviewPlan', { revision: plan.revision! }), choices: [{ label: t('assistant.plan.implement'), value: approve }, { label: t('assistant.plan.change'), value: refine }] } }
           await this.persist(review)
         }
         const receipt = await this.send(result, { id: review.id, destination: review.destination, content: review.content })

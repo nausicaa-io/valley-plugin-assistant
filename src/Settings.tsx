@@ -13,6 +13,7 @@ import { LuPlus, LuSparkles, LuGlobe, LuScrollText, LuExternalLink, LuSettings, 
 import { readConversation, updateConversation } from './commands'
 import type { ConfigurationStatus, ConfigurationDraft, ConfigurationNote } from './backend/configuration'
 import { InsightSection } from './trajectory/ConversationInsights'
+import { ChannelAccess, ChannelSetup, connectionState } from './ChannelAccess'
 
 const SettingsRow: typeof api.ui.settings.Row = props => React.createElement(api.ui.settings.Row, props)
 const Button: typeof api.ui.settings.Button = props => React.createElement(api.ui.settings.Button, props)
@@ -253,6 +254,9 @@ const ConnectionDetail: FC<{ channel: ChannelInfo; onBack(): void; onChanged(): 
   const [pending, setPending] = React.useState(false), [dirty, setDirty] = React.useState(false), [saved, setSaved] = React.useState(false)
   const [draftRevision, setDraftRevision] = React.useState(channel.configurationRevisions)
   React.useEffect(() => { if (!dirty) setDraftRevision(channel.configurationRevisions) }, [channel.configurationRevisions, dirty])
+  // Somebody was paired or allowed meanwhile: a later Save must not take them off the list again.
+  const allowed = (channel.allowFrom ?? []).join(', ')
+  React.useEffect(() => { if (!dirty) setDraft(current => ({ ...current, allowFrom: allowed })) }, [allowed, dirty])
   const busy = React.useRef(false)
   const run = async (operation: () => Promise<{ ok: boolean; error?: string }>) => {
     if (busy.current) return false
@@ -280,8 +284,10 @@ const ConnectionDetail: FC<{ channel: ChannelInfo; onBack(): void; onChanged(): 
   const fields: Array<{ key: 'token' | 'verifyToken' | 'appSecret'; label: string }> = channel.type === 'whatsapp' ? [{ key: 'token', label: uiText('auto.f69d5c7e6ea9') }, { key: 'verifyToken', label: uiText('auto.f952bc03ff37') }, { key: 'appSecret', label: uiText('auto.b2bd6aa20a30') }] : [{ key: 'token', label: uiText('auto.617a9b4cdbe6') }]
   return <><CrumbBand backTo={channel.type === 'telegram' ? 'Telegram' : 'WhatsApp'} current={channel.displayName} onBack={onBack} />
     <Section title={words('status')}>
-      <SettingsRow title={<span className="assistant-connection-state"><span className={`assistant-connection-indicator${channel.connected ? ' is-connected' : ''}`} />{channel.connected ? uiText('assistant.configuration.connected') : uiText('assistant.configuration.disconnected')}</span>} description={words('statusHelp')}><Button disabled={pending} onClick={() => void run(() => channel.running ? api.channels.stop(channel.id, channel.configurationRevisions) : api.channels.start(channel.id, channel.configurationRevisions))}>{channel.running ? uiText('auto.9e253470c876') : uiText('auto.952f375412e8')}</Button></SettingsRow>
+      <SettingsRow title={<span className="assistant-connection-state"><span className={`assistant-connection-indicator${channel.connected ? ' is-connected' : ''}`} />{connectionState(channel)}</span>} description={words('statusHelp')}><Button disabled={pending} onClick={() => void run(() => channel.running ? api.channels.stop(channel.id, channel.configurationRevisions) : api.channels.start(channel.id, channel.configurationRevisions))}>{channel.running ? uiText('auto.9e253470c876') : uiText('auto.952f375412e8')}</Button></SettingsRow>
     </Section>
+    <ChannelSetup channel={channel} />
+    <ChannelAccess channel={channel} onChanged={onChanged} />
     <Section title={words('connection')}>
       <SettingsRow title={words('name')}>{field('name', words('name'))}</SettingsRow>
       <SettingsRow title={words('allowFrom')} description={words('allowFromHelp')}>{field('allowFrom', words('allowFrom'))}</SettingsRow>
@@ -320,7 +326,7 @@ const ChannelPane: FC<{ type: 'telegram' | 'whatsapp' }> = ({ type }) => {
   if (current) return <ConnectionDetail key={current.id} channel={current} onBack={() => setSelected(null)} onChanged={refresh} />
   const add = async () => { if (adding) return; setAdding(true); try { const result = await api.channels.add(type, `${label} ${list.length + 1}`, configurationRevisions); if (!result.ok) throw new Error(result.error); await refresh(); if (result.data?.id) setSelected(result.data.id) } catch (error) { setError(String(error)) } finally { setAdding(false) } }
   return <>{error && <ErrorNotice error={error} />}
-    <ListPage title={uiText('auto.8f3509b64e0e')} addLabel={uiText('assistant.configuration.addConnection')} onAdd={() => void add()}><Status loading={!loaded && !error} pending={adding} />{loaded && !list.length && <p className="assistant-empty">{uiText('auto.032029fdbd4e')}</p>}{list.map(channel => <ListRow key={channel.id} glyph={type === 'telegram' ? <Telegram /> : <WhatsApp />} name={channel.displayName} sub={channel.connected ? uiText('assistant.configuration.connected') : uiText('assistant.configuration.disconnected')} onOpen={() => setSelected(channel.id)} />)}</ListPage>
+    <ListPage title={uiText('auto.8f3509b64e0e')} addLabel={uiText('assistant.configuration.addConnection')} onAdd={() => void add()}><Status loading={!loaded && !error} pending={adding} />{loaded && !list.length && <p className="assistant-empty">{uiText('auto.032029fdbd4e')}</p>}{list.map(channel => <ListRow key={channel.id} glyph={type === 'telegram' ? <Telegram /> : <WhatsApp />} name={channel.displayName} sub={connectionState(channel)} onOpen={() => setSelected(channel.id)} />)}</ListPage>
     <Section title={words('sidebar')}><ChannelVisibility type={type} /></Section>
   </>
 }

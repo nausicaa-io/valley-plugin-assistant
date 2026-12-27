@@ -505,6 +505,7 @@ const CSS = `
 .assistant-settings .settings-section > .settings-description, .assistant-settings .assistant-list-note { margin:0; color:var(--text-secondary); font-size:var(--small-font-size); line-height:1.5; }
 .assistant-settings .assistant-list-note { padding:10px 14px; border-bottom:1px solid var(--border-light); }
 .assistant-connection-state { display:inline-flex; align-items:center; gap:8px; }
+.assistant-pairing-code { font-size:var(--small-font-size); user-select:all; white-space:nowrap; }
 .assistant-readonly-value { min-width:0; color:var(--text-secondary); font-size:var(--small-font-size); overflow-wrap:anywhere; user-select:text; }
 .settings-row-control > .assistant-native-field { flex:1 1 150px; width:auto; min-width:0; }
 .assistant-preference-control { gap:6px; }

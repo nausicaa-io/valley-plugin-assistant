@@ -1,0 +1,233 @@
+import './backendFileFixture'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'fs'
+import { join } from 'path'
+import { tmpdir } from 'os'
+import type { PluginBackendApi } from '@valley/plugin-sdk'
+import { channelCommandMenu, channelManager } from '../src/backend/channels/manager'
+import { channelsDriver } from '../src/backend/channelsRpc'
+import { ChannelAccess } from '../src/backend/channels/access'
+import { PAIRING, PairingCodes, pairingCode } from '../src/backend/channels/pairing'
+import { createTelegramChannel } from '../src/backend/channels/telegram'
+import { createWhatsAppChannel } from '../src/backend/channels/whatsapp'
+import { backendApi, initBackend } from '../src/backend/runtime'
+import { channelKey, setSecret } from '../src/backend/secrets'
+import { channelConfigurationRevisions, readChannelConfigurations } from '../src/backend/configuration/channels'
+import type { ChannelInboundMessage, MessagingChannel, MessagingChannelContext } from '../src/backend/channels/types'
+import { parseCommand, resolveCommand } from '../src/commands/registry'
+
+vi.mock('../src/backend/channels/network', () => ({
+  telegramFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+  whatsappFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+  uploadFile: vi.fn(), readBoundedMedia: vi.fn()
+}))
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers() })
+
+// Synthetic ids: 4242 is the owner of the phone, 5150 a stranger, -1001 a group.
+const message = (text: string, patch: Partial<ChannelInboundMessage> = {}): ChannelInboundMessage => ({ providerEventId: crypto.randomUUID(), chatRef: '4242', senderId: '4242', chatType: 'private', from: 'fern', text, ...patch })
+
+describe('pairing codes', () => {
+  it('reads a code only from /pair, also with the bot named and in any spelling', () => {
+    expect(pairingCode('/pair ABCD2345')).toBe('ABCD2345')
+    expect(pairingCode(' /pair@field_bot abcd-2345 ')).toBe('ABCD2345')
+    for (const text of ['ABCD2345', 'please /pair ABCD2345', '/pairing ABCD2345', '/stop']) expect(pairingCode(text)).toBeNull()
+    expect(pairingCode('/pair')).toBe('')
+  })
+
+  it('takes a code once, for its own connection, and not after its time', () => {
+    vi.useFakeTimers()
+    const codes = new PairingCodes(), first = codes.create('bot')
+    expect(first.code).toMatch(/^[2-9A-HJ-NP-Z]{8}$/)
+    expect(codes.take('other', first.code)).toBeUndefined()
+    expect(codes.take('bot', first.code)).toMatchObject({ code: first.code })
+    expect(codes.take('bot', first.code)).toBeUndefined()
+    const second = codes.create('bot')
+    vi.advanceTimersByTime(PAIRING.ttlMs)
+    expect(codes.take('bot', second.code)).toBeUndefined()
+    expect(codes.current('bot')).toBeUndefined()
+  })
+
+  it('ends a code after five wrong tries, and a new code replaces the old one', () => {
+    const codes = new PairingCodes(), old = codes.create('bot'), code = codes.create('bot')
+    expect(codes.take('bot', old.code)).toBeUndefined()
+    for (let tries = 1; tries < PAIRING.tries; tries++) codes.take('bot', 'WRONG222')
+    expect(codes.take('bot', code.code)).toBeUndefined()
+  })
+})
+
+describe('who tried to write', () => {
+  const access = () => { const ports = { allow: vi.fn(async () => {}), reply: vi.fn(async () => {}), changed: vi.fn() }, access = new ChannelAccess(ports); return { ports, access, refused: () => access.info('bot').refused } }
+
+  it('lists a refused person once with a count, answers nothing, and keeps no text of theirs', async () => {
+    const { access: list, ports, refused } = access()
+    expect(await list.message('bot', message('let me in', { chatRef: '5150', senderId: '5150', from: 'moss\u202e\nadmin' }), false)).toBe(true)
+    await list.message('bot', message('hello?', { chatRef: '5150', senderId: '5150', from: 'moss' }), false)
+    await list.message('bot', message('run it', { chatRef: '-1001', senderId: '5150', chatType: 'supergroup' }), false)
+    expect(refused()).toMatchObject([{ chatRef: '-1001', senderId: '5150', count: 1 }, { chatRef: '5150', senderId: '5150', count: 2, name: 'moss' }])
+    expect(JSON.stringify(list.info('bot'))).not.toMatch(/let me in|hello|run it/)
+    expect(ports.reply).not.toHaveBeenCalled()
+    expect(ports.allow).not.toHaveBeenCalled()
+    expect(ports.changed).toHaveBeenCalledTimes(2)
+  })
+
+  it('cleans a name, lists no button press and nobody without an id, and holds at most twenty people', async () => {
+    const { access: list, refused } = access()
+    await list.message('bot', message('hi', { senderId: '1', chatRef: '1', from: 'moss\u202e\nadmin' }), false)
+    expect(refused()[0].name).toBe('moss admin')
+    await list.message('bot', message('', { senderId: '2', chatRef: '2', data: 'q:0f8fad5bd9cb:0' }), false)
+    await list.message('bot', message('post', { senderId: undefined, chatRef: '-3' }), false)
+    expect(refused()).toHaveLength(1)
+    for (let id = 10; id < 40; id++) await list.message('bot', message('hi', { senderId: String(id), chatRef: String(id) }), false)
+    expect(refused()).toHaveLength(20)
+    expect(refused()[0].senderId).toBe('39')
+  })
+
+  it('allows whoever writes the code, in a group the group and that person only; a wrong code does nothing', async () => {
+    const { access: list, ports, refused } = access(), { code } = list.codes.create('bot')
+    await list.message('bot', message('/pair WRONG222'), false)
+    expect(ports.allow).not.toHaveBeenCalled(); expect(ports.reply).not.toHaveBeenCalled()
+    expect(refused()).toHaveLength(1)
+    await list.message('bot', message(`/pair ${code}`), false)
+    expect(ports.allow).toHaveBeenCalledWith('bot', ['4242'])
+    expect(ports.reply).toHaveBeenCalledWith('bot', expect.objectContaining({ chatRef: '4242' }), expect.stringContaining('paired'))
+    expect(refused()).toEqual([])
+    const again = list.codes.create('bot')
+    await list.message('bot', message(`/pair ${again.code}`, { chatRef: '-1001', chatType: 'supergroup' }), false)
+    expect(ports.allow).toHaveBeenLastCalledWith('bot', ['-1001', '4242'])
+  })
+
+  it('keeps the code when the list could not be saved', async () => {
+    const { access: list, ports } = access(), { code } = list.codes.create('bot')
+    ports.allow.mockRejectedValueOnce(new Error('Disk full'))
+    await list.message('bot', message(`/pair ${code}`), false)
+    expect(list.info('bot')).toMatchObject({ problem: 'Disk full', pairing: { code } })
+    expect(ports.reply).not.toHaveBeenCalled()
+    await list.message('bot', message(`/pair ${code}`), false)
+    expect(list.info('bot').problem).toBeUndefined()
+    expect(ports.reply).toHaveBeenCalledOnce()
+  })
+
+  it('takes a /pair of someone who is allowed already, so no code reaches a conversation, and leaves every other message alone', async () => {
+    const { access: list, ports } = access(), { code } = list.codes.create('bot')
+    expect(await list.message('bot', message('water the beds'), true)).toBe(false)
+    expect(await list.message('bot', message(`/pair ${code}`), true)).toBe(true)
+    expect(ports.allow).not.toHaveBeenCalled()
+    expect(ports.reply).toHaveBeenCalledWith('bot', expect.anything(), expect.stringContaining('already'))
+    expect(list.codes.current('bot')?.code).toBe(code)
+  })
+})
+
+describe('access to a running connection', () => {
+  let root: string, context: MessagingChannelContext | undefined, starts = 0, menus: Array<Array<{ command: string }>> = []
+  const configuration = async () => readChannelConfigurations(root, {} as Record<string, { allowFrom: string[]; commands?: unknown[] }>)
+  const revisions = async () => channelConfigurationRevisions(await readChannelConfigurations(root, {}))
+  const start = async () => {
+    const id = await channelManager.add(root, 'telegram', 'Field bot', await revisions())
+    await setSecret(root, channelKey(id), 'TOKEN', [{ host: 'api.telegram.org', port: 443, security: 'tls' }])
+    await channelManager.start(root, id, await revisions())
+    return id
+  }
+  beforeEach(async () => {
+    root = await fs.mkdtemp(join(tmpdir(), 'assistant-access-')); starts = 0; context = undefined; menus = []
+    channelManager.registerFactory('telegram', (id, name) => {
+      const channel: MessagingChannel = { id, type: 'telegram', displayName: name, running: false, start(next) { context = next; channel.running = true; starts++ }, stop() { channel.running = false }, async send() {}, async registerCommands(_token, menu) { menus.push(menu) } }
+      return channel
+    }, ['api.telegram.org'])
+  })
+  afterEach(async () => { await channelManager.stopAll(); await fs.rm(root, { recursive: true, force: true }) })
+
+  it('pairs a phone without restarting the connection, and the next message is accepted', async () => {
+    const inbound = vi.fn(async () => {}), dispatch = vi.spyOn(channelManager, 'dispatch').mockResolvedValue(['1'])
+    channelManager.bindRuntime({ onInbound: inbound, onLifecycle: async () => {} })
+    const id = await start()
+    const { pairing } = await channelsDriver.pair.run(root, { channelId: id }) as { pairing: { code: string } }, { code } = pairing
+    await context!.onRefused!(message(`/pair ${code}`))
+    expect((await configuration())[id].allowFrom).toEqual(['4242'])
+    expect(context!.allowFrom).toEqual(['4242'])
+    expect(starts).toBe(1)
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ channelId: id, chatRef: '4242' }), expect.objectContaining({ type: 'text' }))
+    // Pairing is no turn: nothing of it reaches a conversation.
+    expect(inbound).not.toHaveBeenCalled()
+  })
+
+  it('shows a refused sender to Settings and allows them from there only', async () => {
+    const id = await start()
+    await context!.onRefused!(message('let me in', { chatRef: '5150', senderId: '5150', from: 'moss' }))
+    const seen = await channelsDriver.access.run(root, { channelId: id }) as { refused: Array<{ senderId: string; chatRef: string }>; pairing: unknown }
+    expect(seen).toMatchObject({ pairing: null, refused: [{ senderId: '5150', chatRef: '5150', name: 'moss' }] })
+    await expect(channelsDriver.allow.run(root, { channelId: id, senderId: '7070', chatRef: '7070' })).rejects.toThrow()
+    await channelsDriver.allow.run(root, { channelId: id, senderId: '5150', chatRef: '5150' })
+    expect((await configuration())[id].allowFrom).toEqual(['5150'])
+    expect(await channelsDriver.access.run(root, { channelId: id })).toMatchObject({ refused: [] })
+  })
+
+  it('forgets the code and the list with the connection', async () => {
+    const id = await start()
+    await channelsDriver.pair.run(root, { channelId: id })
+    await context!.onRefused!(message('hi', { chatRef: '5150', senderId: '5150' }))
+    await channelManager.remove(root, id, await revisions())
+    expect(channelManager.access.info(id)).toEqual({ pairing: null, refused: [] })
+  })
+
+  it('lists the commands of the connection in the phone\'s menu, before the ones of every chat', async () => {
+    const id = await start()
+    await vi.waitFor(() => expect(menus).toHaveLength(1))
+    expect(menus[0].map(entry => entry.command)).toEqual(expect.arrayContaining(['stop', 'help', 'model', 'plan', 'clear']))
+    await channelManager.setConfig(root, id, { commands: [{ name: 'harvest', description: 'What is ripe', prompt: 'List what is ripe' }] }, await revisions())
+    await vi.waitFor(() => expect(menus.at(-1)).toEqual(expect.arrayContaining([{ command: 'harvest', description: 'What is ripe' }])))
+    expect((await channelCommandMenu(root)).some(entry => entry.command === 'harvest')).toBe(false)
+    const sent = menus.length
+    await channelManager.syncCommandMenus(root)
+    expect(menus).toHaveLength(sent)
+  })
+})
+
+describe('the adapters', () => {
+  it('Telegram hands a refused message to the connection and nothing of it to a conversation', async () => {
+    const fetchMock = vi.fn(async (url: string) => String(url).includes('/getUpdates')
+      ? fetchMock.mock.calls.length === 1 ? { ok: true, json: async () => ({ ok: true, result: [{ update_id: 1, message: { message_id: 1, text: '/pair ABCD2345', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }, { update_id: 2, message: { message_id: 2, text: 'hello', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }] }) } : new Promise<never>(() => {})
+      : { ok: true, json: async () => ({ ok: true, result: true }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const allowFrom: string[] = [], ingest = vi.fn(async () => {}), onRefused = vi.fn(async () => { allowFrom.push('5150') })
+    const channel = createTelegramChannel()
+    channel.start({ token: 'TOKEN', allowFrom, ingest, onRefused, onMessage: vi.fn(), onError: vi.fn(), saveInbound: vi.fn() })
+    await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1))
+    expect(onRefused).toHaveBeenCalledOnce()
+    // Paired by the first message, heard with the second.
+    expect(ingest.mock.calls).toMatchObject([[{ text: 'hello' }]])
+    void channel.stop()
+  })
+
+  it('WhatsApp counts as reached once Meta has checked the address, before any message', async () => {
+    let receive!: (request: import('@valley/plugin-sdk/pluginWebhook').PluginWebhookRequest) => void
+    const respond = vi.fn(async () => {}), before = backendApi()
+    initBackend({ credentials: { verify: vi.fn(async ({ comparison, signature }: { comparison?: string; signature?: string }) => Boolean(signature) || comparison === 'verify') }, webhook: { listen: async () => ({ listenerId: 'gate', address: 'http://localhost' }), close: async () => {}, respond, onRequest: (callback: typeof receive) => { receive = callback; return () => {} } } } as unknown as PluginBackendApi)
+    try {
+      const onConnectionChange = vi.fn(), onRefused = vi.fn(async () => {}), channel = createWhatsAppChannel('gate')
+      channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: [], onRefused, onConnectionChange, onMessage: vi.fn(), onError: vi.fn(), saveInbound: vi.fn() })
+      await vi.waitFor(() => expect(receive).toBeDefined())
+      const check = (token: string) => receive({ listenerId: 'gate', requestId: token, method: 'GET', path: `/?hub.mode=subscribe&hub.verify_token=${token}&hub.challenge=7`, headers: {}, bodyBase64: '' })
+      check('guess')
+      await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1))
+      expect(channel.connected).toBe(false)
+      check('verify')
+      await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2))
+      expect(channel.connected).toBe(true)
+      expect(onConnectionChange).toHaveBeenCalledOnce()
+      const body = { entry: [{ changes: [{ value: { messages: [{ from: '15550109999', id: 'wamid.2', type: 'text', text: { body: 'let me in' } }] } }] }] }
+      receive({ listenerId: 'gate', requestId: 'r', method: 'POST', path: '/', headers: { 'x-hub-signature-256': 'sha256=verify' }, bodyBase64: Buffer.from(JSON.stringify(body)).toString('base64') })
+      await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(3))
+      expect(onRefused).toHaveBeenCalledWith(expect.objectContaining({ senderId: '15550109999' }))
+      await channel.stop()
+    } finally { initBackend(before) }
+  })
+})
+
+describe('/stop from the phone\'s menu', () => {
+  it('is a command in a group too, where Telegram adds the name of the bot', () => {
+    expect(parseCommand('/stop@field_bot')).toEqual({ name: 'stop', arg: '' })
+    expect(parseCommand('/model@field_bot auto')).toEqual({ name: 'model', arg: 'auto' })
+    expect(parseCommand('/notes@home.md')).toBeNull()
+    expect(resolveCommand('/stop@field_bot', { surface: 'telegram' })).toMatchObject({ kind: 'builtin', command: { name: 'stop' } })
+  })
+})

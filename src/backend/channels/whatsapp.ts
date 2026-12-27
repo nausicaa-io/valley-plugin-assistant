@@ -200,7 +200,7 @@ export function buildButtonsPayload(chatRef: string, text: string, buttons: Chan
         button: t('assistant.backend.choose'),
         sections: [
           {
-            title: 'Options',
+            title: t('assistant.question.listSection'),
             rows: buttons.slice(0, 10).map((b) => ({ id: b.value, title: limitText(b.label, 24) }))
           }
         ]
@@ -313,6 +313,14 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
     ctx?.onError(message)
   }
 
+  /** Meta got through to this Mac: with its check of the address, before anybody wrote, or with a signed event. */
+  function reached(context: MessagingChannelContext): void {
+    const changed = !channel.connected || Boolean(channel.lastError)
+    channel.connected = true
+    channel.lastError = undefined
+    if (changed) context.onConnectionChange?.()
+  }
+
   async function handlePost(req: PluginWebhookRequest, owner: ReturnType<typeof backendApi>): Promise<void> {
     const context = ctx
     const version = generation
@@ -333,7 +341,7 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
     for (const event of parseWhatsAppLifecycle(parsed)) if (isAllowed(event.chatRef, context.allowFrom)) await context.onLifecycle?.(event)
     for (const msg of parseWhatsAppWebhook(parsed)) {
       if (!current()) return reply(503, 'not running')
-      if (!acceptsSender(msg, context.allowFrom)) continue
+      if (!acceptsSender(msg, context.allowFrom)) { await context.onRefused?.(msg); continue }
       if (context.ingest) { await context.ingest(msg); continue }
       const attachments: InboundAttachmentRef[] = []
       for (const spec of msg.mediaSpecs ?? []) {
@@ -349,10 +357,7 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
       if (!current()) return reply(503, 'not running')
       await context.onMessage({ providerEventId: msg.providerEventId, providerMessageId: msg.providerMessageId, senderId: msg.senderId, chatType: msg.chatType, chatRef: msg.chatRef, from: msg.from, text: msg.text, data: msg.data, ...(attachments.length ? { attachments } : {}) })
     }
-    const changed = !channel.connected || Boolean(channel.lastError)
-    channel.connected = true
-    channel.lastError = undefined
-    if (changed) context.onConnectionChange?.()
+    reached(context)
     await reply(200, 'OK')
   }
 
@@ -372,6 +377,7 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
         const url = new URL(req.path, 'http://127.0.0.1')
         if (req.method === 'GET') {
           const challenge = await verifyWebhookChallenge(url.searchParams, verifyToken)
+          if (challenge != null && generation === version) reached(next)
           return challenge == null ? send(req, 403, 'bad verify token', owner) : send(req, 200, challenge, owner)
         }
         if (req.method === 'POST') return handlePost(req, owner)

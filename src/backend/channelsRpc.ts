@@ -1,4 +1,4 @@
-import { emitDriverEvent } from './runtime'
+import { emitDriverEvent, t } from './runtime'
 import { z } from 'zod'
 import { channelManager, type ChannelConfigPatch } from './exports'
 import { channelKey, channelSecretKey, setSecret } from './exports'
@@ -104,6 +104,18 @@ export const channelsDriver = defineDriver({
       await channelManager.stop(root, payload.channelId, payload.expectedRevisions)
       emitDriverEvent('channels', 'channels.changed', {})
       return channelManager.listSnapshot(root)
+    }),
+  // Who may write to a connection. Only Settings calls these: no command and no tool leads here.
+  access: defineDriverMethod(z.object({ channelId }), async (_root, payload) => channelManager.access.info(payload.channelId)),
+  pair: defineDriverMethod(z.object({ channelId }), async (_root, payload) => {
+      channelManager.access.pair(payload.channelId)
+      return channelManager.access.info(payload.channelId)
+    }),
+  allow: defineDriverMethod(z.object({ channelId, senderId: z.string().min(1).max(256), chatRef: z.string().min(1).max(256) }), async (_root, payload) => {
+      const { channelId: id, senderId, chatRef } = payload
+      if (!channelManager.access.info(id).refused.some(person => person.senderId === senderId && person.chatRef === chatRef)) throw new Error(t('assistant.access.notListed'))
+      await channelManager.access.allow(id, senderId, chatRef)
+      return channelManager.access.info(id)
     }),
   send: defineDriverMethod(z.object({ channelId, chatRef: z.string(), text: z.string() }), async (root, payload) => {
       const { channelId: id, chatRef, text } = payload

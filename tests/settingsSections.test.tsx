@@ -246,7 +246,8 @@ describe('assistant settings — channel list page', () => {
 
   it('places a single save button and normalized red errors after connection fields', async () => {
     const { container } = await mountSection('telegram', { channels: [channel('telegram', 'Field bot', { error: "Error: Error invoking remote method 'plugins:callBackend': Error: Telegram failed (404)" })] })
-    fireEvent.click(await screen.findByText('Field bot'))
+    const row = await screen.findByText('Field bot')
+    await act(async () => { fireEvent.click(row) })
     expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
     const footer = container.querySelector('.assistant-connection-footer')!
     expect(footer.querySelector('button')).toHaveClass('assistant-connection-save')

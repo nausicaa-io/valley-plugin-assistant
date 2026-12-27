@@ -1,5 +1,5 @@
 import type { DriverResult } from '@valley/plugin-sdk/types'
-import type { AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
+import type { AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelAccessInfo, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
 import type { GuardPolicy, GuardOverrides, GuardAuditEntry, PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 export interface AiProvidersResult extends DriverResult {
   data?: AiProvidersStatus
@@ -155,6 +155,10 @@ export interface ChannelsResult extends DriverResult {
   data?: ChannelsInfo
 }
 
+export interface ChannelAccessResult extends DriverResult {
+  data?: ChannelAccessInfo
+}
+
 /**
  * Pluggable remote-messaging capability (Telegram and official WhatsApp Cloud API).
  * Channel-agnostic: every adapter is reachable through the same methods, and
@@ -201,6 +205,12 @@ export interface ChannelDriver {
   start(channelId: string, expectedRevisions?: Record<string, number>): Promise<ChannelsResult>
   /** Stop a channel's loop. */
   stop(channelId: string, expectedRevisions?: Record<string, number>): Promise<ChannelsResult>
+  /** The open pairing code of a connection and who tried to write to it. */
+  access(channelId: string): Promise<ChannelAccessResult>
+  /** Makes a new pairing code; whoever sends it to the bot as `/pair <code>` is added to the allow-list. */
+  pair(channelId: string): Promise<ChannelAccessResult>
+  /** Adds somebody who tried to write to the allow-list. */
+  allow(channelId: string, senderId: string, chatRef: string): Promise<ChannelAccessResult>
   /** Send an outbound message through a channel. */
   send(channelId: string, chatRef: string, text: string): Promise<DriverResult>
   /**

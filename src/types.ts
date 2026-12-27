@@ -377,6 +377,23 @@ export interface ChannelInfo {
     error?: string
 }
 
+/** Somebody the sender gate refused; never what they wrote. */
+export interface RefusedSender {
+  senderId: string
+  chatRef: string
+  chatType?: import('./contracts/channel').MessageDestination['chatType']
+  /** What they call themselves, or their id. */
+  name: string
+  count: number
+  lastAt: number
+}
+/** A connection's open pairing code and who tried to write to it. */
+export interface ChannelAccessInfo {
+  pairing: { code: string; expiresAt: number } | null
+  refused: RefusedSender[]
+  problem?: string
+}
+
 export interface ChannelsInfo {
   configurationRevisions?: Record<string, number>
   channels: ChannelInfo[]

@@ -103,6 +103,8 @@ export interface MessagingChannelContext {
   onMessage: (msg: ChannelInboundMessage) => void | Promise<void>
   onLifecycle?: (event: ChannelLifecycleEvent) => void | Promise<void>
   ingest?: (msg: ChannelInboundMessage) => Promise<void>
+  /** A message the sender gate refused: only `/pair` and the list "Tried to write" ever see it. It must not throw. */
+  onRefused?: (msg: ChannelInboundMessage) => Promise<void>
   onError: (error: string) => void
   onConnectionChange?: () => void
   /**

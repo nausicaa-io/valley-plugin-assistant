@@ -470,7 +470,7 @@ export class AssistantRuntime {
     })
     // Same as the in-app "Change" button: confirm the tap and ask what to change, instead of going silent.
     const thread = (await this.coordinator.load(expected.conversationId))?.thread
-    if (thread?.source && thread.channelId && thread.chatRef) await this.channels.send({ id: `plan-refine:${expected.planId}:${expected.revision}`, conversationId: thread.id, destination: { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType }, content: { type: 'text', text: 'Okay, the plan stays open. Tell me what to change.' } })
+    if (thread?.source && thread.channelId && thread.chatRef) await this.channels.send({ id: `plan-refine:${expected.planId}:${expected.revision}`, conversationId: thread.id, destination: { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType }, content: { type: 'text', text: t('assistant.channel.planOpen') } })
   }
   private run(session: SessionSnapshot, turn: TurnSubmission | undefined, controls: RunControls) {
     const simple = isSimpleLocalAction(turn ?? session.currentTurn, session.thread?.mode === 'plan')
@@ -814,7 +814,7 @@ export class AssistantRuntime {
           if (event.type === 'message') {
             const message = event.message as import('../../types').AiMessage
             // Every surface opens with a line saying what will happen; when the model goes straight to a tool, the turn opens with the fallback.
-            if (!opened && message.role === 'assistant' && message.toolCalls?.length && !message.content?.trim()) message.content = openingFallback
+            if (!opened && message.role === 'assistant' && message.toolCalls?.length && !message.content?.trim()) message.content = openingFallback()
             if (message.role === 'assistant') opened = true
             streaming = ''; queuedStream = undefined; events = events.then(() => controls.message(message))
             // A failed opening line never stops the turn; the final answer is still delivered.

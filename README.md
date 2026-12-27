@@ -72,7 +72,7 @@ Assistant needs an AI connection, which is kept by Valley, not by the plugin. AP
 1. Open Settings → **Artificial Intelligence** → **Providers**.
 2. Pick a provider, paste your own API key and choose **Save API key**, then **Test connection**. For Ollama, point the base URL at your Ollama server; it needs no key.
 3. Open Assistant from the Icon Rail and start a chat; the model label under the composer reads **Auto** until you pick a model.
-4. Optional: to reach Assistant from your phone, open Settings → **Assistant** → **Telegram** and enter a **Bot token**, or → **WhatsApp** and enter the phone number ID, verify token, app secret and access token from Meta's WhatsApp Cloud API. WhatsApp needs a public HTTPS address that forwards to the **Webhook port**; Valley does not set up that tunnel.
+4. Optional: to reach Assistant from your phone, open Settings → **Assistant** → **Telegram** and enter a **Bot token**, or → **WhatsApp** and enter the phone number ID, verify token, app secret and access token from Meta's WhatsApp Cloud API. Connect, choose **Create code** and send the shown `/pair` line from your phone. WhatsApp needs a public HTTPS address that forwards to the **Webhook port**; the settings page lists the steps and the addresses, but Valley does not set up that tunnel.
 
 Keys are stored encrypted by Valley. Usage, budgets and Guards are under Settings → **Artificial Intelligence** as well and work with Assistant turned off.
 
@@ -247,6 +247,13 @@ is listed by id; in a listed group, members who are not listed reach nothing, an
 accepted (`src/backend/channels/senders.ts`, 21 Nov). Both adapters drop everything else before it is stored, without a
 reply, and the backend checks again against the current allow-list before a message reaches a conversation. An empty
 allow-list accepts nobody. A WhatsApp webhook is accepted only with Meta's signature over the app secret.
+
+Nobody has to look up an id (27 Dec). **Pair a phone** on the connection's settings page shows a code; whoever sends
+`/pair <code>` to the connection is put on the list, in a group together with that group. A code has eight characters,
+works once, for ten minutes, and ends after five wrong tries; a wrong code gets no answer. People who wrote without being
+allowed appear under **Tried to write**, with **Allow**: name, id and number of messages, never what they wrote, at most
+twenty, forgotten when the backend stops (`src/backend/channels/access.ts`, `pairing.ts`). Being on the list lets somebody
+chat, never approve: who may approve from a phone is set in Valley's Guards settings.
 
 ## Answer buttons
 

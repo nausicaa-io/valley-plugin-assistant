@@ -272,7 +272,7 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
         const answeredLater = new Set<string>()
         for (const m of messages) {
           if (!active()) break
-          if (!acceptsSender(m, current.allowFrom)) continue
+          if (!acceptsSender(m, current.allowFrom)) { await current.onRefused?.(m); continue }
           if (current.ingest) { if (m.callbackQueryId && parseQuestionCallback(m.data)) answeredLater.add(m.callbackQueryId); await current.ingest(m); continue }
           // Download any attachment(s) and persist into the realm before dispatch,
           // so the agent turn carries realm paths, not raw bytes.

@@ -48,10 +48,11 @@ export const telegramName = (name: string): string | null => { const value = com
 export interface ParsedCommand { name: string; arg: string }
 /**
  * `/name rest`: the name starts the text and ends at whitespace or the end, so `/Users/notes.md` or `/etc/hosts` is an
- * ordinary message, never a command. The argument is the rest, trimmed.
+ * ordinary message, never a command. The argument is the rest, trimmed. In a Telegram group a command chosen from the menu
+ * names its bot (`/stop@field_bot`); the name of the bot is not part of the command.
  */
 export function parseCommand(text: string): ParsedCommand | null {
-  const match = /^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i.exec(text.trim())
+  const match = /^\/([a-z][a-z0-9_-]*)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text.trim())
   return match ? { name: commandKey(match[1]), arg: (match[2] ?? '').trim() } : null
 }
 
