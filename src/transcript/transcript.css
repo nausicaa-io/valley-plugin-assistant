@@ -118,6 +118,17 @@
 .assistant-turn-footer > .assistant-stopped-tag { opacity:1; }
 .assistant-stopped-tag { display:inline-flex; align-items:center; height:18px; margin-left:4px; padding:0 7px; border:1px solid var(--border-medium); border-radius:4px; color:var(--text-secondary); font-size:var(--tiny-font-size); line-height:18px; }
 
+/* A message on its way to Telegram or WhatsApp: a quiet word once it arrived, a line under the message until then. */
+.assistant-delivery-mark { padding:0 4px; color:var(--text-secondary); font-size:inherit; line-height:1; user-select:none; }
+.assistant-delivery { display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px; min-width:0; min-height:20px; color:var(--text-secondary); font-size:var(--smaller-font-size); overflow-wrap:anywhere; }
+.assistant-delivery > svg, .assistant-delivery > button > svg { width:12px; height:12px; flex:0 0 12px; }
+.assistant-delivery > span { min-width:0; }
+.assistant-delivery.is-failed > svg { color:var(--tint-amber-text); }
+.assistant-delivery > button { display:inline-flex; align-items:center; gap:4px; height:20px; padding:0 6px; border:0; border-radius:4px; background:transparent; color:var(--text-color); font:inherit; cursor:pointer; }
+.assistant-delivery > button:hover:not(:disabled) { background:var(--hover-bg); }
+.assistant-delivery > button:disabled { opacity:0.5; cursor:default; }
+.assistant-msg.mine > .assistant-delivery { justify-content:flex-end; }
+
 /* Compaction marker between turns. */
 .assistant-compaction { margin:2px 0; }
 .assistant-compaction.is-failed > .assistant-row-header > .assistant-row-head { color:var(--tint-amber-text); }

@@ -3,6 +3,7 @@ import type { DeliveryReceipt, MessageContent, MessageDestination } from '../../
 import type { AiChatThread } from '../../types'
 import type { ChannelStore } from '../persistence/channelStore'
 import { chatStore, type ChatStore } from '../persistence/chatStore'
+import { planDelivery, replyDelivery, typedDelivery } from '../../delivery'
 import { questionCallback, questionShortId } from '../../questions'
 import { runExclusive } from '../fileQueue'
 import { ChannelActions, ChannelChoices } from './actions'
@@ -78,7 +79,7 @@ export class ChannelReplyService {
   async typed(thread: AiChatThread, turn: { id: string; text: string; files?: string[] }): Promise<ReplyDeliveryResult> {
     const result: ReplyDeliveryResult = { receipts: [], errors: [] }, destination = channelPlace(thread)
     const text = [turn.text.trim(), ...(turn.files ?? []).map(name => `[${name}]`)].filter(Boolean).join('\n')
-    if (destination && text) await this.send(result, { id: `typed:${thread.id}:${turn.id}`, destination, content: { type: 'text', text: t('assistant.channel.typedInValley', { text }) } })
+    if (destination && text) await this.send(result, { id: typedDelivery(thread.id, turn.id), destination, content: { type: 'text', text: t('assistant.channel.typedInValley', { text }) } })
     return result
   }
 
@@ -90,7 +91,7 @@ export class ChannelReplyService {
     const lastIndex = [...thread.messages].reverse().findIndex(message => message.role === 'assistant' && Boolean(message.id && message.content && !message.toolCalls?.length && (!message.error || message.failure)))
     const index = lastIndex < 0 ? -1 : thread.messages.length - 1 - lastIndex
     if (index < 0 || thread.messages.slice(index + 1).some(message => message.role === 'user')) return result
-    const message = thread.messages[index], id = `reply:${thread.id}:${message.id}`
+    const message = thread.messages[index], id = replyDelivery(thread.id, message.id!)
     if (message.channelDeliveryId) return result
     const buttons: OpenButtons['open'] = []
     const sent = await runExclusive(`reply:${id}`, async () => {
@@ -107,9 +108,9 @@ export class ChannelReplyService {
     })
     const plan = thread.plan
     // The last person who wrote in a group did not ask for a plan ordered in Valley: no button there may start it.
-    if (reached(sent) && plan?.status === 'review' && answeredInValleyOnly(plan, thread)) await this.send(result, { id: `plan-review:${thread.id}:${plan.id}:${plan.revision}:valley`, destination, content: { type: 'text', text: t('assistant.plan.reviewInValley') } })
+    if (reached(sent) && plan?.status === 'review' && answeredInValleyOnly(plan, thread)) await this.send(result, { id: `${planDelivery(thread.id, plan.id, plan.revision ?? 0)}:valley`, destination, content: { type: 'text', text: t('assistant.plan.reviewInValley') } })
     else if (reached(sent) && plan?.status === 'review' && plan.revision && plan.artifactHash && plan.instructionSnapshotId && thread.channelSenderId) {
-      const reviewId = `plan-review:${thread.id}:${plan.id}:${plan.revision}`
+      const reviewId = planDelivery(thread.id, plan.id, plan.revision)
       await runExclusive(`reply:${reviewId}`, async () => {
         let review = await this.channels.get<ReviewProjection>(channelId, 'reply', reviewId)
         if (!review) {

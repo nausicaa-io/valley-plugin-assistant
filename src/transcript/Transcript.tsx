@@ -18,13 +18,15 @@ import { useHeld, useNow } from './hooks'
 import { groupCategories, liveRow, toolRunning, type CompactionData, type ErrorData, type ProcessGroupData, type ReasoningRowData, type ReplyData, type ToolRowData, type TranscriptItem, type TurnData } from './model'
 import { categoryIcon, countText, listLines, oneLine, parseTerminal, parseToolResult, readLines, readTotal, toolCategory, toolDetail, toolFile, toolRenderer, toolSummary, toolTitle, type ProcessCategory } from './tools'
 import { callDiff, diffTotals } from './diff'
+import { DeliveryMark, DeliveryNote, type TranscriptDeliveries } from './DeliveryState'
+import { deliveryOf, planDelivery, type DeliveryView } from '../delivery'
 import { DiffCard, InOutCard, ListCard, ReadCard, TerminalCard, TextCard, useActivityOutput } from './blocks'
 
 /** A model request that failed and is tried again after `until` (attempt of max). */
 export type { RetryNotice } from '../contracts/execution'
 import type { RetryNotice } from '../contracts/execution'
 
-export interface PlanCardData { status: 'review' | 'changes' | 'approved'; directory?: string; revision?: number }
+export interface PlanCardData { id?: string; status: 'review' | 'changes' | 'approved'; directory?: string; revision?: number }
 
 export interface TranscriptProps {
   items: readonly TranscriptItem[]
@@ -43,6 +45,8 @@ export interface TranscriptProps {
   searchIndex: ReadonlyMap<AiMessage, number>
   plan?: PlanCardData
   notice?: string
+  /** Telegram and WhatsApp conversations: how each message is getting there. */
+  deliveries?: TranscriptDeliveries
   onAnswer(questionId: string, option: number): void
   onStop(): void
   onOpenStep?(runId: string | undefined, callId: string): void
@@ -55,6 +59,12 @@ export interface TranscriptProps {
 let context: React.Context<TranscriptProps | null> | undefined
 const transcriptContext = (): React.Context<TranscriptProps | null> => (context ??= React.createContext<TranscriptProps | null>(null))
 const useTranscript = (): TranscriptProps => React.useContext(transcriptContext())!
+/** How a message of the transcript is getting to the conversation's channel chat; undefined for one that does not go there. */
+function useDelivery(message: AiMessage | undefined): DeliveryView | undefined {
+  const { conversationId, deliveries } = useTranscript()
+  const id = deliveries && conversationId && message ? deliveryOf(conversationId, message) : undefined
+  return id ? deliveries!.states.get(id) : undefined
+}
 
 /** The running sweep over a title; a no-op with reduced motion (CSS). */
 export function Shimmer({ active, children }: { active: boolean; children: ReactNode }): ReactElement {
@@ -133,21 +143,24 @@ export const plainLines = (content: string): boolean => !/[`$|<]|!\[|\[\[|^\s*(#
 
 /** The user's message: attachments above, the borderless bubble hugging plain text, copy and time on hover. */
 function UserRow({ message, navIndex }: { message: AiMessage; navIndex?: number }): ReactElement {
-  const { searchIndex, searchCurrent, showTimestamps } = useTranscript()
+  const { searchIndex, searchCurrent, showTimestamps, deliveries } = useTranscript()
+  const delivery = useDelivery(message)
   const content = message.displayContent ?? message.content
   const fit = plainLines(content)
   const index = searchIndex.get(message)
   return <div className={`assistant-msg mine${index !== undefined && index === searchCurrent ? ' is-search-current' : ''}`} data-nav-turn={navIndex} data-search-index={index}>
     <MessageAttachments files={message.attachmentFiles} />
     {content && <div className={`assistant-bubble${fit ? ' is-fit' : ''}`}>{fit && <span className="assistant-bubble-sizer" aria-hidden="true">{content}</span>}<div className="assistant-bubble-md"><MessageMarkdown value={content} className="assistant-message-markdown" /></div></div>}
-    {content && <div className="assistant-msg-meta"><CopyButton text={content} />{showTimestamps && <SendTime ts={message.ts} />}</div>}
+    <DeliveryNote view={delivery} deliveries={deliveries} />
+    {content && <div className="assistant-msg-meta"><CopyButton text={content} />{showTimestamps && <SendTime ts={message.ts} />}<DeliveryMark view={delivery} /></div>}
   </div>
 }
 
 /** A reply of the model, outside the fold, rendered as a Markdown surface; the question card of an asking message follows it. */
 function ReplyRow({ block }: { block: ReplyData }): ReactElement {
-  const { searchIndex, searchCurrent, questionStates, busy, questionFocus, onAnswer } = useTranscript()
+  const { searchIndex, searchCurrent, questionStates, busy, questionFocus, onAnswer, deliveries } = useTranscript()
   const { message } = block
+  const delivery = useDelivery(message)
   const content = message.displayContent ?? message.content
   const index = searchIndex.get(message)
   const question = message.question
@@ -155,6 +168,7 @@ function ReplyRow({ block }: { block: ReplyData }): ReactElement {
   return <div className={`assistant-msg theirs assistant-reply${index !== undefined && index === searchCurrent ? ' is-search-current' : ''}`} data-search-index={index}>
     {content && <div className="assistant-bubble"><div className="assistant-bubble-md"><MessageMarkdown value={content} className="assistant-message-markdown" live={block.live} /></div></div>}
     {question && state && <QuestionCard question={question} state={state} readOnly={busy} focus={questionFocus} onAnswer={option => onAnswer(question.id, option)} />}
+    <DeliveryNote view={delivery} deliveries={deliveries} />
   </div>
 }
 
@@ -177,12 +191,14 @@ export function describeFailure(message: AiMessage): { code?: string; text: stri
 function ErrorCard({ block }: { block: ErrorData }): ReactElement {
   const { code, text, raw } = describeFailure(block.message)
   const title = code && ERROR_TITLES[code] ? uiText(ERROR_TITLES[code]) : uiText('assistant.failure.title')
+  const { deliveries } = useTranscript(), delivery = useDelivery(block.message)
   return <div className="assistant-error-card" role="alert">
     <span className="assistant-state-dot is-error" aria-hidden="true" />
     <div className="assistant-error-card-body">
       <strong>{title}</strong>
       <p>{text}</p>
       {raw !== text && <details><summary>{uiText('assistant.notice.details')}</summary><pre>{raw}</pre></details>}
+      <DeliveryNote view={delivery} deliveries={deliveries} />
     </div>
     {code && <span className="assistant-badge is-error">{code}</span>}
   </div>
@@ -316,6 +332,7 @@ function ToolBody({ row, running, parsed, diff }: { row: ToolRowData; running: b
 /** The meta row of the reply that ends a turn: copy · Usage chip · time, and the quiet Stopped tag of a stopped turn. */
 function TurnFooter({ turn, latest }: { turn: TurnData; latest: boolean }): ReactElement | null {
   const { stats, messages, showTimestamps } = useTranscript()
+  const delivery = useDelivery(turn.end)
   const index = turn.end ? messages.indexOf(turn.end) : turn.user ? messages.indexOf(turn.user) : -1
   const usage = index >= 0 ? messageTurnFor(stats, messages, index) : undefined
   if (!turn.copyText && !usage && !turn.stopped && !turn.end) return null
@@ -323,6 +340,7 @@ function TurnFooter({ turn, latest }: { turn: TurnData; latest: boolean }): Reac
     {turn.copyText && <CopyButton text={turn.copyText} />}
     <TurnUsageChip turn={usage} />
     {showTimestamps && <SendTime ts={turn.end?.ts} />}
+    <DeliveryMark view={delivery} />
     {turn.stopped && <span className="assistant-stopped-tag" role="status">{uiText('assistant.run.stopped')}</span>}
   </div>
 }
@@ -376,8 +394,10 @@ function CompactionRow({ item }: { item: CompactionData }): ReactElement {
 
 /** The plan of a planning conversation: its files, then Refine plan / Yes, implement it while it waits for review. */
 function PlanCard({ plan }: { plan: PlanCardData }): ReactElement {
-  const { busy, onOpenPlanFile, onRefinePlan, onImplementPlan } = useTranscript()
+  const { busy, onOpenPlanFile, onRefinePlan, onImplementPlan, conversationId, deliveries } = useTranscript()
   const reviewing = plan.status === 'review' && !busy
+  const shown = plan.id && plan.revision && conversationId ? planDelivery(conversationId, plan.id, plan.revision) : undefined
+  const delivery = shown && reviewing ? deliveries?.states.get(shown) ?? deliveries?.states.get(`${shown}:valley`) : undefined
   return <div className="assistant-plan-review" role="group" aria-label={uiText('assistant.plan.review')}>
     <div className="assistant-plan-head"><ClipboardList /><span>{uiText(plan.status === 'approved' ? 'assistant.plan.approved' : plan.status === 'changes' ? 'assistant.plan.changesRequested' : 'assistant.plan.review')}</span></div>
     {plan.directory && <div className="assistant-plan-files">{['plan.md', 'tasks.md', 'acceptance.md', 'decisions.md'].map(name => <button type="button" className="assistant-plan-file" key={name} onClick={event => onOpenPlanFile?.(`${plan.directory}/${name}`, event)}>{name}</button>)}</div>}
@@ -385,6 +405,7 @@ function PlanCard({ plan }: { plan: PlanCardData }): ReactElement {
       <button type="button" className="assistant-btn assistant-btn-ghost" onClick={onRefinePlan}>{uiText('assistant.plan.change')}</button>
       <button type="button" className="assistant-btn" onClick={onImplementPlan}>{uiText('assistant.plan.implement')}</button>
     </div>}
+    <DeliveryNote view={delivery} deliveries={deliveries} />
   </div>
 }
 

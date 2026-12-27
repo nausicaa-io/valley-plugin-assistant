@@ -35,6 +35,8 @@ import type { ChannelDispatchAttachment } from './mediaProbe'
 export interface ChannelRuntimeBinding {
   onInbound(channelId: string, message: ChannelInboundMessage): Promise<void>
   onLifecycle(channelId: string, event: ChannelLifecycleEvent): Promise<void>
+  /** The connection reached its provider again after a break. */
+  onConnected?(channelId: string): void
   onAction?(channelId: string, action: PlanChannelAction, actor: ChannelActor): Promise<void>
   /** A press on an answer button (`q:<id>:<option>`): it answers only its question, never a plan or a guarded action. */
   onQuestionPress?(channelId: string, message: ChannelInboundMessage): Promise<void>
@@ -376,7 +378,9 @@ class ChannelManager {
         } satisfies ChannelMessage)
       },
       onConnectionChange: () => {
-        if (current()) emitDriverEvent('channels', 'channels.changed', {})
+        if (!current()) return
+        emitDriverEvent('channels', 'channels.changed', {})
+        if (channel.connected) this.runtime?.onConnected?.(channel.id)
       },
       onError: (error) => {
         if (!current()) return

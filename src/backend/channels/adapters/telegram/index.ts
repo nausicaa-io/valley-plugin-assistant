@@ -21,7 +21,7 @@ async function receipt(response: Response): Promise<string[]> {
   if (body.ok !== true) throw new Error('Telegram returned an unrecognized response; delivery outcome is unknown')
   return typeof body.result === 'object' && body.result?.message_id !== undefined ? [String(body.result.message_id)] : []
 }
-const rendered = (content: { text: string; format?: 'plain' }) => content.format === 'plain' ? { text: content.text } : { text: formatInline(content.text, 'telegram'), parse_mode: 'HTML' }
+const rendered = (content: { text: string; format?: 'plain' }) => content.format === 'plain' ? { text: content.text, link_preview_options: { is_disabled: true } } : { text: formatInline(content.text, 'telegram'), parse_mode: 'HTML' }
 export async function dispatchTelegram(token: string, destination: MessageDestination, content: MessageContent, attachment?: ChannelDispatchAttachment, api: OwnerApi = backendApi()): Promise<string[]> {
   validateContent(destination, content)
   const base = { chat_id: destination.chatRef, ...(destination.topicId ? { message_thread_id: Number(destination.topicId) } : {}), ...(destination.replyToMessageId ? { reply_parameters: { message_id: Number(destination.replyToMessageId) } } : {}) }

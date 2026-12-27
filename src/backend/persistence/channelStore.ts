@@ -22,7 +22,7 @@ type Kind = InboundKind | OutboundKind
 interface Line { kind: Kind; at: number; record: ChannelRecord }
 
 const fileOf = (kind: Kind): 'inbound.jsonl' | 'outbound.jsonl' => kind === 'receipt' || kind === 'media' ? 'inbound.jsonl' : 'outbound.jsonl'
-const RECEIPT_DAYS = 7
+const RECEIPT_DAYS = 7, DELIVERIES_KEPT = 50, SUPERSEDED_LIMIT = 2000
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/
 const channelDir = (base: string, channelId: string): string => { if (!SAFE.test(channelId) || channelId.includes('..')) throw new Error(`Invalid channel id: ${channelId}`); return `${base}/channels/${channelId}` }
 
@@ -32,6 +32,36 @@ class Log {
   superseded = 0
   map(kind: Kind): Map<string, ChannelRecord> { let map = this.records.get(kind); if (!map) { map = new Map(); this.records.set(kind, map) } return map }
   apply(line: Line): void { const map = this.map(line.kind); if (map.has(line.record.id)) this.superseded++; map.set(line.record.id, line.record) }
+}
+
+const SETTLED = new Set(['ACCEPTED', 'DELIVERED', 'READ', 'FAILED', 'UNKNOWN'])
+/**
+ * What a log may forget: receipts and finished media jobs after seven days, button handles once they expired, and settled
+ * deliveries after seven days when their conversation has fifty newer ones. A conversation's newest answer always stays:
+ * a start asks its record whether the answer went out, and without it would send the answer again.
+ */
+function outdated(log: Log, now: number): Set<ChannelRecord> {
+  const old = new Set<ChannelRecord>(), before = now - RECEIPT_DAYS * 86_400_000
+  for (const record of log.map('receipt').values()) if (Number((record as InboundReceipt).receivedAt ?? 0) < before) old.add(record)
+  for (const record of log.map('media').values()) {
+    const job = record as ChannelRecord & { state?: string; message?: { receivedAt?: number } }
+    if ((job.state === 'COMPLETE' || job.state === 'FAILED') && Number(job.message?.receivedAt ?? 0) < before) old.add(record)
+  }
+  for (const record of log.map('action').values()) if (Number((record as ChannelRecord & { expiresAt?: number }).expiresAt ?? now) < now) old.add(record)
+  type Delivery = ChannelRecord & { state?: string; createdAt?: number }
+  const conversations = new Map<string | undefined, Delivery[]>()
+  for (const record of log.map('delivery').values()) { const list = conversations.get(record.conversationId); if (list) list.push(record); else conversations.set(record.conversationId, [record]) }
+  for (const list of conversations.values()) {
+    // In the order they were written: a record without a time is from before times were kept.
+    list.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+    const newest = list.filter(delivery => delivery.id.startsWith('reply:')).at(-1)
+    for (const delivery of list.slice(0, -DELIVERIES_KEPT)) if (delivery !== newest && SETTLED.has(delivery.state ?? '') && (delivery.createdAt ?? 0) < before) {
+      old.add(delivery)
+      const projection = log.map('reply').get(delivery.id)
+      if (projection) old.add(projection)
+    }
+  }
+  return old
 }
 
 export class ChannelCache {
@@ -80,6 +110,8 @@ export class ChannelStore {
       await this.files.append(`${this.dir(channelId)}/${file}`, (log.unterminated ? '\n' : '') + jsonLines(lines))
       log.unterminated = false
       for (const line of lines) log.apply(line)
+      // A connection can stay on for weeks: the file is rewritten when most of it is outdated, not only at a start. The records are saved either way.
+      if (log.superseded >= SUPERSEDED_LIMIT) await this.rewrite(channelId, file, at).catch(() => undefined)
     })
   }
 
@@ -90,25 +122,25 @@ export class ChannelStore {
 
   /**
    * Rewrites a channel's logs with only the latest line of each record, without the given conversation's records and
-   * without receipts older than seven days. Runs at start and when a conversation is deleted.
+   * without what is old and settled (`outdated`). Runs at start, when a conversation is deleted and when a log has grown.
    */
   compact(channelId: string, drop?: { conversationId: string }, now = Date.now()): Promise<void> {
-    return Promise.all((['inbound.jsonl', 'outbound.jsonl'] as const).map(file => this.cache.queue.run(`${channelId}/${file}`, async () => {
-      const path = `${this.dir(channelId)}/${file}`
-      if (!await this.files.stat(path)) return
-      const log = await this.load(channelId, file)
-      const keep: Line[] = []
-      let removed = 0
-      for (const [kind, map] of log.records) for (const record of [...map.values()]) {
-        const old = kind === 'receipt' && now - Number((record as InboundReceipt).receivedAt ?? 0) > RECEIPT_DAYS * 86_400_000
-        if (old || (drop && record.conversationId === drop.conversationId)) { map.delete(record.id); removed++; continue }
-        keep.push({ kind, at: now, record })
-      }
-      if (!removed && !log.superseded && !log.unterminated) return
-      if (keep.length) await this.files.write(path, jsonLines(keep))
-      else await this.files.remove(path)
-      log.superseded = 0; log.unterminated = false
-    }))).then(() => undefined)
+    return Promise.all((['inbound.jsonl', 'outbound.jsonl'] as const).map(file => this.cache.queue.run(`${channelId}/${file}`, () => this.rewrite(channelId, file, now, drop)))).then(() => undefined)
+  }
+  private async rewrite(channelId: string, file: 'inbound.jsonl' | 'outbound.jsonl', now: number, drop?: { conversationId: string }): Promise<void> {
+    const path = `${this.dir(channelId)}/${file}`
+    if (!await this.files.stat(path)) return
+    const log = await this.load(channelId, file), old = outdated(log, now)
+    const keep: Line[] = []
+    let removed = 0
+    for (const [kind, map] of log.records) for (const record of [...map.values()]) {
+      if (old.has(record) || (drop && record.conversationId === drop.conversationId)) { map.delete(record.id); removed++; continue }
+      keep.push({ kind, at: now, record })
+    }
+    if (!removed && !log.superseded && !log.unterminated) return
+    if (keep.length) await this.files.write(path, jsonLines(keep))
+    else await this.files.remove(path)
+    log.superseded = 0; log.unterminated = false
   }
   /** Removes every record of a conversation from all channel logs. */
   async purge(conversationId: string): Promise<void> { for (const channelId of await this.channels()) await this.compact(channelId, { conversationId }) }
