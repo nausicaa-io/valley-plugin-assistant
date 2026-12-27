@@ -29,11 +29,17 @@ export type CommitEvents = EventBody[]
 const turnEvent = (turn: QueuedTurn | TurnSubmission, state: 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'REMOVED'): EventBody => { const { thread: _thread, ...value } = turn as TurnSubmission; return { type: 'turn', record: { turn: structuredClone(value), state } } }
 const runOf = (session: SessionSnapshot): ChatRun => ({ revision: session.revision, state: session.state, runId: session.runId, queue: session.queue, currentTurn: session.currentTurn, paused: session.paused, error: session.error, ...(session.thread?.question ? { question: session.thread.question } : {}) })
 
-/** What of a saved chat changes past the engine (the model picker, a new title, a deleted project), and never through it. */
-const SAVED_ELSEWHERE = [...CHAT_SETTING_KEYS, 'configurationHash', 'configurationRevision', 'projectId', 'title', 'titleOrigin', 'titleRevision'] as const
-/** Takes over what was saved while `thread` was loaded: an older copy is refused when it is saved, or brings back what is gone. */
+/** What of a saved chat changes past the engine: a new title or a deleted project always, its settings (the model picker) with a newer revision. */
+const SAVED_ELSEWHERE = ['projectId', 'title', 'titleOrigin', 'titleRevision'] as const
+const SAVED_SETTINGS = [...CHAT_SETTING_KEYS, 'configurationHash', 'configurationRevision'] as const
+/**
+ * Takes over what was saved while `thread` was loaded: an older copy is refused when it is saved, or brings back what is gone.
+ * Settings `/model` or `/effort` changed in the thread stay: only `saveChat` saves them, at the end of their turn, and raises the revision.
+ */
 export function takeSaved(thread: AiChatThread, saved: Partial<ChatFile> | AiChatThread | null): void {
-  if (saved) for (const key of SAVED_ELSEWHERE) Object.assign(thread, { [key]: structuredClone(saved[key]) })
+  if (!saved) return
+  const newer = (saved.configurationRevision ?? 0) > (thread.configurationRevision ?? 0)
+  for (const key of newer ? [...SAVED_ELSEWHERE, ...SAVED_SETTINGS] : SAVED_ELSEWHERE) Object.assign(thread, { [key]: structuredClone(saved[key]) })
 }
 
 export interface CoordinatorPorts {

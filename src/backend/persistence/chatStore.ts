@@ -162,11 +162,11 @@ export function threadOf(meta: ChatFile, messages: AiMessage[], run?: Pick<ChatR
 }
 
 /**
- * The chat file to write when `next` replaces `prior`: a manual title, or a generated one at least as new, is kept; another
- * title change from a client counts as manual; the settings change only with a newer `configurationRevision` (see
- * `saveChat`), so a running turn's older copy of the chat never undoes a model or effort the user picked meanwhile. The
- * pin of a saved chat changes only through `updateChatProperties`, so the saved one is kept. Keys this version does not
- * know stay as they were saved.
+ * The chat file to write when `next` replaces `prior`: a manual title is kept unless `next` brings a newer manual one
+ * (`/rename`), a generated one at least as new is kept; another title change from a client counts as manual; the settings
+ * change only with a newer `configurationRevision` (see `saveChat`), so a running turn's older copy of the chat never
+ * undoes a model or effort the user picked meanwhile. The pin of a saved chat changes only through
+ * `updateChatProperties`, so the saved one is kept. Keys this version does not know stay as they were saved.
  */
 export function mergeChatFile(prior: ChatFile | null, next: ChatFile): ChatFile {
   if (!prior) return next
@@ -175,7 +175,8 @@ export function mergeChatFile(prior: ChatFile | null, next: ChatFile): ChatFile 
     for (const key of CHAT_SETTING_KEYS) delete merged[key]
     Object.assign(merged, chatSettingsOf(prior), { model: prior.model ?? null, configurationRevision: prior.configurationRevision, configurationHash: prior.configurationHash })
   }
-  if (prior.titleOrigin === 'manual' || prior.titleOrigin === 'generated' && (next.titleRevision ?? 0) <= (prior.titleRevision ?? 0)) Object.assign(merged, { title: prior.title, titleOrigin: prior.titleOrigin, titleRevision: prior.titleRevision, channelIdentity: prior.channelIdentity ?? next.channelIdentity })
+  const renamed = next.titleOrigin === 'manual' && (next.titleRevision ?? 0) > (prior.titleRevision ?? 0)
+  if (prior.titleOrigin === 'manual' && !renamed || prior.titleOrigin === 'generated' && (next.titleRevision ?? 0) <= (prior.titleRevision ?? 0)) Object.assign(merged, { title: prior.title, titleOrigin: prior.titleOrigin, titleRevision: prior.titleRevision, channelIdentity: prior.channelIdentity ?? next.channelIdentity })
   else if (next.title !== prior.title && next.titleOrigin !== 'generated' && next.titleOrigin !== 'fallback') Object.assign(merged, { titleOrigin: 'manual', titleRevision: (prior.titleRevision ?? 0) + 1 })
   return JSON.parse(JSON.stringify(merged)) as ChatFile
 }

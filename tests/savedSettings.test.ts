@@ -8,10 +8,10 @@ import { memoryFiles } from './memoryFiles'
 
 // What is saved in `chat.json` while a conversation is loaded in the engine. The chat files are the real ones here
 // (`threads.ts`, `chatStore.ts`, in memory): with a stand-in for them no save is ever refused.
-const state = vi.hoisted(() => ({ files: undefined as unknown, infer: undefined as unknown as ReturnType<typeof vi.fn>, projects: new Set<string>() }))
+const state = vi.hoisted(() => ({ files: undefined as unknown, infer: undefined as unknown as ReturnType<typeof vi.fn>, projects: new Set<string>(), reading: undefined as undefined | (() => Promise<void>) }))
 vi.mock('../src/backend/persistence/files', async original => ({ ...await original<typeof import('../src/backend/persistence/files')>(), hostFiles: () => state.files }))
 vi.mock('../src/backend/store', () => ({
-  readConfig: async () => ({ routing: { auto: false, default: { provider: 'openai', model: 'first' }, rules: [] }, providers: [{ provider: 'openai', configured: true, models: [{ id: 'first', contextWindow: 32000 }, { id: 'second', contextWindow: 32000 }] }], connections: [{ id: 'openai', provider: 'openai', configured: true, models: [{ id: 'first', contextWindow: 32000 }, { id: 'second', contextWindow: 32000 }] }] }),
+  readConfig: async () => (await state.reading?.(), { routing: { auto: false, default: { provider: 'openai', model: 'first' }, rules: [] }, providers: [{ provider: 'openai', configured: true, models: [{ id: 'first', contextWindow: 32000 }, { id: 'second', contextWindow: 32000 }] }], connections: [{ id: 'openai', provider: 'openai', configured: true, models: [{ id: 'first', contextWindow: 32000 }, { id: 'second', contextWindow: 32000, reasoningEfforts: ['low', 'high'] }] }] }),
   readPersonality: async () => null, readMemory: async () => [], readCommands: async () => [], listPersonalities: async () => []
 }))
 vi.mock('../src/backend/configuration/settings', () => ({ configurationDiagnostics: () => [], effectiveSettings: async () => ({ importMaxBytes: 32 * 1024 * 1024, imageReader: '' }) }))
@@ -37,7 +37,7 @@ const id = '5b0f8a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b'
 const second = { provider: 'openai', connectionId: 'openai', model: 'second' }
 const tool = (name: string, args: Record<string, unknown>) => async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { await hooks.tool({ id: crypto.randomUUID(), name, arguments: args }) }
 const reply = async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { hooks.event({ type: 'message', message: { role: 'assistant', content: 'Watered.' } }) }
-let runtime: AssistantRuntime
+let runtime: AssistantRuntime, backend: PluginBackendApi
 
 beforeEach(() => {
   state.files = memoryFiles(); state.infer = vi.fn(reply); state.projects = new Set()
@@ -47,6 +47,7 @@ beforeEach(() => {
     agent: { begin: vi.fn(async () => ({ scopeId: 'scope' })), commands: vi.fn(async () => []), catalog: vi.fn(async () => ({ commands: [], total: 0 })), describe: vi.fn(async () => { throw new Error('Command unavailable') }), close: vi.fn(async () => {}), onState: vi.fn(() => () => {}), resume: vi.fn(async () => {}), invoke: vi.fn(async () => ({})) },
     markdown: { listCodeBlocks: async () => [] }, plugins: { list: async () => [] }, files: { release: vi.fn(async () => {}) }, settings: { get: () => ({}) }
   } as unknown as PluginBackendApi
+  backend = api
   initBackend(api)
   runtime = new AssistantRuntime(api)
 })
@@ -96,6 +97,65 @@ describe('settings saved while the conversation waits for its person', () => {
     await settled('IDLE')
     expect((await readChat('/realm', id))).toMatchObject({ model: second })
     expect(runtime.coordinator.snapshot(id)!.thread).toMatchObject({ model: second })
+  })
+})
+
+describe('settings a command changes in its own turn', () => {
+  const send = async (text: string, extra: Partial<AiChatThread> = {}) => {
+    const turn = crypto.randomUUID()
+    await runtime.submit({ id: turn, conversationId: id, text, thread: chat(extra) })
+    await runtime.coordinator.waitForTurn(id, turn)
+    await settled('IDLE')
+  }
+  const saved = () => readChat('/realm', id)
+
+  it.each([['a chat saved before', true], ['the first message of a chat', false]])('keeps the model of /model for the next turn: %s', async (_name, before) => {
+    if (before) await saveChat('/realm', chat())
+    await send('/model openai:second')
+    expect(await saved()).toMatchObject({ model: second })
+    await send('Water the beds')
+    expect(model()).toBe('second')
+    await send('/model auto')
+    expect((await saved())!.model).toBeNull()
+    await send('And the moss')
+    expect(model()).toBe('first')
+  })
+
+  it('keeps the level of /effort for the next turn', async () => {
+    await saveChat('/realm', chat({ model: second }))
+    await send('/effort high')
+    expect(await saved()).toMatchObject({ model: second, reasoningEffort: 'high' })
+    await send('Water the beds')
+    expect((state.infer.mock.calls.at(-1)![0] as { request: { reasoningEffort?: string } }).request.reasoningEffort).toBe('high')
+    await send('/effort default')
+    expect((await saved())!.reasoningEffort).toBeUndefined()
+  })
+
+  it('keeps the model after the conversation was read from its files again', async () => {
+    await send('Water the beds')
+    await runtime.close()
+    runtime = new AssistantRuntime(backend)
+    await send('/model openai:second')
+    expect(await saved()).toMatchObject({ model: second })
+  })
+
+  it('leaves a model picked in the app while a command ran', async () => {
+    await saveChat('/realm', chat())
+    // The command reads the configuration after its turn took over what was saved, and before it changes the model.
+    state.reading = async () => { state.reading = undefined; await pick() }
+    await send('/model openai:first')
+    expect(state.reading).toBeUndefined()
+    expect(await saved()).toMatchObject({ model: second })
+    expect(runtime.coordinator.snapshot(id)!.thread).toMatchObject({ model: second })
+  })
+
+  it('takes every title of /rename, also after a person named the chat', async () => {
+    await saveChat('/realm', chat({ titleOrigin: 'fallback' }))
+    await send('/rename North bed')
+    expect(await saved()).toMatchObject({ title: 'North bed', titleOrigin: 'manual' })
+    await send('/rename South bed')
+    expect(await saved()).toMatchObject({ title: 'South bed', titleOrigin: 'manual' })
+    expect(runtime.coordinator.snapshot(id)!.thread).toMatchObject({ title: 'South bed' })
   })
 })
 

@@ -97,6 +97,14 @@ describe('per-chat folder store', () => {
     expect(changed.reasoningEffort).toBeUndefined()
   })
 
+  it('replaces a title a person gave only by a newer one a person gave', async () => {
+    const { mergeChatFile } = await import('../src/backend/persistence/chatStore')
+    const saved = { ...meta('moss'), title: 'Moss in May', titleOrigin: 'manual' as const, titleRevision: 2 }
+    const next = (title: string, titleOrigin: 'manual' | 'generated' | 'fallback' | undefined, titleRevision: number) => mergeChatFile(saved, { ...meta('moss'), title, titleOrigin, titleRevision })
+    expect(next('Moss in June', 'manual', 3)).toMatchObject({ title: 'Moss in June', titleOrigin: 'manual', titleRevision: 3 })
+    for (const kept of [next('Moss', 'manual', 1), next('Moss', 'manual', 2), next('Moss', 'generated', 3), next('Moss', 'fallback', 3), next('Moss', undefined, 3)]) expect(kept).toMatchObject({ title: 'Moss in May', titleOrigin: 'manual', titleRevision: 2 })
+  })
+
   it('keeps keys of chat.json it does not know through every save, and never shows them as part of the thread', async () => {
     const { mergeChatFile, threadOf } = await import('../src/backend/persistence/chatStore')
     const saved = { ...meta('moss'), harness: 'deepseek', imported: { from: 'chats/moss' }, configurationRevision: 1 }
