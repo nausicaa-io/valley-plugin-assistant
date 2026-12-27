@@ -23,7 +23,8 @@ interface RoutePorts {
   channels(): ChannelStore
   /** The Telegram or WhatsApp chat a conversation shows in. */
   place(conversationId: string): Promise<MessageDestination | undefined>
-  send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent }): Promise<DeliveryReceipt>
+  /** `hold: false`: now or not at all. Buttons that arrive late would ask for an answer nobody waits for. */
+  send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; hold: false }): Promise<DeliveryReceipt>
   signal(destination: MessageDestination, content: MessageContent): Promise<unknown>
 }
 
@@ -136,7 +137,7 @@ export class ApprovalRoute {
     if (expiresAt <= Date.now() || content.text.length > TELEGRAM_LIMITS.text || !PRESS.test(content.choices[0].value) || content.choices.some(choice => choice.value.length > TELEGRAM_LIMITS.callbackData)) return false
     const card: ApprovalCard = { id, kind: 'approval', requestId, conversationId, destination, state: 'SENDING', expiresAt }
     await channels.put(destination.channelId, 'action', card)
-    const receipt = await this.ports.send({ id, conversationId, destination, content })
+    const receipt = await this.ports.send({ id, conversationId, destination, content, hold: false })
     // Without a message id no press could be told from a forged one: this approval waits in Valley.
     const messageId = reached(receipt) && receipt.providerMessageIds.length === 1 ? receipt.providerMessageIds[0] : undefined
     await channels.put(destination.channelId, 'action', { ...card, ...(messageId ? { messageId, state: 'OPEN' } : { state: 'CLOSED' }) } satisfies ApprovalCard)

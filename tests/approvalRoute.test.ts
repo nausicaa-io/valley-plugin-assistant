@@ -207,6 +207,12 @@ describe('an approval in the Telegram chat that caused it', () => {
     expect(valley.approvals.answer).not.toHaveBeenCalled()
   })
 
+  it('is sent now or not at all: it never waits in the queue for a connection', async () => {
+    const { runtime, card } = await conversation(), send = vi.spyOn(runtime.channels, 'send')
+    const { request: { requestId } } = await card()
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: `approval:${requestId}`, hold: false }))
+  })
+
   it('does not count as carried when Telegram refused the message or its arrival is unknown', async () => {
     const { request, runtime, valley, conversationId } = await conversation()
     channelFixture.dispatch.mockRejectedValueOnce(new Error('Socket closed'))
