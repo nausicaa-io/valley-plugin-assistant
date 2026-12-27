@@ -5,7 +5,7 @@ import path from 'path-browserify'
 import type { PluginFetchRequest } from '@valley/plugin-sdk/pluginNetwork'
 import { backendApi, REALM_ROOT } from '../runtime'
 import { brokerFetch } from './brokerFetch'
-import { errorWithoutToken } from './outcome'
+import { networkError } from './outcome'
 import { credentialForEndpoint } from '../secrets'
 import { openOwnedAttachment, findAttachment } from '../attachments'
 
@@ -44,7 +44,7 @@ export async function uploadFile(url: string, credential: NonNullable<PluginFetc
   try {
     if (file.size > (options?.maxBytes ?? 32 * 1024 * 1024)) throw new Error('Attachment exceeds the destination size limit')
     const part = { name: field, handle: file.handle, ...(attachment ? { fileName: attachment.fileName, mimeType: attachment.mime } : {}), ...(options?.fileName ? { fileName: options.fileName } : {}), ...(options?.mimeType ? { mimeType: options.mimeType } : {}) }
-    const result = await api.network.fetch({ url, method: 'POST', requestId: crypto.randomUUID(), credential, multipart: { fields, files: [part] } }).catch(error => { throw errorWithoutToken(error) })
+    const result = await api.network.fetch({ url, method: 'POST', requestId: crypto.randomUUID(), credential, multipart: { fields, files: [part] } }).catch(error => { throw networkError(error) })
     return new Response(Uint8Array.from(atob(result.bodyBase64), (character) => character.charCodeAt(0)), { status: result.status, headers: result.headers })
   } finally { await api.files.release([file.handle]) }
 }

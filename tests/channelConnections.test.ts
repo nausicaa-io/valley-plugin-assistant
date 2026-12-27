@@ -9,6 +9,7 @@ import { dispatchTelegram } from '../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../src/backend/channels/adapters/whatsapp'
 import { DeliveryQueue, type OutboundDelivery } from '../src/backend/channels/deliveryQueue'
 import type { ChannelInboundMessage, MessagingChannel } from '../src/backend/channels/types'
+import type { MessageContent, MessageDestination } from '../src/contracts/channel'
 import { memoryChannels } from './memoryFiles'
 
 vi.mock('../src/backend/attachments', () => ({ openOwnedAttachment: async () => null, findAttachment: async () => null }))
@@ -19,9 +20,11 @@ interface Reply { status?: number; json?: unknown; body?: string; headers?: Reco
 /** Valley's side of the network as far as its limit goes. `requests` are the addresses asked for, `open` the answers nobody ended. */
 function host(answer: (url: string) => Reply | Promise<Reply>) {
   const open = new Map<string, { chunks: string[]; breaks?: string; cancel?: () => void }>(), requests: string[] = [], timeouts = new Map<string, number>()
-  const line = { most: 0 }
+  // `admit`: what the host checks before it knows of a request. A cancel in that time finds nothing.
+  const line: { most: number; admit?: (url: string) => Promise<void> } = { most: 0 }
   initBackend({ network: {
     fetchStream: async (request: { url: string; requestId: string; timeoutMs: number }) => {
+      await line.admit?.(request.url)
       if (open.size >= LIMIT) throw new Error('Network connection limit exceeded')
       requests.push(request.url); timeouts.set(request.url.split('/').pop()!.split('?')[0], request.timeoutMs)
       open.set(request.requestId, { chunks: [] }); line.most = Math.max(line.most, open.size)
@@ -124,7 +127,8 @@ describe('no answer of Telegram stays open', () => {
     await channel.registerCommands!(TOKEN, [])
     await say('Both beds are watered.')
     await dispatchTelegram(TOKEN, { kind: 'telegram', conversationId: 'chat', chatRef: '4242' }, { type: 'activity', action: 'typing' })
-    expect(Object.fromEntries(line.timeouts)).toMatchObject({ answerCallbackQuery: 30_000, setMyCommands: 30_000, sendChatAction: 30_000, sendMessage: 900_000 })
+    await dispatchTelegram(TOKEN, { kind: 'telegram', conversationId: 'chat', chatRef: '4242' }, { type: 'markup', messageId: '900', choices: [{ label: 'Closed', value: 'q:fern:done' }] })
+    expect(Object.fromEntries(line.timeouts)).toMatchObject({ answerCallbackQuery: 30_000, setMyCommands: 30_000, sendChatAction: 30_000, editMessageReplyMarkup: 30_000, sendMessage: 900_000 })
   })
 })
 
@@ -149,6 +153,62 @@ describe('no answer of WhatsApp stays open', () => {
     reply = { json: { messages: [{ id: 'wamid.1' }] } }
     expect(await send()).toEqual(['wamid.1'])
     expect(line.open.size).toBe(0)
+  })
+})
+
+it('ends the answer of a request that was given up before the host knew of it', async () => {
+  const line = host(url => url.includes('/getFile') ? { json: { ok: true, result: { file_path: 'photos/fern.png' } } } : { body: 'spores' })
+  for (const step of ['getFile', 'fern.png']) {
+    const stop = new AbortController()
+    let admit!: () => void
+    line.line.admit = async url => { if (url.includes(step)) await new Promise<void>(resolve => { admit = resolve }) }
+    const loading = expect(openTelegramFile(TOKEN, 'fern', response => response.text(), stop.signal)).rejects.toThrow('stopped')
+    await vi.waitFor(() => expect(admit).toBeDefined())
+    stop.abort(new Error('stopped')); await vi.advanceTimersByTimeAsync(1)
+    admit(); await loading
+    expect(line.count(step)).toBe(1)
+    expect(line.open.size).toBe(0)
+  }
+})
+
+describe('what may be sent again by itself', () => {
+  const providers = {
+    telegram: { destination: { kind: 'telegram' as const, conversationId: 'chat', channelId: 'bot', chatRef: '4242' }, says: (text: string) => ({ ok: false, description: text }), send: (destination: MessageDestination, content: MessageContent) => dispatchTelegram(TOKEN, destination, content) },
+    whatsapp: { destination: { kind: 'whatsapp' as const, conversationId: 'chat', channelId: 'bot', chatRef: '15550100001' }, says: (text: string) => ({ error: { message: text, code: 2 } }), send: (destination: MessageDestination, content: MessageContent) => dispatchWhatsApp(TOKEN, { type: 'whatsapp', phoneNumberId: 'number' }, destination, content) }
+  }
+  const PHRASES = ['Network connection limit exceeded', 'connect ETIMEDOUT 10.0.0.1:443', 'upstream: getaddrinfo ENOTFOUND backend', 'Client network socket disconnected before secure TLS connection was established']
+  const deliver = async (kind: 'telegram' | 'whatsapp') => {
+    const { destination, send } = providers[kind], content = { type: 'text' as const, text: 'Both beds are watered.' }
+    const queue = new DeliveryQueue(memoryChannels(), async () => part => send(destination, part))
+    const { state } = await queue.send({ id: 'reply', destination, content }, () => send(destination, content))
+    await vi.advanceTimersByTimeAsync(600_000)
+    queue.close()
+    return state
+  }
+
+  it.each(['telegram', 'whatsapp'] as const)('nothing %s answered, whatever its words are', async kind => {
+    for (const text of PHRASES) for (const reply of [{ status: 502, json: providers[kind].says(text) }, { status: 502, body: text }, { json: providers[kind].says(text), breaks: text }, { body: '{', breaks: text }]) {
+      const line = host(() => reply)
+      expect(await deliver(kind), JSON.stringify(reply)).toMatch(/^(?:UNKNOWN|FAILED)$/)
+      expect(line.requests, JSON.stringify(reply)).toHaveLength(1)
+    }
+  })
+
+  it.each(['telegram', 'whatsapp'] as const)('nothing that broke off on its way to %s, also when the network is gone then', async kind => {
+    for (const code of ['EHOSTUNREACH', 'ENETDOWN', 'ECONNRESET']) for (const call of ['read', 'write']) {
+      const line = host(() => { throw Object.assign(new Error(`${call} ${code}`), { code }) })
+      expect(await deliver(kind), `${call} ${code}`).toBe('UNKNOWN')
+      expect(line.requests).toHaveLength(1)
+    }
+  })
+
+  it.each(['telegram', 'whatsapp'] as const)('but a message to %s that got no connection', async kind => {
+    for (const [message, code] of [['getaddrinfo ENOTFOUND api.example.com', 'ENOTFOUND'], ['connect ETIMEDOUT 10.0.0.1:443', 'ETIMEDOUT'], ['connect EHOSTUNREACH 10.0.0.1:443', 'EHOSTUNREACH']]) {
+      let down = true
+      const line = host(() => { if (down) { down = false; throw Object.assign(new Error(message), { code }) } return kind === 'telegram' ? sent : { json: { messages: [{ id: 'wamid.1' }] } } })
+      expect(await deliver(kind), message).toBe('WAITING')
+      expect(line.requests).toHaveLength(2)
+    }
   })
 })
 

@@ -2,7 +2,7 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 type OwnerApi = PluginBackendOperationContext['api']
 import type { PluginFetchRequest } from '@valley/plugin-sdk/pluginNetwork'
 import { backendApi } from '../runtime'
-import { errorWithoutToken } from './outcome'
+import { errorWithoutToken, networkError } from './outcome'
 
 /** How long a request may take that nobody waits for, such as a typing sign: a silent provider must not collect them. */
 export const UNATTENDED_MS = 30_000
@@ -39,13 +39,13 @@ export async function brokerFetch<T>(url: string, input: BrokerRequest, read: (r
     timeoutMs: input.timeoutMs ?? 900_000,
     ...(input.body === undefined || input.body === null ? {} : { bodyBase64: base64(new Uint8Array(await encoded.arrayBuffer())) })
   }
-  let ended = false, cancelling: Promise<void> | undefined
-  const cancel = (): Promise<void> => cancelling ??= network.cancel(requestId).then(() => undefined, () => undefined)
+  let ended = false
+  const cancel = (): Promise<void> => network.cancel(requestId).then(() => undefined, () => undefined)
   const abort = (): void => { void cancel() }
   signal?.throwIfAborted()
   signal?.addEventListener('abort', abort, { once: true })
   try {
-    const answer = await network.fetchStream(request).catch(error => { throw errorWithoutToken(error) })
+    const answer = await network.fetchStream(request).catch(error => { throw networkError(error) })
     signal?.throwIfAborted()
     const body = [204, 205, 304].includes(answer.status) ? null : new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -63,6 +63,7 @@ export async function brokerFetch<T>(url: string, input: BrokerRequest, read: (r
     return await read(new Response(body, { status: answer.status, headers: answer.headers }))
   } finally {
     signal?.removeEventListener('abort', abort)
+    // Always its own cancel: the one of an abort may have come before the host knew of the request, and then ended nothing.
     if (!ended) await cancel()
   }
 }

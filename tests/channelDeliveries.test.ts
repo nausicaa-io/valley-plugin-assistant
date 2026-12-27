@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
 import { conversationDeliveries } from '../src/backend/channels/deliveryRpc'
 import { DeliveryRejected, type OutboundDelivery } from '../src/backend/channels/deliveryQueue'
+import { networkError } from '../src/backend/channels/outcome'
 import { deliveryOf, type DeliveryView } from '../src/delivery'
 import { memoryChannels } from './memoryFiles'
 
-const offline = () => Object.assign(new Error('getaddrinfo ENOTFOUND api.telegram.org'), { code: 'ENOTFOUND' })
+const offline = () => networkError(Object.assign(new Error('getaddrinfo ENOTFOUND api.telegram.org'), { code: 'ENOTFOUND' }))
 const incoming = (providerEventId = 'event-1') => ({ channelId: 'telegram', chatRef: '123', senderId: 'sender', chatType: 'private' as const, providerEventId, providerMessageId: providerEventId, text: 'How is the forest?', ts: Date.now() })
 const open: Array<() => void> = []
 afterEach(() => { for (const close of open.splice(0)) close() })
