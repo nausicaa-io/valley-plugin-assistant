@@ -21,6 +21,12 @@ const API = 'https://api.telegram.org'
 const POLL_TIMEOUT_MS = 30_000
 const BACKOFF_BASE_MS = 3_000
 const BACKOFF_MAX_MS = 60_000
+// After a week without updates Telegram may count anew, from any number: an older position could pass over new messages.
+const POSITION_FRESH_MS = 6 * 86_400_000
+const QUOTE_CHARS = 2_000
+
+/** The bot this connection belongs to, as Telegram names it. */
+export interface TelegramBot { id: string; username?: string }
 
 /** Exponential backoff with a ceiling — widens the retry gap during an outage
  *  (network down, bad token) so we don't hammer the API or flood the console. */
@@ -68,7 +74,10 @@ interface TgMessage {
   animation?: TgFile
   sticker?: TgFile
   date?: number
-  reply_to_message?: { message_id?: number }
+  reply_to_message?: { message_id?: number; from?: TgUser; text?: string; caption?: string }
+  /** The part of that message the person marked. */
+  quote?: { text?: string }
+  media_group_id?: string
   contact?: { phone_number: string; first_name: string; last_name?: string; vcard?: string }
   location?: { latitude: number; longitude: number; live_period?: number }
   venue?: { location: { latitude: number; longitude: number }; title: string; address: string }
@@ -77,7 +86,7 @@ interface TgUpdate {
   update_id: number
   message?: TgMessage
   edited_message?: TgMessage
-  message_reaction?: { chat?: { id?: number }; message_id?: number; new_reaction?: Array<{ emoji?: string }> }
+  message_reaction?: { chat?: { id?: number; type?: string }; user?: TgUser; message_id?: number; new_reaction?: Array<{ emoji?: string }> }
   callback_query?: {
     id?: string
     data?: string
@@ -123,13 +132,26 @@ export function parseAttachment(m: TgMessage): TgAttachmentSpec | null {
   return null
 }
 
+const writer = (user: TgUser | undefined, chatType: string | undefined): Pick<ChannelLifecycleEvent, 'senderId' | 'from' | 'chatType'> => ({ ...(user?.id !== undefined ? { senderId: String(user.id) } : {}), from: user?.username || user?.first_name, chatType: verifiedChatType(chatType) })
+/** In a group, Telegram's own menu writes `/stop@botname`: for this bot that is the command `/stop`, and one for another bot stays a text. */
+function ownCommand(text: string | undefined, bot?: TelegramBot): string | undefined {
+  const match = bot?.username ? /^(\/[a-z0-9_]+)@([a-z0-9_]+)(?=\s|$)/i.exec(text ?? '') : null
+  return match && match[2].toLowerCase() === bot!.username!.toLowerCase() ? match[1] + text!.slice(match[0].length) : text
+}
+function quoteOf(message: TgMessage, bot?: TelegramBot): ChannelInboundMessage['quote'] {
+  const answered = message.reply_to_message, text = message.quote?.text ?? answered?.text ?? answered?.caption
+  if (!answered || !text) return undefined
+  const own = bot !== undefined && String(answered.from?.id) === bot.id, from = answered.from?.username || answered.from?.first_name
+  return { ...(own ? { own } : from ? { from } : {}), text: text.slice(0, QUOTE_CHARS) }
+}
+
 /**
  * Parse a getUpdates response into inbound messages + the next polling offset.
  * Both plain text messages and button taps (`callback_query`) become inbound
  * messages — a tap carries its `data` and empty `text`; `callbackIds` lists the
  * callback ids to ack so Telegram stops the button's loading state.
  */
-export function parseUpdates(json: unknown): {
+export function parseUpdates(json: unknown, bot?: TelegramBot): {
   messages: ParsedMessage[]
   nextOffset: number | null
   callbackIds: string[]
@@ -144,13 +166,14 @@ export function parseUpdates(json: unknown): {
   for (const u of updates) {
     if (typeof u.update_id === 'number') maxId = Math.max(maxId, u.update_id)
     const edited = u.edited_message
-    if (edited?.chat?.id !== undefined && edited.message_id !== undefined) lifecycle.push({ type: edited.location ? 'liveLocation' : 'edited', providerEventId: String(u.update_id), chatRef: String(edited.chat.id), providerMessageId: String(edited.message_id), text: edited.text ?? edited.caption, ...(edited.location ? { location: { latitude: edited.location.latitude, longitude: edited.location.longitude, livePeriod: edited.location.live_period } } : {}) })
+    if (edited?.chat?.id !== undefined && edited.message_id !== undefined) lifecycle.push({ type: edited.location ? 'liveLocation' : 'edited', providerEventId: String(u.update_id), chatRef: String(edited.chat.id), providerMessageId: String(edited.message_id), ...writer(edited.from, edited.chat.type), text: ownCommand(edited.text ?? edited.caption, bot), ...(edited.location ? { location: { latitude: edited.location.latitude, longitude: edited.location.longitude, livePeriod: edited.location.live_period } } : {}) })
     const reaction = u.message_reaction
-    if (reaction?.chat?.id !== undefined && reaction.message_id !== undefined) lifecycle.push({ type: 'reaction', providerEventId: String(u.update_id), chatRef: String(reaction.chat.id), providerMessageId: String(reaction.message_id), emoji: reaction.new_reaction?.[0]?.emoji ?? '' })
+    if (reaction?.chat?.id !== undefined && reaction.message_id !== undefined) lifecycle.push({ type: 'reaction', providerEventId: String(u.update_id), chatRef: String(reaction.chat.id), providerMessageId: String(reaction.message_id), ...writer(reaction.user, reaction.chat.type), emoji: reaction.new_reaction?.[0]?.emoji ?? '' })
     const chatId = u.message?.chat?.id
     const spec = u.message ? parseAttachment(u.message) : null
     // A message carries text, or an attachment with an optional caption, or both.
-    const text = u.message?.text ?? (spec || u.message?.contact || u.message?.location || u.message?.venue ? u.message?.caption ?? '' : undefined)
+    const quote = u.message ? quoteOf(u.message, bot) : undefined
+    const text = ownCommand(u.message?.text, bot) ?? (spec || u.message?.contact || u.message?.location || u.message?.venue ? u.message?.caption ?? '' : undefined)
     if (text != null && typeof chatId === 'number') {
       messages.push({
         providerEventId: String(u.update_id),
@@ -164,6 +187,7 @@ export function parseUpdates(json: unknown): {
         text,
         ...(u.message?.date ? { receivedAt: u.message.date * 1000 } : {}),
         ...(u.message?.reply_to_message?.message_id !== undefined ? { replyToMessageId: String(u.message.reply_to_message.message_id) } : {}),
+        ...(quote ? { quote } : {}), ...(u.message?.media_group_id ? { albumId: u.message.media_group_id } : {}),
         ...(u.message?.contact ? { contacts: [{ firstName: u.message.contact.first_name, lastName: u.message.contact.last_name, phone: u.message.contact.phone_number, vcard: u.message.contact.vcard }] } : {}),
         ...(u.message?.location ? { location: { latitude: u.message.location.latitude, longitude: u.message.location.longitude, livePeriod: u.message.location.live_period } } : u.message?.venue ? { location: { ...u.message.venue.location, name: u.message.venue.title, address: u.message.venue.address } } : {}),
         ...(spec ? { media: [{ provider: 'telegram' as const, mediaId: spec.fileId, kind: spec.kind, fileName: spec.fileName, mime: spec.mime, metadata: spec.metadata ?? { media: spec.kind === 'image' ? 'image' : 'file' } }] } : {})
@@ -200,6 +224,9 @@ export function isAllowed(chatId: string, allowFrom: string[]): boolean {
 export function createTelegramChannel(id = 'telegram', name = 'Telegram'): MessagingChannel {
   let running = false
   let offset = 0
+  /** When Telegram last had something new: how long `offset` may be trusted. */
+  let movedAt = 0
+  let bot: TelegramBot | undefined
   let ctx: MessagingChannelContext | null = null
   let backoff = BACKOFF_BASE_MS
   // The last error surfaced to onError. We always keep channel.lastError fresh
@@ -238,8 +265,14 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
       // valley-plugin: timeout of one long-poll request while a Telegram channel is on, cleared when the request settles
       const abortTimer = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS)
       try {
+        if (!bot) {
+          bot = await identify(current.token, controller)
+          const stored = bot && !offset ? await current.position?.load(bot.id).catch(() => undefined) : undefined
+          if (stored) { offset = stored.offset; movedAt = stored.at }
+          if (!active()) break
+        }
         const res = await telegramFetch(
-          `${API}/bot${current.token}/getUpdates?timeout=25&offset=${offset}&allowed_updates=${encodeURIComponent(JSON.stringify(['message', 'edited_message', 'callback_query', 'message_reaction']))}`,
+          `${API}/bot${current.token}/getUpdates?timeout=25&offset=${Date.now() - movedAt < POSITION_FRESH_MS ? offset : 0}&allowed_updates=${encodeURIComponent(JSON.stringify(['message', 'edited_message', 'callback_query', 'message_reaction']))}`,
           withValleyCancellation({}, valleyCancellationOf(controller))
         )
         clearTimeout(abortTimer)
@@ -249,19 +282,29 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
           await backoffSleep()
           continue
         }
-        const { messages, nextOffset, callbackIds, lifecycle } = parseUpdates(await res.json())
+        const { messages, nextOffset, callbackIds, lifecycle } = parseUpdates(await res.json(), bot)
         if (!active()) break
-        for (const event of lifecycle) if (active() && isAllowed(event.chatRef, current.allowFrom)) await current.onLifecycle?.(event)
         // An answer button's press is acknowledged by the conversation once it knows whether it answered ("Already answered").
         const answeredLater = new Set<string>()
-        for (const m of messages) {
+        for (const m of [...messages, ...lifecycle].sort((a, b) => Number(a.providerEventId) - Number(b.providerEventId))) {
           if (!active()) break
+          if ('type' in m) {
+            if (m.type === 'liveLocation') { if (isAllowed(m.chatRef, current.allowFrom)) await current.onLifecycle?.(m) }
+            else if (acceptsSender(m, current.allowFrom)) await current.ingestEvent?.(m)
+            continue
+          }
           if (!acceptsSender(m, current.allowFrom)) continue
           if (m.callbackQueryId && parseQuestionCallback(m.data)) answeredLater.add(m.callbackQueryId)
           await current.ingest(m)
         }
         for (const id of callbackIds) { if (!active()) break; if (!answeredLater.has(id)) await answerCallbackQuery(current.token, id) }
-        if (nextOffset != null) offset = nextOffset
+        // A loop that was ended in the middle has not taken every message of this answer.
+        if (!active()) break
+        if (nextOffset != null) {
+          offset = nextOffset; movedAt = Date.now()
+          // Not written, it only means that a restart gets these updates again, and the stored messages know them.
+          if (bot) await current.position?.save(bot.id, offset).catch(() => undefined)
+        }
         // Recovered: clear the error and reset backoff so the next failure logs.
         if (!active()) break
         const changed = !channel.connected || Boolean(channel.lastError)
@@ -293,6 +336,8 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
       channel.connected = false
       backoff = BACKOFF_BASE_MS
       lastLoggedError = null
+      // The token may be another bot's now.
+      bot = undefined; offset = 0; movedAt = 0
       pendingLoop = loop(++generation)
     },
     stop(): Promise<void> {
@@ -336,6 +381,13 @@ export async function openTelegramFile(token: string, fileId: string, signal?: A
   const file = await telegramFetch(`${API}/file/bot${token}/${filePath}`, { signal })
   if (!file.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'Telegram', status: file.status }))
   return file
+}
+
+/** Which bot the token belongs to; undefined when Telegram does not say, and then the read position is not used. */
+async function identify(token: string, controller: AbortController): Promise<TelegramBot | undefined> {
+  const response = await telegramFetch(`${API}/bot${token}/getMe`, withValleyCancellation({}, valleyCancellationOf(controller)))
+  const me = response.ok ? ((await response.json().catch(() => null)) as { result?: TgUser } | null)?.result : undefined
+  return me?.id !== undefined ? { id: String(me.id), username: me.username } : undefined
 }
 
 /** Ack a button tap so Telegram stops showing the inline button's spinner. */

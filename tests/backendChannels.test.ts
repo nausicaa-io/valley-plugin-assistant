@@ -327,6 +327,7 @@ describe('telegram poll loop (resilience)', () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new Error('fetch failed'))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, result: { id: 777, username: 'valley_bot' } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, result: [] }) })
       // A real getUpdates long-polls ~25s; park the loop after recovery so the
       // instant-resolving mock can't spin a tight infinite loop under fake timers.

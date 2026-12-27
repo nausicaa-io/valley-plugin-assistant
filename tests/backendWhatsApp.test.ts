@@ -162,3 +162,24 @@ it('marks WhatsApp connected only after an authenticated webhook and clears it o
   expect(channel.connected).toBe(false)
   expect(onConnectionChange).toHaveBeenCalledTimes(2)
 })
+
+it('hands over a reaction after the messages, only from a listed person, and confirms only what was stored', async () => {
+  let receive!: (request: import('@valley/plugin-sdk/pluginWebhook').PluginWebhookRequest) => void
+  const respond = vi.fn(async (_id: string, _answer: { status: number }) => {}), taken: string[] = []
+  initBackend({ credentials: { verify: async () => true }, webhook: {
+    listen: async () => ({ listenerId: 'moss', address: 'http://localhost' }), close: async () => {}, respond,
+    onRequest: (callback: typeof receive) => { receive = callback; return () => {} }
+  } } as unknown as PluginBackendApi)
+  const channel = createWhatsAppChannel('moss'), ingestEvent = vi.fn(async (event: { emoji?: string; senderId?: string }) => { taken.push(`${event.senderId}:${event.emoji}`) })
+  channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: ['123'], ingest: async message => { taken.push(message.text) }, ingestEvent, onError: vi.fn() })
+  await vi.waitFor(() => expect(receive).toBeDefined())
+  const reaction = (from: string, id: string, emoji: string) => ({ from, id, type: 'reaction', reaction: { message_id: 'm1', emoji } })
+  const post = (requestId: string, messages: unknown[]) => receive({ listenerId: 'moss', requestId, method: 'POST', path: '/', headers: { 'x-hub-signature-256': 'sha256=signature' }, bodyBase64: Buffer.from(JSON.stringify({ entry: [{ changes: [{ value: { messages } }] }] })).toString('base64') } as never)
+  post('one', [reaction('123', 'r1', '👍'), reaction('999', 'r2', '👎'), { from: '123', id: 'm2', type: 'text', text: { body: 'Hello' } }])
+  await vi.waitFor(() => expect(respond).toHaveBeenLastCalledWith('one', expect.objectContaining({ status: 200 })))
+  expect(taken).toEqual(['Hello', '123:👍'])
+  ingestEvent.mockRejectedValueOnce(new Error('disk full'))
+  post('two', [reaction('123', 'r3', '👏')])
+  await vi.waitFor(() => expect(respond).toHaveBeenLastCalledWith('two', expect.objectContaining({ status: 500 })))
+  await channel.stop()
+})

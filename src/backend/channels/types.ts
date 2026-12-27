@@ -17,6 +17,12 @@ export interface ChannelInboundMessage {
   callbackQueryId?: string
   callbackMessageId?: string
   receivedAt?: number
+  /** Telegram's album: one update per file, joined into one message by the ingestion queue. */
+  albumId?: string
+  /** The message this one answers, as the provider hands it over: who wrote it (`own`: the bot itself) and what it said. */
+  quote?: { from?: string; own?: true; text: string }
+  /** It waited while Valley was closed or could not reach the provider. */
+  late?: boolean
   contacts?: ContactCard[]
   location?: { latitude: number; longitude: number; name?: string; address?: string; livePeriod?: number }
   media?: InboundMediaSpec[]
@@ -57,6 +63,10 @@ export interface ChannelLifecycleEvent {
   providerEventId: string
   chatRef: string
   providerMessageId: string
+  /** Who edited or reacted; without it neither is taken. */
+  senderId?: string
+  from?: string
+  chatType?: ChannelInboundMessage['chatType']
   state?: 'DELIVERED' | 'READ' | 'FAILED'
   emoji?: string
   text?: string
@@ -82,6 +92,10 @@ export interface MessagingChannelContext {
   secrets?: Record<string, string | null>
   /** Allow-list of chat references; empty means accept none (safe default). */
   allowFrom: string[]
+  /** Where Telegram was read up to, kept over a restart. */
+  position?: import('./position').TelegramPosition
+  /** An edit or a reaction: stored like a message, and handled after the messages that came before it. */
+  ingestEvent?: (event: ChannelLifecycleEvent) => Promise<void>
   onLifecycle?: (event: ChannelLifecycleEvent) => void | Promise<void>
   /** Resolves once the message is stored; a rejection means the provider has to hand it over again. */
   ingest: (msg: ChannelInboundMessage) => Promise<void>

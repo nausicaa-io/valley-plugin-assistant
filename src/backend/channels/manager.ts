@@ -15,6 +15,7 @@ import type { MessageContent, MessageDestination } from '../../contracts/channel
 import { dispatchTelegram } from './adapters/telegram'
 import { dispatchWhatsApp } from './adapters/whatsapp'
 import { InboundMediaQueue } from './ingestionQueue'
+import { telegramPosition } from './position'
 import { ChannelActions, ChannelChoices, type ChannelActor, type PlanChannelAction } from './actions'
 import { channelStore } from '../persistence/channelStore'
 import { replyWindowOpen } from './bus'
@@ -32,6 +33,8 @@ import type { ChannelDispatchAttachment } from './mediaProbe'
 export interface ChannelRuntimeBinding {
   onInbound(channelId: string, message: ChannelInboundMessage): Promise<void>
   onLifecycle(channelId: string, event: ChannelLifecycleEvent): Promise<void>
+  /** The person edited a message or reacted to one. What is returned still has to happen and holds up nothing that came after. */
+  onChange?(channelId: string, event: ChannelLifecycleEvent): Promise<(() => Promise<void>) | void>
   /** The connection reached its provider again after a break. */
   onConnected?(channelId: string): void
   onAction?(channelId: string, action: PlanChannelAction, actor: ChannelActor): Promise<void>
@@ -184,6 +187,10 @@ class ChannelManager {
           return
         }
         await runtime.onInbound(id, message)
+      },
+      event: async (id, event) => {
+        const config = (await this.readConfig('/realm'))[id]
+        if (config?.enabled && acceptsSender(event, config.allowFrom)) return runtime.onChange?.(id, event)
       },
       error: (id, error) => { const channel = this.instances.get(id); if (channel) channel.lastError = error; emitDriverEvent('channels', 'ingestion.failed', { channelId: id, error }); emitDriverEvent('channels', 'channels.changed', {}) },
       // dispatch only reaches allowed recipients, so a sender who is not allowed gets no reply.
@@ -353,6 +360,8 @@ class ChannelManager {
       secrets,
       allowFrom: cfg.allowFrom,
       ingest: async msg => { if (!current() || !this.mediaQueue) throw new Error('Channel session is no longer active'); await this.mediaQueue.accept(channel.id, msg) },
+      ingestEvent: async event => { if (!current() || !this.mediaQueue) throw new Error('Channel session is no longer active'); await this.mediaQueue.acceptEvent(channel.id, event) },
+      position: telegramPosition(channelStore(), channel.id),
       onLifecycle: async event => {
         if (!current()) throw new Error('Channel session is no longer active')
         if (this.runtime) await this.runtime.onLifecycle(channel.id, event)

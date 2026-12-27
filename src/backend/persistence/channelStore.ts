@@ -8,7 +8,8 @@ type OwnerApi = Pick<PluginBackendOperationContext['api'], 'storage'>
 
 // ── Channel logs ──────────────────────────────────────────────────────────────
 // What a Telegram or WhatsApp connection keeps beside its conversations, in `channels/<channel id>/`:
-//   inbound.jsonl    provider events already accepted (receipts, pruned to 7 days) and inbound media jobs
+//   inbound.jsonl    provider events already accepted (receipts, pruned to 7 days), incoming messages on their way into
+//                    their conversation, and where Telegram was read up to
 //   outbound.jsonl   deliveries with their provider receipts, reply and button projections, button handles
 // These are looked up by provider ids before any conversation is known (a status webhook, a button tap, a restart
 // recovering a send in flight), so they belong to the connection. Every record names its conversation; deleting a
@@ -16,12 +17,12 @@ type OwnerApi = Pick<PluginBackendOperationContext['api'], 'storage'>
 
 export interface InboundReceipt { id: string; conversationId: string; channelId: string; chatRef: string; senderId?: string; providerMessageId?: string; receivedAt: number }
 export interface ChannelRecord { id: string; conversationId?: string }
-export type InboundKind = 'receipt' | 'media'
+export type InboundKind = 'receipt' | 'media' | 'position'
 export type OutboundKind = 'delivery' | 'reply' | 'action'
 type Kind = InboundKind | OutboundKind
 interface Line { kind: Kind; at: number; record: ChannelRecord }
 
-const fileOf = (kind: Kind): 'inbound.jsonl' | 'outbound.jsonl' => kind === 'receipt' || kind === 'media' ? 'inbound.jsonl' : 'outbound.jsonl'
+const fileOf = (kind: Kind): 'inbound.jsonl' | 'outbound.jsonl' => kind === 'receipt' || kind === 'media' || kind === 'position' ? 'inbound.jsonl' : 'outbound.jsonl'
 const RECEIPT_DAYS = 7, DELIVERIES_KEPT = 50, SUPERSEDED_LIMIT = 2000
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/
 const channelDir = (base: string, channelId: string): string => { if (!SAFE.test(channelId) || channelId.includes('..')) throw new Error(`Invalid channel id: ${channelId}`); return `${base}/channels/${channelId}` }

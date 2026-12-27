@@ -148,7 +148,7 @@ export function parseWhatsAppLifecycle(payload: unknown): ChannelLifecycleEvent[
     }
     for (const msg of asArray(value.messages)) {
       if (!msg.id || !msg.from) continue
-      if (msg.reaction?.message_id) events.push({ type: 'reaction', providerEventId: msg.id, chatRef: msg.from, providerMessageId: msg.reaction.message_id, emoji: msg.reaction.emoji ?? '' })
+      if (msg.reaction?.message_id) events.push({ type: 'reaction', providerEventId: msg.id, chatRef: msg.from, senderId: msg.from, from: contactName(value, msg.from), chatType: 'private', providerMessageId: msg.reaction.message_id, emoji: msg.reaction.emoji ?? '' })
       else if (msg.type && !['text', 'button', 'interactive', 'image', 'audio', 'document', 'video', 'sticker', 'contacts', 'location'].includes(msg.type)) events.push({ type: 'unsupported', providerEventId: msg.id, chatRef: msg.from, providerMessageId: msg.id, error: `Unsupported WhatsApp message type: ${msg.type}` })
     }
   }
@@ -217,11 +217,17 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
     } catch {
       return reply(400, 'bad json')
     }
-    for (const event of parseWhatsAppLifecycle(parsed)) if (isAllowed(event.chatRef, context.allowFrom)) await context.onLifecycle?.(event)
+    const events = parseWhatsAppLifecycle(parsed)
+    for (const event of events) if (event.type !== 'reaction' && isAllowed(event.chatRef, context.allowFrom)) await context.onLifecycle?.(event)
     for (const msg of parseWhatsAppWebhook(parsed)) {
       if (!current()) return reply(503, 'not running')
       if (!acceptsSender(msg, context.allowFrom)) continue
       await context.ingest(msg)
+    }
+    for (const event of events) {
+      if (event.type !== 'reaction' || !acceptsSender(event, context.allowFrom)) continue
+      if (!current()) return reply(503, 'not running')
+      await context.ingestEvent?.(event)
     }
     const changed = !channel.connected || Boolean(channel.lastError)
     channel.connected = true

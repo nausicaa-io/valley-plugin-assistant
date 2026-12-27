@@ -3,7 +3,7 @@ import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { initBackend } from '../../src/backend/runtime'
 import { InboundMediaQueue, type InboundMediaJob } from '../../src/backend/channels/ingestionQueue'
 import { memoryChannels } from '../memoryFiles'
-import type { ChannelInboundMessage } from '../../src/backend/channels/types'
+import type { ChannelInboundMessage, ChannelLifecycleEvent } from '../../src/backend/channels/types'
 
 const imported = vi.hoisted(() => vi.fn(async (input: { fileName: string; fileHandle: string }) => ({ id: crypto.randomUUID(), path: `attachment/${input.fileHandle}`, fileName: input.fileName, kind: 'image' as const, mime: 'image/webp' })))
 vi.mock('../../src/backend/attachments', () => ({ importAttachmentFile: imported }))
@@ -89,6 +89,91 @@ describe('durable eager channel ingestion', () => {
     await queue.accept('bot', message('large'))
     await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
     expect(receive).not.toHaveBeenCalled(); expect(imported).not.toHaveBeenCalled(); expect(files.size).toBe(0)
+    await queue.stop()
+  })
+})
+
+describe('the order of what comes in', () => {
+  const said = (id: string, text: string, chatRef = 'fern'): ChannelInboundMessage => ({ providerEventId: id, providerMessageId: id, chatRef, senderId: chatRef, text })
+  const photo = (id: string, caption = '', albumId = 'walk'): ChannelInboundMessage => ({ ...message(id), text: caption, albumId, media: [{ provider: 'telegram', mediaId: `photo-${id}`, kind: 'image', fileName: `${id}.jpg`, metadata: { media: 'image' } }] })
+  function fixture(repository = memoryChannels(), quietMs = 20) {
+    const waiting: Array<() => void> = [], seen: string[] = [], received: ChannelInboundMessage[] = []
+    const download = vi.fn((_channelId: string, _media: unknown, _signal: AbortSignal) => new Promise<ReturnType<typeof downloaded>>(resolve => waiting.push(() => resolve(downloaded()))))
+    const receive = vi.fn(async (_channelId: string, value: ChannelInboundMessage) => { received.push(value); seen.push(value.text || value.providerEventId!) })
+    const event = vi.fn(async (_channelId: string, value: ChannelLifecycleEvent) => { seen.push(`${value.type}:${value.providerMessageId}`) })
+    const queue = new InboundMediaQueue(repository, { download, receive, event, error: vi.fn() }, quietMs)
+    return { queue, repository, download, receive, event, seen, received, arrive: () => waiting.splice(0).forEach(release => release()) }
+  }
+
+  it('keeps the order of one chat while a file loads, and does not hold up another chat', async () => {
+    const { queue, download, seen, arrive } = fixture()
+    await queue.accept('bot', message('voice')); await queue.accept('bot', said('2', 'And this too'))
+    await queue.accept('bot', said('3', 'Hello from the moss', 'moss'))
+    await vi.waitFor(() => expect(seen).toEqual(['Hello from the moss']))
+    expect(download).toHaveBeenCalledOnce()
+    arrive()
+    await vi.waitFor(() => expect(seen).toEqual(['Hello from the moss', 'voice', 'And this too']))
+    await queue.stop()
+  })
+
+  it('lets /stop pass what is still loading, in its chat and in the others', async () => {
+    const { queue, download, seen, arrive } = fixture()
+    for (const chat of ['a', 'b', 'c', 'd']) await queue.accept('bot', { ...message(`file-${chat}`), chatRef: chat, senderId: chat })
+    await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(4))
+    await queue.accept('bot', said('s1', '/stop', 'a')); await queue.accept('bot', said('s2', '/stop ', 'e'))
+    await vi.waitFor(() => expect(seen).toEqual(['/stop', '/stop ']))
+    arrive(); await queue.stop()
+  })
+
+  it('goes on with the next message after one that failed', async () => {
+    const { queue, receive, seen } = fixture()
+    receive.mockRejectedValueOnce(new Error('Conversation is busy'))
+    await queue.accept('bot', said('1', 'first')); await queue.accept('bot', said('2', 'second'))
+    await vi.waitFor(() => expect(seen).toEqual(['second']))
+    await queue.stop()
+  })
+
+  it('makes one message of an album, with its caption and all its files, and takes no part twice', async () => {
+    const { queue, repository, seen, received, download, arrive } = fixture()
+    await queue.accept('bot', photo('1', 'Our walk')); await queue.accept('bot', photo('2')); await queue.accept('bot', photo('3', 'and the lake'))
+    await queue.accept('bot', said('4', 'Which one is best?')); await queue.accept('bot', photo('2'))
+    for (let file = 1; file <= 3; file++) { await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(file)); arrive() }
+    await vi.waitFor(() => expect(seen).toEqual(['Our walk\nand the lake', 'Which one is best?']))
+    expect(received[0]).toMatchObject({ providerEventId: '1', attachments: [{}, {}, {}] })
+    expect((await repository.all<InboundMediaJob>('bot', 'media')).map(job => [job.message.providerMessageId, job.state, job.mergedInto])).toEqual([
+      ['1', 'COMPLETE', undefined], ['2', 'COMPLETE', JSON.stringify(['bot', '1'])], ['3', 'COMPLETE', JSON.stringify(['bot', '1'])], ['4', 'COMPLETE', undefined]
+    ])
+    await queue.stop()
+  })
+
+  it('completes an album after a restart, also when its last part arrives only then', async () => {
+    const repository = memoryChannels(), before = fixture(repository, 60_000)
+    await before.queue.accept('bot', photo('1', 'Our walk')); await before.queue.accept('bot', photo('2'))
+    await before.queue.stop()
+    expect(before.seen).toEqual([])
+    const after = fixture(repository)
+    after.download.mockImplementation(async () => downloaded())
+    await after.queue.recover(); await after.queue.accept('bot', photo('2')); await after.queue.accept('bot', photo('3'))
+    await vi.waitFor(() => expect(after.received).toMatchObject([{ text: 'Our walk', attachments: [{}, {}, {}] }]))
+    await after.queue.stop()
+  })
+
+  it('handles an edit or a reaction once, after the message it belongs to', async () => {
+    const { queue, seen, event, arrive, download } = fixture()
+    await queue.accept('bot', message('1'))
+    const edited: ChannelLifecycleEvent = { type: 'edited', providerEventId: '9', chatRef: 'fern', senderId: 'fern', providerMessageId: '1', text: 'The left one' }
+    await queue.acceptEvent('bot', edited); await queue.acceptEvent('bot', edited)
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce())
+    expect(event).not.toHaveBeenCalled()
+    arrive()
+    await vi.waitFor(() => expect(seen).toEqual(['1', 'edited:1']))
+    await queue.stop()
+  })
+
+  it('marks what waited while Valley was closed', async () => {
+    const { queue, received } = fixture()
+    await queue.accept('bot', { ...said('1', 'Good morning'), receivedAt: Date.now() - 3_600_000 }); await queue.accept('bot', { ...said('2', 'Now'), receivedAt: Date.now() - 1_000 })
+    await vi.waitFor(() => expect(received.map(value => Boolean(value.late))).toEqual([true, false]))
     await queue.stop()
   })
 })
