@@ -1,7 +1,8 @@
 // Adapted from deepseek-harness packages/client/ui-chat/src/client/conversation-nodes/process-groups.ts @ce7073d (MIT, Copyright (c) 2026 DeepSeek): adjacent reasoning and tool rows form one group per process segment; replies, errors and inputs end a segment and stand outside it.
 import type { AiMessage, AiToolCall } from '../types'
 import type { ActivityStep } from '../ToolActivity'
-import { toolCategory, type ProcessCategory } from './tools'
+import { toolDelivery, type SentFile } from '../delivery'
+import { parseToolResult, toolCategory, type ProcessCategory } from './tools'
 
 /** A tool call with what is known of it: its result message and the backend's activity record (state, output, children). */
 export interface ToolRowData { kind: 'tool'; key: string; name: string; call?: AiToolCall; result?: AiMessage; step?: ActivityStep; runId?: string; children: ToolRowData[] }
@@ -66,6 +67,15 @@ const reasoningOf = (message: AiMessage): string => {
 }
 const shown = (message: AiMessage): string => (message.displayContent ?? message.content ?? '').trim()
 
+/** A file the model sent into the channel chat is a message there, so it is one here too: the file, its caption and its delivery. */
+function sentFile(call: AiToolCall, result: AiMessage | undefined, runId: string | undefined): AiMessage | undefined {
+  if (call.name !== 'channel_send') return undefined
+  const { deliveryKey, content } = (call.arguments ?? {}) as { deliveryKey?: unknown; content?: { type?: unknown; caption?: unknown } }
+  const file = content?.type === 'attachment' ? (parseToolResult(result?.content)?.value as { file?: SentFile } | undefined)?.file : undefined
+  if (!file?.path || !file.fileName) return undefined
+  return { role: 'assistant', content: typeof content?.caption === 'string' ? content.caption : '', attachmentFiles: [file], ...(runId ? { channelDeliveryId: toolDelivery(runId, String(deliveryKey)) } : {}) }
+}
+
 /** Builds the turns of a conversation: user message, process groups, replies and errors, with timing and state. */
 export function buildTranscript(input: TranscriptInput): TranscriptItem[] {
   const steps = input.steps ?? []
@@ -128,6 +138,8 @@ function buildTurn(segment: { user?: AiMessage; messages: AiMessage[] }, steps: 
         const row: ToolRowData = { kind: 'tool', key: `${message.activityRunId ?? key}:${call.id}`, name: call.name, call, result, step, runId: message.activityRunId, children: [] }
         row.children = children(row)
         pending.push(row)
+        const sent = sentFile(call, result, message.activityRunId)
+        if (sent) { flush(); blocks.push({ kind: 'reply', key: `${row.key}:file`, message: { ...sent, ts: result?.ts } }) }
       }
     } else if (message.role === 'tool') {
       const answered = messages.slice(0, at).some(previous => previous.toolCalls?.some(call => call.id === message.toolCallId))

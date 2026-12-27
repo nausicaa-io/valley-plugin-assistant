@@ -60,6 +60,25 @@ describe('the state of a message in a channel conversation', () => {
     expect(row(container, 'How is the forest?').querySelector('.assistant-delivery')).toBeNull()
   })
 
+  it('shows a file the model sent as the message it is on the phone, with its caption and state', async () => {
+    const send = (id: string, content: object, result: object): AiMessage[] => [
+      { id: `call-${id}`, role: 'assistant', content: '', activityRunId: 'run', toolCalls: [{ id, name: 'channel_send', arguments: { deliveryKey: id, content } }], ts: 2 },
+      { id: `result-${id}`, role: 'tool', name: 'channel_send', toolCallId: id, content: JSON.stringify(result), ts: 3 }
+    ]
+    const file = { path: 'chats/fern/moss-map.pdf', fileName: 'moss-map.pdf', mime: 'application/pdf', kind: 'pdf' }
+    const list: AiMessage[] = [messages[0],
+      ...send('map', { type: 'attachment', attachmentId: 'a', caption: 'The moss map' }, { success: true, value: { state: 'FAILED', file } }),
+      ...send('refused', { type: 'attachment', attachmentId: 'b' }, { success: false, error: { message: 'Guard denied' } }),
+      ...send('contact', { type: 'contact' }, { success: true, value: { state: 'ACCEPTED', file } }),
+      { id: 'a1', role: 'assistant', content: 'Sent.', ts: 4 }]
+    const { container, onResend } = mount([{ id: 'tool:run:map', state: 'FAILED', error: 'file too large' }], list)
+    expect(container.querySelectorAll('.assistant-reply')).toHaveLength(2)
+    const sent = row(container, 'The moss map')
+    expect(sent.textContent).toContain('moss-map.pdf'); expect(sent.textContent).toContain('Not sent: file too large')
+    await act(async () => { fireEvent.click(within(sent).getByRole('button', { name: 'Send again' })) })
+    expect(onResend).toHaveBeenCalledWith('tool:run:map')
+  })
+
   it('shows a plan whose buttons did not reach the phone', () => {
     mount([{ id: 'plan-review:fern:plan:2', state: 'FAILED', error: 'Forbidden' }], messages, { id: 'plan', revision: 2, status: 'review' })
     expect(within(screen.getByRole('group')).getByText('Not sent: Forbidden')).toBeTruthy()

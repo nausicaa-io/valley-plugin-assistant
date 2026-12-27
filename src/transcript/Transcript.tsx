@@ -166,6 +166,7 @@ function ReplyRow({ block }: { block: ReplyData }): ReactElement {
   const question = message.question
   const state = question ? questionStates.get(question.id) : undefined
   return <div className={`assistant-msg theirs assistant-reply${index !== undefined && index === searchCurrent ? ' is-search-current' : ''}`} data-search-index={index}>
+    <MessageAttachments files={message.attachmentFiles} />
     {content && <div className="assistant-bubble"><div className="assistant-bubble-md"><MessageMarkdown value={content} className="assistant-message-markdown" live={block.live} /></div></div>}
     {question && state && <QuestionCard question={question} state={state} readOnly={busy} focus={questionFocus} onAnswer={option => onAnswer(question.id, option)} />}
     <DeliveryNote view={delivery} deliveries={deliveries} />

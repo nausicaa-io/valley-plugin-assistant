@@ -4,7 +4,8 @@ import type { ToolExecutionContext } from '../../contracts/tools'
 import type { ToolRegistry } from '../tools/registry'
 import type { ChannelBus } from './bus'
 import { validateContent } from './capabilities'
-import { listConversationAttachments } from '../attachments'
+import { toolDelivery, type SentFile } from '../../delivery'
+import { conversationAttachmentMetadata, listConversationAttachments } from '../attachments'
 import { channelManager } from './manager'
 import { REALM_ROOT } from '../runtime'
 import { ChannelChoices } from './actions'
@@ -100,7 +101,7 @@ export function registerChannelTools(registry: ToolRegistry, bus: ChannelBus, op
     if (!options.authorizeExternal) throw new Error('Channel sends require the core command broker authorization')
     await options.authorizeExternal(context, { destination: options.destination, content: input.content })
     context.operation.cancellation.throwIfAborted()
-    const deliveryId = `tool:${context.runId}:${input.deliveryKey}`
+    const deliveryId = toolDelivery(context.runId, input.deliveryKey)
     if (!options.channels || !options.senderId || !options.destination.channelId || !options.destination.chatRef) return bus.send({ id: deliveryId, conversationId: context.conversationId, destination: options.destination, content: input.content })
     const bound = await bindModelButtons(options.channels, deliveryId, options.destination, options.senderId, input.content)
     const receipt = await bus.send({ id: deliveryId, conversationId: context.conversationId, destination: options.destination, content: bound.content })
@@ -108,7 +109,12 @@ export function registerChannelTools(registry: ToolRegistry, bus: ChannelBus, op
       const choices = new ChannelChoices(options.channels)
       for (const id of bound.handles) await choices.bind(options.destination.channelId, id, receipt.providerMessageIds[0])
     }
-    return receipt
+    if (input.content.type !== 'attachment') return receipt
+    // Valley shows the file as the message it is in the chat (transcript/model.ts). It is on its way already: a failed look at it never makes the send look failed.
+    const sent = await conversationAttachmentMetadata(input.content.attachmentId!, context.conversationId, context.operation.api).catch(() => undefined)
+    if (!sent) return receipt
+    const { path, fileName, mime, kind } = sent.attachment
+    return { ...receipt, file: { path, fileName, mime, kind } satisfies SentFile }
   } })
   registry.register({ name: 'channel_inspect_sticker', description: 'Check whether an existing sticker can be previewed, interpreted, or sent. Preserve the original when vision or animation decoding is unavailable.', group: 'messaging', parameters: z.object({ attachmentId: id }).strict(), output: z.unknown(), requiredCapabilities: [], timeoutMs: 60000, effect: 'read', guardTargets: () => [{ kind: 'tool', id: 'channel_inspect_sticker', sideEffect: 'read' }], execute: async (input, context) => {
     const found = (await listConversationAttachments(context.conversationId, context.operation.api)).find(attachment => attachment.id === input.attachmentId)

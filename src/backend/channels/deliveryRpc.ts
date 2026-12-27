@@ -1,6 +1,8 @@
 import type { DeliveryView } from '../../delivery'
 import type { SessionSnapshot } from '../../contracts/execution'
 import type { AiChatThread } from '../../types'
+import type { MessageContent } from '../../contracts/channel'
+import { ChannelChoices } from './actions'
 import type { ChannelBus } from './bus'
 import { arrived, type OutboundDelivery } from './deliveryQueue'
 import type { ChannelReplyService } from './replies'
@@ -9,6 +11,14 @@ export const deliveryView = (delivery: OutboundDelivery): DeliveryView => ({
   id: delivery.id, conversationId: delivery.destination.conversationId, state: delivery.state,
   ...(delivery.error ? { error: delivery.error.replace(/^(?:Error: )+/, '') } : {}), ...(delivery.dueAt ? { dueAt: delivery.dueAt } : {})
 })
+
+/** The one-time handles of a message's buttons: a press counts only once they know the message that carries them. */
+function choiceHandles(content: MessageContent): string[] {
+  const values = content.type === 'buttons' ? content.choices.map(choice => choice.value)
+    : content.type === 'list' ? content.sections.flatMap(section => section.rows.map(row => row.id))
+      : content.type === 'keyboard' ? content.rows.flat().flatMap(button => 'value' in button ? [button.value] : []) : []
+  return values.filter(value => value.startsWith('choice:'))
+}
 
 interface Deliveries {
   bus: ChannelBus
@@ -22,6 +32,7 @@ interface Deliveries {
 export function conversationDeliveries({ bus, replies, chat, session, emit }: Deliveries) {
   // An answer that had to wait gets its buttons, and a plan its review, once it is there: the turn that sent it is long over.
   const finish = async (delivery: OutboundDelivery): Promise<void> => {
+    if (delivery.providerMessageIds.length === 1) for (const id of choiceHandles(delivery.content)) await new ChannelChoices(bus.store).bind(delivery.destination.channelId!, id, delivery.providerMessageIds[0]).catch(() => undefined)
     if (!/^(?:reply|plan-review):/.test(delivery.id)) return
     const current = await session(delivery.destination.conversationId)
     if (current && ['IDLE', 'AWAITING_QUESTION'].includes(current.state)) await replies.deliver(current)

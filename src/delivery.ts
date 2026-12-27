@@ -21,6 +21,8 @@ export const typedDelivery = (conversationId: string, turnId: string): string =>
 export const planDelivery = (conversationId: string, planId: string, revision: number): string => `plan-review:${conversationId}:${planId}:${revision}`
 /** A file or message the model sent with `channel_send`. */
 export const toolDelivery = (runId: string, key: string): string => `tool:${runId}:${key}`
+/** What `channel_send` reports of a file it sent, so the conversation can show it. */
+export interface SentFile { path: string; fileName: string; mime: string; kind: 'image' | 'pdf' | 'audio' | 'file' }
 
 /** The person may send it again: it was refused, or nobody knows whether it arrived. */
 export const mayResend = (state: DeliveryState): boolean => state === 'FAILED' || state === 'UNKNOWN'
