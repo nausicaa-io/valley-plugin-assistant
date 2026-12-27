@@ -17,5 +17,5 @@
   "license": "Apache-2.0",
   "minAppVersion": "1.0.0",
   "enabled": true,
-  "sdk": "^9.1.0"
+  "sdk": "^9.2.0"
 }

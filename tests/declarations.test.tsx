@@ -100,6 +100,6 @@ describe('what plugin format 6 declares', () => {
     walk(config.ui, key => { expect(key).not.toBe('propertyNames') })
     for (const command of commands) for (const schema of [command.input?.schema, command.outputSchema]) if (schema) expect(JSON.stringify(schema).length, command.id).toBeLessThan(65_536)
     expect(JSON.stringify(config)).not.toContain('plugins/data/assistant')
-    expect(manifest).toMatchObject({ apiVersion: 6, id: 'nausicaa.assistant', publisher: 'nausicaa', replaces: ['assistant'], sdk: '^9.1.0' })
+    expect(manifest).toMatchObject({ apiVersion: 6, id: 'nausicaa.assistant', publisher: 'nausicaa', replaces: ['assistant'], sdk: '^9.2.0' })
   })
 })
