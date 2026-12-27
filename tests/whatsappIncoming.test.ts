@@ -131,6 +131,23 @@ describe('who may write on WhatsApp', () => {
     expect(channelFixture.infer).toHaveBeenCalledOnce()
   })
 
+  it('pairs a phone with the code, and with no other one', async () => {
+    const test = await started(), { access } = test.valley.manager
+    const say = (text: string) => test.meta.injectMessage({ from: STRANGER, text, name: 'Someone' })
+    access.pair('whatsapp-1')
+    const { code } = access.info('whatsapp-1').pairing!
+    await say('/pair WRONG234')
+    expect(test.meta.sent(STRANGER)).toEqual([])
+    await say(`/pair ${code}`)
+    await vi.waitFor(() => expect(test.texts(STRANGER)).toEqual(['This phone is paired. You can write to the Assistant now.']))
+    expect((await test.connection()).allowFrom).toEqual([FERN, STRANGER])
+    expect(channelFixture.infer).toHaveBeenCalledOnce()
+    // The conversation reads the connection as Settings does.
+    channelFixture.channels = await test.valley.manager.list('/realm')
+    await say('lichen')
+    await vi.waitFor(() => expect(test.texts(STRANGER)).toContain('Answer to lichen'), { timeout: 4000 })
+  })
+
   it('takes nothing with a signature that is not Meta\'s, and lists nobody for it', async () => {
     const test = await started()
     expect(await test.meta.injectMessage({ from: FERN, text: 'forged', forged: true })).toMatchObject({ status: 401 })

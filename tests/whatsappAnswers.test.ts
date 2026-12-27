@@ -59,6 +59,13 @@ describe('a question on WhatsApp', () => {
     await test.meta.pressButton({ from: FERN, messageId: message.id, data: `q:${question.short}:0` })
     await vi.waitFor(() => expect(test.texts().at(-1)).toContain('Too late to choose'))
     expect((await record(test, question.id))?.state).not.toBe('ANSWERED')
+    // The next message is a turn of its own, and /clear works.
+    await write(test, 'reed')
+    await vi.waitFor(() => expect(test.texts().at(-1)).toBe('Answer to reed'), { timeout: 4000 })
+    expect((await record(test, question.id))?.state).not.toBe('ANSWERED')
+    await test.idle()
+    await write(test, '/clear')
+    await vi.waitFor(() => expect(test.turns()).toEqual([['assistant', 'Conversation cleared. Starting fresh.']]), { timeout: 4000 })
   })
 })
 
