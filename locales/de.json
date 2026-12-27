@@ -451,6 +451,7 @@
   "assistant.error.nullableString": "{{field}} muss eine Zeichenfolge oder null sein.",
   "assistant.error.commandsArray": "commands muss eine Liste sein.",
   "assistant.error.waitEdit": "Warte, bis aktive Unterhaltungen beendet sind, bevor du ihre Eigenschaften bearbeitest.",
+  "assistant.error.stopClear": "Beende aktive Unterhaltungen, bevor du sie leerst oder löschst.",
   "assistant.error.wrongPropertyOwner": "Das Ziel der Eigenschaften gehört zu einem anderen Plugin.",
   "assistant.error.remoteMessage": "Verwende für eine entfernte Unterhaltung die Nachrichtenaktion des Kanals.",
   "assistant.error.waitMessage": "Warte, bis die aktuelle Unterhaltung beendet ist, bevor du eine weitere Nachricht sendest.",

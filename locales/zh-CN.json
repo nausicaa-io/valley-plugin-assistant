@@ -451,6 +451,7 @@
   "assistant.error.nullableString": "{{field}} 必须为字符串或 null。",
   "assistant.error.commandsArray": "commands 必须为数组。",
   "assistant.error.waitEdit": "请等待正在进行的对话结束后再编辑属性。",
+  "assistant.error.stopClear": "请停止正在进行的对话后再清空或删除。",
   "assistant.error.wrongPropertyOwner": "属性所属对象属于其他插件。",
   "assistant.error.remoteMessage": "请使用频道消息操作处理远程对话。",
   "assistant.error.waitMessage": "请等待当前对话结束后再发送下一条消息。",

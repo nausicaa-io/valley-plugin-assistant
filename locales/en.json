@@ -451,6 +451,7 @@
   "assistant.error.nullableString": "{{field}} must be a string or null.",
   "assistant.error.commandsArray": "commands must be an array.",
   "assistant.error.waitEdit": "Wait for active conversations to finish before editing their properties.",
+  "assistant.error.stopClear": "Stop active conversations before clearing or deleting them.",
   "assistant.error.wrongPropertyOwner": "The Properties subject belongs to another plugin.",
   "assistant.error.remoteMessage": "Use the channel messaging action for a remote conversation.",
   "assistant.error.waitMessage": "Wait for the current conversation to finish before sending another message.",

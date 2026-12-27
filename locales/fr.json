@@ -451,6 +451,7 @@
   "assistant.error.nullableString": "{{field}} doit être une chaîne ou null.",
   "assistant.error.commandsArray": "commands doit être un tableau.",
   "assistant.error.waitEdit": "Attendez la fin des conversations actives avant de modifier leurs propriétés.",
+  "assistant.error.stopClear": "Arrêtez les conversations actives avant de les vider ou de les supprimer.",
   "assistant.error.wrongPropertyOwner": "L’élément des propriétés appartient à un autre plugin.",
   "assistant.error.remoteMessage": "Utilisez l’action de messagerie du canal pour une conversation distante.",
   "assistant.error.waitMessage": "Attendez la fin de la conversation en cours avant d’envoyer un autre message.",

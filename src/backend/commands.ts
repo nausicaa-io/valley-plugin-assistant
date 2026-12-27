@@ -86,7 +86,11 @@ export function assistantCommands({ runtime, accepted, submit }: Ports) {
   }
   // Undo rewrites the exact bytes of a bounded conversation without attachments (threads.ts restoreChat).
   const removal = (operation: 'cleared' | 'deleted'): Operation => async ({ input }, owner) => {
-    const { id } = parse(chat, input), snapshot = runtime.coordinator.snapshot(id) ? null : await captureChat(REALM_ROOT, id, owner)
+    const { id } = parse(chat, input)
+    await existing(id, owner)
+    const snapshot = runtime.coordinator.snapshot(id) ? null : await captureChat(REALM_ROOT, id, owner)
+    // Asked last, or a turn that starts during the reads above would be stopped and removed.
+    if (!settled(id)) throw refused('CONVERSATION_BUSY', t('assistant.error.stopClear'))
     await runtime.coordinator.remove(id, owner)
     await (operation === 'deleted' ? deleteChat : clearChat)(REALM_ROOT, id, owner)
     changed(id, operation)

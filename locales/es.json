@@ -451,6 +451,7 @@
   "assistant.error.nullableString": "{{field}} debe ser una cadena o null.",
   "assistant.error.commandsArray": "commands debe ser una lista.",
   "assistant.error.waitEdit": "Espera a que terminen las conversaciones activas antes de editar sus propiedades.",
+  "assistant.error.stopClear": "Detén las conversaciones activas antes de vaciarlas o eliminarlas.",
   "assistant.error.wrongPropertyOwner": "El elemento de Propiedades pertenece a otro plugin.",
   "assistant.error.remoteMessage": "Usa la acción de mensajería del canal para una conversación remota.",
   "assistant.error.waitMessage": "Espera a que termine la conversación actual antes de enviar otro mensaje.",
