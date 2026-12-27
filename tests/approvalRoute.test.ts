@@ -6,6 +6,10 @@ import type { RuntimeHooks } from '../src/backend/runtimes'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
 import { AssistantRuntime } from '../src/backend/engine/service'
 import { dispatchTelegram } from '../src/backend/channels/adapters/telegram'
+import { isApprovalMessage } from '../src/backend/channels/approvalRoute'
+import { DeliveryRejected } from '../src/backend/channels/deliveryQueue'
+import { conversationDeliveries } from '../src/backend/channels/deliveryRpc'
+import { IncomingChanges } from '../src/backend/channels/incoming'
 
 vi.mock('../src/backend/channels/network', () => ({ telegramFetch: (...args: Parameters<typeof fetch>) => fetch(...args), whatsappFetch: vi.fn(), uploadFile: vi.fn(), readBoundedMedia: vi.fn() }))
 
@@ -211,6 +215,113 @@ describe('an approval in the Telegram chat that caused it', () => {
     const { runtime, card } = await conversation(), send = vi.spyOn(runtime.channels, 'send')
     const { request: { requestId } } = await card()
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: `approval:${requestId}`, hold: false }))
+  })
+
+  it('shows every part of what the host hands over whole, also a property\'s key and the operations of a patch', async () => {
+    const { card } = await conversation(), key = `fern-${'moss '.repeat(200)}end`
+    const { message } = await card({ targets: [{ kind: 'argument', text: `key: ${key}` }, { kind: 'argument', text: 'operations[0].op: replace, path: beds/north' }, { kind: 'argument', text: 'operations[1].op: remove, path: beds/south' }], onlyInValley: ['operations[].value', 'operations[].values', 'operations[].source'] })
+    expect(message.text).toContain(`key: ${key}\noperations[0].op: replace, path: beds/north\noperations[1].op: remove, path: beds/south\n\n`)
+    expect(message.text).toMatch(/Shown only in Valley: operations\[\]\.value, operations\[\]\.values, operations\[\]\.source$/)
+  })
+
+  it('asks the host once more when a waiting turn gets no request, and does not hammer it', async () => {
+    const { runtime, valley, request, conversationId, sent } = await conversation()
+    const calls: string[] = [], waiting = request()
+    valley.approvals.close.mockImplementation(async () => { calls.push('close') })
+    // A host that could not write its audit line hands the request over to the next connection only.
+    valley.approvals.listen.mockImplementation(async () => { calls.push('listen'); if (calls.length === 2) valley.ask(waiting) })
+    expect(await runtime.approvals.carries(conversationId)).toBe(true)
+    expect(calls).toEqual(['close', 'listen'])
+    expect(sent('buttons')).toHaveLength(1)
+    valley.end(waiting.requestId)
+    await vi.waitFor(() => expect(sent('markup')).toHaveLength(1))
+    expect(await Promise.all([runtime.approvals.carries(conversationId), runtime.approvals.carries(conversationId)])).toEqual([false, false])
+    expect(calls).toHaveLength(2)
+  }, 15_000)
+
+  it('is not left without a connection when the host refuses to listen again', async () => {
+    const { runtime, valley, conversationId, card, press } = await conversation()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), now = vi.spyOn(Date, 'now')
+    valley.approvals.listen.mockRejectedValueOnce(new Error('Connection ended'))
+    expect(await runtime.approvals.carries(conversationId)).toBe(false)
+    const later = performance.timeOrigin + performance.now() + 120_000
+    now.mockImplementation(() => later)
+    expect(await runtime.approvals.carries(conversationId)).toBe(false)
+    now.mockRestore(); warn.mockRestore()
+    expect(valley.approvals.listen).toHaveBeenCalledTimes(3)
+    const { message } = await card()
+    await press(message.choices[0].value)
+    expect(valley.approvals.answer).toHaveBeenCalledOnce()
+  }, 15_000)
+
+  it('leaves on the record of its message that it was an approval and how it ended, and nothing to press', async () => {
+    const { runtime, card, press, valley, conversationId, api } = await conversation()
+    const views: unknown[] = [], deliveries = conversationDeliveries({ bus: runtime.channels, replies: runtime.replies, chat: async id => channelFixture.threads.get(id) ?? null, session: id => runtime.coordinator.load(id), emit: view => views.push(view) })
+    const shown = async (requestId: string) => (await deliveries.list(conversationId)).find(view => view.id === `approval:${requestId}`)
+    try {
+      const allowed = await card(), id = allowed.request.requestId
+      expect(await shown(id)).toEqual({ id: `approval:${id}`, conversationId, state: 'ACCEPTED', approval: {} })
+      await press(allowed.message.choices[0].value)
+      expect(await shown(id)).toMatchObject({ approval: { end: 'ALLOWED' } })
+      // The end the host reports afterwards does not change who ended it.
+      valley.end(id)
+      const refused = await card()
+      await press(refused.message.choices[1].value)
+      expect(await shown(refused.request.requestId)).toMatchObject({ approval: { end: 'DISALLOWED' } })
+      const elsewhere = await card()
+      valley.end(elsewhere.request.requestId)
+      await vi.waitFor(async () => expect(await shown(elsewhere.request.requestId)).toMatchObject({ approval: { end: 'ENDED' } }))
+      const expired = await card({ expiresAt: Date.now() + 400 })
+      await new Promise(resolve => setTimeout(resolve, 450))
+      valley.end(expired.request.requestId)
+      await vi.waitFor(async () => expect(await shown(expired.request.requestId)).toMatchObject({ approval: { end: 'EXPIRED' } }))
+      expect(await shown(id)).toMatchObject({ approval: { end: 'ALLOWED' } })
+      // Neither its text nor its buttons cross to the page, and nobody sends it again from there.
+      expect(JSON.stringify([...views, ...await deliveries.list(conversationId)])).not.toMatch(/apr:|ferns_and_moss/)
+      channelFixture.dispatch.mockRejectedValueOnce(new DeliveryRejected('Forbidden'))
+      const failed = { ...allowed.request, requestId: crypto.randomUUID(), expiresAt: Date.now() + 600_000 }
+      valley.ask(failed)
+      await vi.waitFor(async () => expect(await shown(failed.requestId)).toMatchObject({ state: 'FAILED', approval: {} }))
+      await expect(deliveries.resend(conversationId, `approval:${failed.requestId}`)).rejects.toThrow('only counted when it was sent')
+      expect(api.approvals).toBe(valley.approvals)
+    } finally { deliveries.dispose() }
+  })
+
+  it('stays an approval\'s message after it expired and the log was cleaned up', async () => {
+    const { runtime, card, valley, sent } = await conversation(), { request: { requestId } } = await card()
+    valley.end(requestId)
+    await vi.waitFor(() => expect(sent('markup')).toHaveLength(1))
+    await runtime.channels.store.compact('telegram', undefined, Date.now() + 30 * 86_400_000)
+    expect(await isApprovalMessage(runtime.channels.store, { channelId: 'telegram', chatRef: '123' }, '900')).toBe(true)
+    // Another chat counts its own messages.
+    expect(await isApprovalMessage(runtime.channels.store, { channelId: 'telegram', chatRef: '-1001' }, '900')).toBe(false)
+  })
+
+  it('is changed by nothing that goes through the outgoing queue', async () => {
+    const { runtime, card, conversationId, sent } = await conversation()
+    await card()
+    const destination = { kind: 'telegram' as const, conversationId, channelId: 'telegram', chatRef: '123' }
+    for (const content of [{ type: 'edit', messageId: '900', text: 'Reads one note' }, { type: 'delete', messageId: '900' }] satisfies MessageContent[]) await expect(runtime.channels.send({ id: `tool:run:${content.type}`, conversationId, destination, content })).rejects.toThrow('asks a person for a permission')
+    await runtime.channels.send({ id: 'reply:other', conversationId, destination, content: { type: 'text', text: 'Good evening' }, replaces: '900' })
+    expect([...sent('edit'), ...sent('delete')]).toEqual([])
+    expect(sent('text').at(-1)!.text).toBe('Good evening')
+  })
+
+  it('is answered by no edit and no reaction, and by its own press only once, also after a restart', async () => {
+    const { runtime, api, card, press, valley, conversationId } = await conversation(), { message, request: { requestId } } = await card()
+    const incoming = new IncomingChanges({ channels: () => runtime.channels.store, coordinator: runtime.coordinator, kind: async () => 'telegram', send: async () => ({}) })
+    const before = structuredClone(runtime.coordinator.snapshot(conversationId)!.thread!.messages), event = { chatRef: '123', senderId: 'sender', chatType: 'private' as const, providerMessageId: '900' }
+    await incoming.change('telegram', { ...event, type: 'reaction', providerEventId: '50', emoji: '👍' })
+    for (const text of ['Allow once', `apr:${requestId}:allow`]) for (const providerMessageId of ['900', 'hello']) await incoming.change('telegram', { ...event, providerMessageId, type: 'edited', providerEventId: '51', text })
+    expect(valley.approvals.answer).not.toHaveBeenCalled()
+    expect(runtime.coordinator.snapshot(conversationId)!.thread!.messages).toEqual(before)
+    await press(message.choices[0].value)
+    const next = new AssistantRuntime(api)
+    try {
+      await next.approvals.start()
+      await next.approvals.press('telegram', inbound('', 'press-1', { data: message.choices[0].value, callbackMessageId: '900', callbackQueryId: 'query-1' }))
+      expect(valley.approvals.answer).toHaveBeenCalledOnce()
+    } finally { await next.close() }
   })
 
   it('does not count as carried when Telegram refused the message or its arrival is unknown', async () => {

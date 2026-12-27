@@ -1,5 +1,6 @@
 import type { DeliveryReceipt, DeliveryState, MessageContent, MessageDestination } from '../../contracts/channel'
 import type { ChannelStore } from '../persistence/channelStore'
+import type { ApprovalEnd, ApprovalMark } from '../../delivery'
 import { runExclusive } from '../fileQueue'
 import { DeliveryLimited, DeliveryRejected, FormattingRejected, neverLeft, refusedByValley, withoutFormatting } from './outcome'
 
@@ -13,13 +14,14 @@ export interface OutboundDelivery extends DeliveryReceipt {
   createdAt?: number
   hold?: false
   replaces?: string
+  approval?: ApprovalMark
   parts?: Array<DeliveryReceipt & { content: MessageContent }>
 }
 /**
  * `hold: false` is for a message that only counts now, such as an approval's buttons: it goes out at once or not at all, and nobody can send it again.
  * `replaces` is the streamed message this text finishes: its first part becomes that message instead of a new one.
  */
-export interface DeliveryInput { id: string; destination: MessageDestination; content: MessageContent; requestContent?: MessageContent; triggeringCallId?: string; hold?: false; replaces?: string }
+export interface DeliveryInput { id: string; destination: MessageDestination; content: MessageContent; requestContent?: MessageContent; triggeringCallId?: string; hold?: false; replaces?: string; approval?: ApprovalMark }
 type Dispatch = (content: MessageContent) => Promise<string[]>
 /** What a person allows to be sent again: a message that was refused, or also one that may have arrived. */
 export type Resend = 'refused' | 'unknown'
@@ -119,6 +121,14 @@ export class DeliveryQueue {
     await runExclusive(`delivery:${input.id}`, async () => {
       if (await this.get(channelOf(input.destination), input.id)) return
       await this.persist({ ...input, state: 'FAILED', error: reason, createdAt: Date.now(), providerMessageIds: [] })
+    })
+  }
+
+  /** Writes on an approval's message how the approval ended; the first end stays. */
+  async approvalEnded(channelId: string, id: string, end: ApprovalEnd): Promise<void> {
+    await runExclusive(`delivery:${id}`, async () => {
+      const delivery = await this.get(channelId, id)
+      if (delivery?.approval && !delivery.approval.end) await this.persist({ ...delivery, approval: { end } })
     })
   }
 

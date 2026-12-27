@@ -9,7 +9,7 @@ import { conversationAttachmentMetadata, listConversationAttachments } from '../
 import { channelManager } from './manager'
 import { REALM_ROOT } from '../runtime'
 import { ChannelChoices } from './actions'
-import { isApprovalMessage } from './approvalRoute'
+import { APPROVAL_MESSAGE, isApprovalMessage } from './approvalRoute'
 import { contentHash } from '../configuration/markdown'
 import type { ChannelStore } from '../persistence/channelStore'
 
@@ -99,7 +99,7 @@ export function registerChannelTools(registry: ToolRegistry, bus: ChannelBus, op
       try { validateContent(options.destination, input.content) }
       catch (error) { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'not-applied' }) }
     }
-    if ((input.content.type === 'edit' || input.content.type === 'delete') && options.channels && options.destination.channelId && await isApprovalMessage(options.channels, options.destination.channelId, input.content.messageId)) throw Object.assign(new Error('This message asks a person for a permission. It cannot be changed or removed.'), { outcome: 'not-applied' })
+    if ((input.content.type === 'edit' || input.content.type === 'delete') && options.channels && await isApprovalMessage(options.channels, options.destination, input.content.messageId)) throw Object.assign(new Error(APPROVAL_MESSAGE), { outcome: 'not-applied' })
     if (!options.authorizeExternal) throw new Error('Channel sends require the core command broker authorization')
     await options.authorizeExternal(context, { destination: options.destination, content: input.content })
     context.operation.cancellation.throwIfAborted()

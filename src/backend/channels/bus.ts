@@ -9,6 +9,8 @@ import { DeliveryLimited, DeliveryRejected, FormattingRejected } from './outcome
 import { validateContent, resolveMedia } from './capabilities'
 import { formatChannelParts } from './formatting'
 import { channelManager } from './manager'
+import { APPROVAL_MESSAGE, isApprovalMessage } from './approvalRoute'
+import type { ApprovalMark } from '../../delivery'
 import { REALM_ROOT, backendApi } from '../runtime'
 import { effectiveSettings } from '../configuration/settings'
 import { probeLocalSticker, trustedProviderReference, type ChannelDispatchAttachment } from './mediaProbe'
@@ -20,7 +22,8 @@ export class ChannelBus {
   constructor(readonly store: ChannelStore, private local: (destination: MessageDestination, content: MessageContent) => Promise<string[]>, private api: OwnerApi = backendApi()) {
     this.deliveries = new DeliveryQueue(store, async delivery => finishing((await this.prepare(delivery.destination, delivery.requestContent ?? delivery.content)).dispatch, delivery))
   }
-  async send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; triggeringCallId?: string; hold?: false; replaces?: string }, resend?: Resend | boolean) {
+  async send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; triggeringCallId?: string; hold?: false; replaces?: string; approval?: ApprovalMark }, resend?: Resend | boolean) {
+    if (input.replaces && await isApprovalMessage(this.store, input.destination, input.replaces)) input = { ...input, replaces: undefined }
     const { destination } = input, again = resend === true ? 'refused' : resend || undefined
     if (destination.conversationId !== input.conversationId) throw new DeliveryRejected('Messaging is limited to the current conversation')
     const previous = await this.deliveries.get(channelOf(destination), input.id)
@@ -42,6 +45,7 @@ export class ChannelBus {
   /** Everything that decides whether a message may go out and how it looks, before anything is sent. */
   private async prepare(destination: MessageDestination, request: MessageContent): Promise<Prepared> {
     let content = request
+    if ((content.type === 'edit' || content.type === 'delete') && await isApprovalMessage(this.store, destination, content.messageId)) throw new DeliveryRejected(APPROVAL_MESSAGE)
     if (destination.kind === 'whatsapp' && !['template', 'read'].includes(content.type)) {
       if (!await replyWindowOpen(this.store, destination)) throw new DeliveryRejected('The WhatsApp reply window is closed. Use an approved template.')
     }

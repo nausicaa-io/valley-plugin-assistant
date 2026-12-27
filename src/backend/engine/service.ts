@@ -117,6 +117,7 @@ export class AssistantRuntime {
       channels: () => channelStore(),
       place: async id => await this.store.exists(id) ? channelPlace((await this.coordinator.load(id))?.thread) : undefined,
       send: input => this.channels.send(input),
+      finished: (channelId, id, end) => this.channels.deliveries.approvalEnded(channelId, id, end),
       signal: (destination, content) => channelManager.dispatch(destination, content)
     })
     this.coordinator = new SessionCoordinator(this.store, {

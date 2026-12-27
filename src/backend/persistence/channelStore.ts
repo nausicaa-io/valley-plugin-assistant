@@ -48,7 +48,8 @@ function outdated(log: Log, now: number): Set<ChannelRecord> {
     const job = record as ChannelRecord & { state?: string; message?: { receivedAt?: number } }
     if ((job.state === 'COMPLETE' || job.state === 'FAILED') && Number(job.message?.receivedAt ?? 0) < before) old.add(record)
   }
-  for (const record of log.map('action').values()) if (Number((record as ChannelRecord & { expiresAt?: number }).expiresAt ?? now) < now) old.add(record)
+  // The message of an approval stays one that nothing may change, long after the approval itself is over.
+  for (const record of log.map('action').values()) if ((record as ChannelRecord & { kind?: string }).kind !== 'approval' && Number((record as ChannelRecord & { expiresAt?: number }).expiresAt ?? now) < now) old.add(record)
   type Delivery = ChannelRecord & { state?: string; createdAt?: number }
   const conversations = new Map<string | undefined, Delivery[]>()
   for (const record of log.map('delivery').values()) { const list = conversations.get(record.conversationId); if (list) list.push(record); else conversations.set(record.conversationId, [record]) }

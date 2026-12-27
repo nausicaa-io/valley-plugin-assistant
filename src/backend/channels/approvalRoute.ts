@@ -1,5 +1,6 @@
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import type { DeliveryReceipt, MessageContent, MessageDestination } from '../../contracts/channel'
+import type { ApprovalEnd, ApprovalMark } from '../../delivery'
 import type { ChannelMessage } from '../../types'
 import type { ChannelRecord, ChannelStore } from '../persistence/channelStore'
 import { runExclusive } from '../fileQueue'
@@ -24,12 +25,18 @@ interface RoutePorts {
   /** The Telegram or WhatsApp chat a conversation shows in. */
   place(conversationId: string): Promise<MessageDestination | undefined>
   /** `hold: false`: now or not at all. Buttons that arrive late would ask for an answer nobody waits for. */
-  send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; hold: false }): Promise<DeliveryReceipt>
+  send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; hold: false; approval: ApprovalMark }): Promise<DeliveryReceipt>
+  /** Writes the end on the record of the approval's message. */
+  finished(channelId: string, id: string, end: ApprovalEnd): Promise<void>
   signal(destination: MessageDestination, content: MessageContent): Promise<unknown>
 }
 
 /** How long a turn that waits gives the host to hand its approval over before the chat is told to answer in Valley. */
 const HANDOVER_MS = 2500
+/** After a new connection the host hands over what waits at once. */
+const AGAIN_MS = 1000
+/** The host is asked for a new connection at most this often: mostly it handed nothing over because this approval stays in Valley. */
+const AGAIN_PAUSE_MS = 60_000
 const PRESS = /^apr:([A-Za-z0-9-]+):(allow|disallow|done)$/
 const button = (requestId: string, action: 'allow' | 'disallow' | 'done') => `apr:${requestId}:${action}`
 const recordId = (requestId: string) => `approval:${requestId}`
@@ -39,9 +46,10 @@ const complain = (error: unknown) => console.warn('[assistant] an approval was n
 /** A press on an approval's button, whatever follows the prefix: none of them ever reaches a conversation. */
 export const isApprovalPress = (message: { data?: string }): boolean => Boolean(message.data?.startsWith('apr:'))
 
-/** Whether a message of the chat is an approval's, by the number Telegram would read from `messageId`. */
-export async function isApprovalMessage(channels: ChannelStore, channelId: string, messageId: string): Promise<boolean> {
-  return (await channels.all<ApprovalCard>(channelId, 'action')).some(card => card.kind === 'approval' && Number(card.messageId) === Number(messageId))
+export const APPROVAL_MESSAGE = 'This message asks a person for a permission. It cannot be changed or removed.'
+/** Whether a message of the chat is an approval's, by the number Telegram would read from `messageId`. Each chat counts its own. */
+export async function isApprovalMessage(channels: ChannelStore, { channelId, chatRef }: Pick<MessageDestination, 'channelId' | 'chatRef'>, messageId: string): Promise<boolean> {
+  return Boolean(channelId) && (await channels.all<ApprovalCard>(channelId!, 'action')).some(card => card.kind === 'approval' && card.destination.chatRef === chatRef && Number(card.messageId) === Number(messageId))
 }
 
 /** Everything the host hands over, in its own words. Nothing is cut: what does not fit into one message is not sent. */
@@ -63,6 +71,8 @@ export class ApprovalRoute {
   /** What the host handed over and has not ended, by conversation: whether each one has its buttons in the chat. */
   private open = new Map<string, Map<string, Promise<boolean>>>()
   private waiting = new Set<() => void>()
+  private connecting?: Promise<boolean>
+  private againAt = 0
   constructor(private api: PluginBackendApi, private ports: RoutePorts) {}
 
   async start(): Promise<void> {
@@ -72,7 +82,27 @@ export class ApprovalRoute {
       approvals.onRequest(request => this.request(request)),
       approvals.onClosed(({ requestId }) => { void this.ended(requestId).catch(complain) })
     ]
-    try { await this.expire(); await approvals.listen(); this.listening = this.offs.length > 0 } catch (error) { this.close(); throw error }
+    try { await this.expire(); await this.listen() } catch (error) { this.close(); throw error }
+  }
+
+  private async listen(): Promise<void> {
+    await this.api.approvals.listen()
+    this.listening = this.offs.length > 0
+    if (!this.listening) await this.api.approvals.close()
+  }
+
+  /**
+   * A new connection. The host hands nothing over while it cannot write that down in its audit, and tries again only for a
+   * connection that is new; it says nothing of it. The buttons in the chats stay: what still waits is handed over again.
+   */
+  private again(): Promise<boolean> {
+    if (this.connecting) return this.connecting
+    if (!this.offs.length || Date.now() < this.againAt) return Promise.resolve(false)
+    this.againAt = Date.now() + AGAIN_PAUSE_MS
+    this.listening = false
+    this.open.clear()
+    this.connecting = this.api.approvals.close().then(() => this.listen()).then(() => true, error => { complain(error); return false }).finally(() => { this.connecting = undefined })
+    return this.connecting
   }
 
   close(): void {
@@ -88,12 +118,16 @@ export class ApprovalRoute {
   async carries(conversationId: string): Promise<boolean> {
     if (!this.offs.length) return false
     const handed = () => [...this.open.get(conversationId)?.values() ?? []]
-    if (!handed().length) await new Promise<void>(resolve => {
-      const done = () => { if (this.offs.length && !handed().length) return; clearTimeout(timer); this.waiting.delete(done); resolve() }
-      // valley-plugin: timeout of HANDOVER_MS for one waiting turn; a request or the end of the route resolves it earlier
-      const timer = setTimeout(() => { this.waiting.delete(done); resolve() }, HANDOVER_MS)
-      this.waiting.add(done)
-    })
+    const wait = async (time: number) => {
+      if (!handed().length) await new Promise<void>(resolve => {
+        const done = () => { if (this.offs.length && !handed().length) return; clearTimeout(timer); this.waiting.delete(done); resolve() }
+        // valley-plugin: timeout of HANDOVER_MS, and once AGAIN_MS, for one waiting turn; a request or the end of the route resolves it earlier
+        const timer = setTimeout(() => { this.waiting.delete(done); resolve() }, time)
+        this.waiting.add(done)
+      })
+    }
+    await wait(HANDOVER_MS)
+    if (!handed().length && await this.again()) await wait(AGAIN_MS)
     const carried = await Promise.all(handed())
     return carried.length > 0 && carried.every(Boolean)
   }
@@ -115,7 +149,8 @@ export class ApprovalRoute {
     const reply = await this.api.approvals.answer({ requestId, decision: action, sender: message.senderId, conversationId: card.conversationId })
     if (!reply.taken && reply.reason === 'sender') return t('assistant.approval.notYou')
     const outcome = t(action === 'allow' ? 'assistant.approval.allowed' : 'assistant.approval.disallowed')
-    await this.settle(card, !reply.taken ? t('assistant.approval.closed') : action === 'allow' ? `✓ ${outcome}` : outcome)
+    if (reply.taken) await this.settle(card, action === 'allow' ? `✓ ${outcome}` : outcome, action === 'allow' ? 'ALLOWED' : 'DISALLOWED')
+    else await this.settle(card)
     return reply.taken ? outcome : t('assistant.approval.over')
   }
 
@@ -137,7 +172,7 @@ export class ApprovalRoute {
     if (expiresAt <= Date.now() || content.text.length > TELEGRAM_LIMITS.text || !PRESS.test(content.choices[0].value) || content.choices.some(choice => choice.value.length > TELEGRAM_LIMITS.callbackData)) return false
     const card: ApprovalCard = { id, kind: 'approval', requestId, conversationId, destination, state: 'SENDING', expiresAt }
     await channels.put(destination.channelId, 'action', card)
-    const receipt = await this.ports.send({ id, conversationId, destination, content, hold: false })
+    const receipt = await this.ports.send({ id, conversationId, destination, content, hold: false, approval: {} })
     // Without a message id no press could be told from a forged one: this approval waits in Valley.
     const messageId = reached(receipt) && receipt.providerMessageIds.length === 1 ? receipt.providerMessageIds[0] : undefined
     await channels.put(destination.channelId, 'action', { ...card, ...(messageId ? { messageId, state: 'OPEN' } : { state: 'CLOSED' }) } satisfies ApprovalCard)
@@ -150,7 +185,7 @@ export class ApprovalRoute {
       const channels = this.ports.channels()
       for (const channelId of await channels.channels()) {
         const card = await channels.get<ApprovalCard>(channelId, 'action', recordId(requestId))
-        if (card && card.state !== 'CLOSED') await this.settle(card, t('assistant.approval.closed'))
+        if (card && card.state !== 'CLOSED') await this.settle(card)
       }
       this.forget(requestId)
     })
@@ -164,13 +199,14 @@ export class ApprovalRoute {
   private async expire(): Promise<void> {
     const channels = this.ports.channels()
     for (const channelId of await channels.channels()) for (const card of await channels.all<ApprovalCard>(channelId, 'action')) {
-      if (card.kind === 'approval' && card.state !== 'CLOSED' && card.expiresAt <= Date.now()) await this.settle(card, t('assistant.approval.closed'))
+      if (card.kind === 'approval' && card.state !== 'CLOSED' && card.expiresAt <= Date.now()) await this.settle(card)
     }
   }
 
-  private async settle(card: ApprovalCard, label: string): Promise<void> {
+  private async settle(card: ApprovalCard, label = t('assistant.approval.closed'), end: ApprovalEnd = card.expiresAt <= Date.now() ? 'EXPIRED' : 'ENDED'): Promise<void> {
     this.forget(card.requestId)
     await this.ports.channels().put(card.destination.channelId!, 'action', { ...card, state: 'CLOSED' } satisfies ApprovalCard)
+    await this.ports.finished(card.destination.channelId!, card.id, end).catch(complain)
     if (card.messageId) await this.ports.signal(card.destination, { type: 'markup', messageId: card.messageId, choices: [{ label, value: button(card.requestId, 'done') }] }).catch(() => undefined)
   }
 

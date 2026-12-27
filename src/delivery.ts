@@ -1,5 +1,10 @@
 import type { DeliveryState } from './contracts/channel'
 
+/** How an approval in Telegram ended. ENDED: it was answered in Valley or withdrawn; the host does not say which. */
+export type ApprovalEnd = 'ALLOWED' | 'DISALLOWED' | 'EXPIRED' | 'ENDED'
+/** On the message of an approval; without an end it still waits, or never arrived. */
+export interface ApprovalMark { end?: ApprovalEnd }
+
 /** What Valley shows of one message on its way to Telegram or WhatsApp: its state, never its text. */
 export interface DeliveryView {
   id: string
@@ -8,6 +13,8 @@ export interface DeliveryView {
   error?: string
   /** When a waiting message is tried again. */
   dueAt?: number
+  /** It asked for a permission. Its buttons and its text are not part of this view: Valley's own window answers there. */
+  approval?: ApprovalMark
 }
 
 /** The delivery record of a message of the conversation; each name is made where the message is sent (`channels/replies.ts`). */

@@ -9,7 +9,7 @@ import type { ChannelReplyService } from './replies'
 
 export const deliveryView = (delivery: OutboundDelivery): DeliveryView => ({
   id: delivery.id, conversationId: delivery.destination.conversationId, state: delivery.state,
-  ...(delivery.error ? { error: delivery.error.replace(/^(?:Error: )+/, '') } : {}), ...(delivery.dueAt ? { dueAt: delivery.dueAt } : {})
+  ...(delivery.error ? { error: delivery.error.replace(/^(?:Error: )+/, '') } : {}), ...(delivery.dueAt ? { dueAt: delivery.dueAt } : {}), ...(delivery.approval ? { approval: delivery.approval } : {})
 })
 
 /** The one-time handles of a message's buttons: a press counts only once they know the message that carries them. */

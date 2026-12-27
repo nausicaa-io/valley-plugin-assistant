@@ -13,6 +13,7 @@ import { createWhatsAppChannel } from '../src/backend/channels/whatsapp'
 import { backendApi, initBackend } from '../src/backend/runtime'
 import { channelKey, setSecret } from '../src/backend/secrets'
 import { channelConfigurationRevisions, readChannelConfigurations } from '../src/backend/configuration/channels'
+import { channelStore } from '../src/backend/persistence/channelStore'
 import type { ChannelInboundMessage, MessagingChannel, MessagingChannelContext } from '../src/backend/channels/types'
 import { parseCommand, resolveCommand } from '../src/commands/registry'
 
@@ -182,6 +183,36 @@ describe('access to a running connection', () => {
     expect(await channelManager.inboundJobs(id)).toEqual([])
   })
 
+  it('takes no press on an approval from the queue of stored messages, also after a restart', async () => {
+    const inbound = vi.fn(async () => {}), pressed = vi.fn(async () => {})
+    channelManager.bindRuntime({ onInbound: inbound, onLifecycle: async () => {}, onApprovalPress: pressed })
+    const id = await start(), jobId = JSON.stringify([id, '77'])
+    // The queue reads the connection from the open realm, not from this test's folder.
+    vi.spyOn(channelManager as unknown as { readConfig(): Promise<unknown> }, 'readConfig').mockResolvedValue({ [id]: { type: 'telegram', enabled: true, allowFrom: ['4242'] } })
+    await channelStore().put(id, 'media', { id: jobId, channelId: id, message: message('', { providerEventId: '77', data: `apr:${crypto.randomUUID()}:allow`, callbackMessageId: '9', callbackQueryId: 'q' }), state: 'PENDING', attempts: 0, spool: {} } as never)
+    await channelManager.recoverInbound()
+    await vi.waitFor(async () => expect(await channelManager.inboundJobs(id)).toMatchObject([{ state: 'FAILED', error: expect.stringContaining('This choice has expired') }]))
+    expect(pressed).not.toHaveBeenCalled()
+    expect(inbound).not.toHaveBeenCalled()
+  })
+
+  it('takes a pairing code once, and none from an edited message', async () => {
+    vi.spyOn(channelManager, 'dispatch').mockResolvedValue(['1'])
+    const changed = vi.fn(async () => {})
+    channelManager.bindRuntime({ onInbound: async () => {}, onLifecycle: async () => {}, onChange: changed })
+    const id = await start(), { pairing: { code } } = await channelsDriver.pair.run(root, { channelId: id }) as { pairing: { code: string } }
+    await context!.ingestEvent!({ type: 'edited', providerEventId: '1', providerMessageId: '1', chatRef: '5150', senderId: '5150', chatType: 'private', text: `/pair ${code}` })
+    await vi.waitFor(async () => expect(await channelManager.inboundJobs(id)).toMatchObject([{ state: 'COMPLETE' }]))
+    expect((await configuration())[id].allowFrom).toEqual([])
+    const first = message(`/pair ${code}`)
+    await context!.onRefused!(first)
+    // The same update again, as after a restart, and the same code from somebody else.
+    await context!.onRefused!(first)
+    await context!.onRefused!(message(`/pair ${code}`, { chatRef: '5150', senderId: '5150' }))
+    expect((await configuration())[id].allowFrom).toEqual(['4242'])
+    expect(changed).not.toHaveBeenCalled()
+  })
+
   it('lists the commands of the connection in the phone\'s menu, before the ones of every chat', async () => {
     const id = await start()
     await vi.waitFor(() => expect(menus).toHaveLength(1))
@@ -199,7 +230,7 @@ describe('the adapters', () => {
   it('Telegram hands a refused message to the connection and nothing of it to a conversation', async () => {
     const polls = () => fetchMock.mock.calls.filter(call => String(call[0]).includes('/getUpdates')).length
     const fetchMock = vi.fn(async (url: string) => String(url).includes('/getUpdates')
-      ? polls() === 1 ?{ ok: true, json: async () => ({ ok: true, result: [{ update_id: 1, message: { message_id: 1, text: '/pair ABCD2345', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }, { update_id: 2, message: { message_id: 2, text: 'hello', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }] }) } : new Promise<never>(() => {})
+      ? polls() === 1 ?{ ok: true, json: async () => ({ ok: true, result: [{ update_id: 1, message: { message_id: 1, text: '/pair ABCD2345', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }, { update_id: 0, edited_message: { message_id: 1, text: '/pair ABCD2345', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }, { update_id: 2, message: { message_id: 2, text: 'hello', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }] }) } : new Promise<never>(() => {})
       : { ok: true, json: async () => ({ ok: true, result: true }) })
     vi.stubGlobal('fetch', fetchMock)
     const allowFrom: string[] = [], ingest = vi.fn(async () => {}), onRefused = vi.fn(async () => { allowFrom.push('5150') })

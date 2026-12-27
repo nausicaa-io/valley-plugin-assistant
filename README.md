@@ -272,7 +272,10 @@ carries: Valley decides who may approve, what may leave the Mac and whether a pr
 in Valley. The same request stays open in Valley's window; whichever answer comes first counts, and the buttons close.
 The text is sent whole and without markup, or not at all; then the chat says that the permission is given in Valley. So
 it does for WhatsApp, which gets no approvals. A press counts once, only from the message the request was sent in, and
-never reaches the conversation or a model; no written message and no tool answers a request or changes its message.
+never reaches the conversation or a model; no written message, edit or reaction and no tool answers a request or changes
+its message. The message's delivery record keeps that it was an approval and how it ended (allowed, disallowed, expired,
+or answered in Valley or withdrawn), never as something to press. When Valley hands nothing over for a waiting turn, the
+connection is opened once more, at most once a minute: Valley sends nothing out that it could not write into its audit.
 
 ## Answer buttons
 

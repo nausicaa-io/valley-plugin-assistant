@@ -217,7 +217,8 @@ class ChannelManager {
           if (!accepted) throw new Error(t('assistant.channel.choiceGone'))
           return
         }
-        if (/^mdlp:|^mdls:/.test(message.data ?? '')) throw new Error(t('assistant.channel.choiceGone'))
+        // An approval is answered by the press itself (`ingest`), never by one that was stored.
+        if (/^mdlp:|^mdls:/.test(message.data ?? '') || isApprovalPress(message)) throw new Error(t('assistant.channel.choiceGone'))
         if (message.data?.startsWith('action:')) {
           if (!this.actions || !runtime.onAction || !message.senderId) throw new Error('Plan action handler is unavailable')
           const accepted = await this.actions.consume(message.data, { channelId: id, chatRef: message.chatRef, senderId: message.senderId, messageId: message.callbackMessageId }, (action, actor) => runtime.onAction!(id, action, actor))
