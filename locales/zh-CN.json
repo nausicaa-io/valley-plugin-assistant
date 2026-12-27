@@ -1126,6 +1126,7 @@
   "assistant.access.triedHelp": "这些人不在名单上。他们没有收到回复，所写内容也未保留。",
   "assistant.access.id": "ID {{id}}",
   "assistant.access.idInGroup": "群组 {{group}} 中的 ID {{id}}",
+  "assistant.access.shared": "在群组 {{group}} 中匿名或以频道身份发送。多人可以使用这个名称，因此无法允许。请在那里用你自己的名称发送。",
   "assistant.access.messages": "消息：{{count}}",
   "assistant.access.allow": "允许",
   "assistant.access.allowPerson": "允许 {{name}}",

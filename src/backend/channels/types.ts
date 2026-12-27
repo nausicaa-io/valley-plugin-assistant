@@ -12,6 +12,8 @@ export interface ChannelInboundMessage {
   providerEventId?: string
   providerMessageId?: string
   senderId?: string
+  /** Telegram names no person: an anonymous administrator, or somebody who writes as a channel. There is no `senderId` then. */
+  sharedSender?: true
   topicId?: string
   replyToMessageId?: string
   callbackQueryId?: string

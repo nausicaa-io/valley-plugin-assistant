@@ -263,6 +263,10 @@ allowed appear under **Tried to write**, with **Allow**: name, id and number of 
 twenty, forgotten when the backend stops (`src/backend/channels/access.ts`, `pairing.ts`). Being on the list lets somebody
 chat, never approve: who may approve from a phone is set in Valley's Guards settings.
 
+In a Telegram group, somebody who writes as an anonymous administrator or as a channel has no id of their own: Telegram
+gives everybody who writes that way the same one. Such a message or edit counts as one without a sender (27 Dec): it is
+refused, pairs nobody, and "Tried to write" says why instead of offering **Allow**, also when that id is on the list.
+
 ## Approvals by Telegram
 
 When a turn that somebody started from Telegram needs a permission, and that person is on Valley's own **May approve**

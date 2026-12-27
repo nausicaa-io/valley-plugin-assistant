@@ -53,10 +53,11 @@ export const ChannelAccess: FC<{ channel: ChannelInfo; onChanged(): Promise<void
       </SettingsRow>
       {problem && <p className="assistant-connection-error" role="alert">{cleanErrorMessage(problem)}</p>}
     </Section>
-    {Boolean(info?.refused.length) && <Section title={text('tried')} description={text('triedHelp')}>
+    {Boolean(info?.refused.length || info?.shared?.length) && <Section title={text('tried')} description={text('triedHelp')}>
       {info!.refused.map(person => <SettingsRow key={`${person.chatRef}:${person.senderId}`} title={person.name} description={`${person.chatRef === person.senderId ? text('id', { id: person.senderId }) : text('idInGroup', { id: person.senderId, group: person.chatRef })} · ${text('messages', { count: person.count })}`}>
         <Button disabled={pending} aria-label={text('allowPerson', { name: person.name })} onClick={() => void act(async () => { const result = await api.channels.allow(channel.id, person.senderId, person.chatRef); if (result.ok) await onChanged(); return result })}>{text('allow')}</Button>
       </SettingsRow>)}
+      {info!.shared?.map(sender => <SettingsRow key={`${sender.chatRef}:${sender.name}`} title={sender.name} description={`${text('shared', { group: sender.chatRef })} ${text('messages', { count: sender.count })}`}>{null}</SettingsRow>)}
     </Section>}
     {channel.type === 'whatsapp' && <Section title={text('whatsappLimitsTitle')} description={text('whatsappLimits')}>{null}</Section>}
   </>

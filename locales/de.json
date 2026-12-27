@@ -1126,6 +1126,7 @@
   "assistant.access.triedHelp": "Diese Personen stehen nicht auf der Liste. Sie haben keine Antwort erhalten, und was sie schrieben, wurde nicht behalten.",
   "assistant.access.id": "ID {{id}}",
   "assistant.access.idInGroup": "ID {{id}} in Gruppe {{group}}",
+  "assistant.access.shared": "Anonym oder als Kanal in Gruppe {{group}}. Unter diesem Namen können mehrere Personen schreiben, deshalb lässt er sich nicht zulassen. Schreibe dort unter deinem eigenen Namen.",
   "assistant.access.messages": "Nachrichten: {{count}}",
   "assistant.access.allow": "Zulassen",
   "assistant.access.allowPerson": "{{name}} zulassen",

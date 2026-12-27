@@ -1126,6 +1126,7 @@
   "assistant.access.triedHelp": "These people are not on the list. They got no answer, and what they wrote was not kept.",
   "assistant.access.id": "ID {{id}}",
   "assistant.access.idInGroup": "ID {{id}} in group {{group}}",
+  "assistant.access.shared": "Anonymous or as a channel in group {{group}}. Several people can write under this name, so it cannot be allowed. Write there under your own name.",
   "assistant.access.messages": "Messages: {{count}}",
   "assistant.access.allow": "Allow",
   "assistant.access.allowPerson": "Allow {{name}}",

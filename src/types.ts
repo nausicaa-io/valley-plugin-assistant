@@ -395,6 +395,8 @@ export interface RefusedSender {
 export interface ChannelAccessInfo {
   pairing: { code: string; expiresAt: number } | null
   refused: RefusedSender[]
+  /** Names several people can write under in a group (Telegram: anonymous or as a channel). Nobody can be allowed by them, so they have no id here. */
+  shared?: Array<Pick<RefusedSender, 'chatRef' | 'name' | 'count'>>
   problem?: string
 }
 

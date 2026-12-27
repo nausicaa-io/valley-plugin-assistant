@@ -1126,6 +1126,7 @@
   "assistant.access.triedHelp": "Ces personnes ne sont pas sur la liste. Elles n’ont reçu aucune réponse et leurs messages n’ont pas été conservés.",
   "assistant.access.id": "ID {{id}}",
   "assistant.access.idInGroup": "ID {{id}} dans le groupe {{group}}",
+  "assistant.access.shared": "Anonyme ou en tant que canal dans le groupe {{group}}. Plusieurs personnes peuvent écrire sous ce nom, il ne peut donc pas être autorisé. Écrivez-y sous votre propre nom.",
   "assistant.access.messages": "Messages : {{count}}",
   "assistant.access.allow": "Autoriser",
   "assistant.access.allowPerson": "Autoriser {{name}}",

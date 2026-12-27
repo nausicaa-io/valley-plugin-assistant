@@ -51,6 +51,8 @@ describe('whatsapp adapter (official Cloud API)', () => {
 
   it('parses text, button/list replies, and media messages while ignoring status-only payloads', () => {
     expect(parseWhatsAppWebhook({ entry: [{ changes: [{ value: { statuses: [{ id: 'sent' }] } }] }] })).toEqual([])
+    // Without a number it names nobody the list could hold.
+    expect(parseWhatsAppWebhook({ entry: [{ changes: [{ value: { messages: [{ id: 'wamid.0', user_id: 'GB.700', type: 'text', text: { body: '/pair ABCD2345' } }] } }] }] })).toEqual([])
 
     const parsed = parseWhatsAppWebhook({
       entry: [

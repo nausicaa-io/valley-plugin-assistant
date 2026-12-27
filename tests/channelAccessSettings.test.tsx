@@ -47,6 +47,14 @@ describe('who may write, in the settings of a connection', () => {
   })
 })
 
+it('says why somebody who writes anonymously or as a channel cannot be allowed', async () => {
+  const { container } = await open(connection(), { pairing: null, refused: [], shared: [{ chatRef: '-1001', name: 'Moss news', count: 2 }] })
+  await screen.findByText('Tried to write')
+  expect(container.textContent).toContain('Moss news')
+  expect(container.textContent).toContain('Anonymous or as a channel in group -1001. Several people can write under this name, so it cannot be allowed. Write there under your own name.')
+  expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull()
+})
+
 describe('setting up WhatsApp', () => {
   const whatsapp = (patch: Partial<ChannelInfo> = {}) => connection({ type: 'whatsapp', displayName: 'Greenhouse', connected: false, webhookLocalUrl: 'http://127.0.0.1:8788/whatsapp/garden', ...patch })
 
