@@ -3,6 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import { backendApi } from '../../../runtime'
 import type { MessageContent, MessageDestination } from '../../../../contracts/channel'
 import { telegramFetch, uploadFile } from '../../network'
+import { UNATTENDED_MS } from '../../brokerFetch'
 import { AccessRefused, DeliveryLimited, DeliveryRejected, FormattingRejected, withoutToken } from '../../outcome'
 import { resolveMedia, validateContent, channelCapabilities } from '../../capabilities'
 import { formatInline } from '../../formatting'
@@ -59,5 +60,5 @@ export async function dispatchTelegram(token: string, destination: MessageDestin
     const fields = Object.fromEntries(Object.entries({ ...base, ...caption, ...(content.metadata?.duration ? { duration: content.metadata.duration } : {}), ...(media === 'audio' ? { ...(content.title ? { title: content.title } : {}), ...(content.performer ? { performer: content.performer } : {}) } : {}) }).map(([key, value]) => [key, typeof value === 'object' ? JSON.stringify(value) : String(value)]))
     return receipt(await uploadFile(`https://api.telegram.org/:token/${method}`, { handle: token, placement: 'path', name: 'token', prefix: 'bot' }, attachment.path, fields, field, { fileName: attachment.fileName, mimeType: attachment.mime, maxBytes: channelCapabilities.telegram.media![media]!.maxBytes }, api))
   } else throw new DeliveryRejected(`Telegram does not support ${content.type}`)
-  return receipt(await telegramFetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, api))
+  return receipt(await telegramFetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', ...(content.type === 'activity' || content.type === 'callback' ? { timeoutMs: UNATTENDED_MS } : {}), headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, api))
 }

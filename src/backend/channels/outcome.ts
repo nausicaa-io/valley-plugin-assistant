@@ -33,13 +33,13 @@ const CONNECT = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH'
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
 /**
- * Whether a failed request proves that nothing left this computer: no name, no route, no connection. Only then may a
+ * Whether a failed request proves that nothing left this computer: no name, no route, no connection, or none free in Valley. Only then may a
  * message be sent again by itself. A connection that broke later, or a time-out, proves nothing: the message may have arrived.
  */
 export function neverLeft(error: unknown): boolean {
   if (error instanceof DeliveryRejected) return false
   const message = messageOf(error), code = (error as { code?: unknown } | null | undefined)?.code
-  return /\bsocket disconnected before secure TLS connection was established\b/i.test(message) || /\b(?:getaddrinfo|connect) E[A-Z_]+/.test(message) || typeof code === 'string' && CONNECT.has(code)
+  return /^Network connection limit exceeded/.test(message) || /\bsocket disconnected before secure TLS connection was established\b/i.test(message) || /\b(?:getaddrinfo|connect) E[A-Z_]+/.test(message) || typeof code === 'string' && CONNECT.has(code)
 }
 
 /** A refusal of Valley's own network rules: nothing left, and waiting would not change it. */

@@ -1,5 +1,6 @@
 import { t } from '../runtime'
-import { telegramFetch } from './network'
+import { telegramDownload, telegramFetch } from './network'
+import { UNATTENDED_MS } from './brokerFetch'
 import { valleyCancellationOf, withValleyCancellation } from '@valley/plugin-sdk/valleyCancellation'
 import type { ChannelInboundMessage, ChannelLifecycleEvent, InboundAttachmentRef, MessagingChannel, MessagingChannelContext } from './types'
 import type { ChannelMediaMetadata } from '../../contracts/channel'
@@ -365,7 +366,7 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
       // never blocks start() or the poll loop.
       try {
         await telegramFetch(`${API}/bot${token}/setMyCommands`, {
-          method: 'POST',
+          method: 'POST', timeoutMs: UNATTENDED_MS,
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ commands })
         })
@@ -379,16 +380,17 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
 
 /**
  * Download a Telegram file by id: `getFile` yields a `file_path`, then the file is
- * fetched from the file endpoint. Returns the raw bytes for the manager to persist.
+ * fetched from the file endpoint. `read` gets the open file, which is closed after it.
  */
-export async function openTelegramFile(token: string, fileId: string, signal?: AbortSignal): Promise<Response> {
+export async function openTelegramFile<T>(token: string, fileId: string, read: (response: Response) => Promise<T>, signal?: AbortSignal): Promise<T> {
   const meta = await telegramFetch(`${API}/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`, { signal })
   if (!meta.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'Telegram', status: meta.status }))
   const filePath = ((await meta.json()) as { result?: { file_path?: string } })?.result?.file_path
   if (typeof filePath !== 'string') throw new Error(t('assistant.backend.invalidMedia'))
-  const file = await telegramFetch(`${API}/file/bot${token}/${filePath}`, { signal })
-  if (!file.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'Telegram', status: file.status }))
-  return file
+  return telegramDownload(`${API}/file/bot${token}/${filePath}`, { signal }, async file => {
+    if (!file.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'Telegram', status: file.status }))
+    return read(file)
+  })
 }
 
 /** Which bot the token belongs to; undefined when Telegram does not say, and then the read position is not used. */
@@ -402,7 +404,7 @@ async function identify(token: string, controller: AbortController): Promise<Tel
 async function answerCallbackQuery(token: string, callbackQueryId: string): Promise<void> {
   try {
     await telegramFetch(`${API}/bot${token}/answerCallbackQuery`, {
-      method: 'POST',
+      method: 'POST', timeoutMs: UNATTENDED_MS,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ callback_query_id: callbackQueryId })
     })

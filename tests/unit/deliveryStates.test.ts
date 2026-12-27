@@ -21,7 +21,7 @@ afterEach(() => { for (const queue of queues.splice(0)) queue.close(); vi.useRea
 
 describe('what a failed send proves', () => {
   it('knows a request that never left from one whose answer is missing', () => {
-    for (const text of ['getaddrinfo EAI_AGAIN api.telegram.org', 'connect ECONNREFUSED 127.0.0.1:443', 'connect ETIMEDOUT 149.154.167.220:443', 'Client network socket disconnected before secure TLS connection was established']) expect(neverLeft(new Error(text)), text).toBe(true)
+    for (const text of ['getaddrinfo EAI_AGAIN api.telegram.org', 'connect ECONNREFUSED 127.0.0.1:443', 'connect ETIMEDOUT 149.154.167.220:443', 'Client network socket disconnected before secure TLS connection was established', 'Network connection limit exceeded']) expect(neverLeft(new Error(text)), text).toBe(true)
     for (const text of ['HTTP request timed out', 'socket hang up', 'read ECONNRESET', 'write EPIPE', 'Telegram returned an unrecognized response']) expect(neverLeft(new Error(text)), text).toBe(false)
     expect(neverLeft(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }))).toBe(false)
   })

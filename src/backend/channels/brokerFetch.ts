@@ -4,10 +4,13 @@ import type { PluginFetchRequest } from '@valley/plugin-sdk/pluginNetwork'
 import { backendApi } from '../runtime'
 import { errorWithoutToken } from './outcome'
 
+/** How long a request may take that nobody waits for, such as a typing sign: a silent provider must not collect them. */
+export const UNATTENDED_MS = 30_000
+
 interface BrokerRequest extends Omit<RequestInit, 'headers'> {
   headers?: Record<string, string>
   credential?: PluginFetchRequest['credential']
-  stream?: boolean
+  timeoutMs?: number
 }
 
 function base64(bytes: Uint8Array): string {
@@ -20,7 +23,11 @@ function decode(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(value), (character) => character.charCodeAt(0))
 }
 
-export async function brokerFetch(url: string, input: BrokerRequest = {}, api: OwnerApi = backendApi()): Promise<Response> {
+/**
+ * Sends a request and hands its answer to `read`, and to nobody else. Valley gives a plugin 16 requests at once and counts
+ * an answer until it is read to its end or closed, so it is closed here once `read` is done, whatever `read` made of it.
+ */
+export async function brokerFetch<T>(url: string, input: BrokerRequest, read: (response: Response) => Promise<T>, api: OwnerApi = backendApi()): Promise<T> {
   const network = api.network
   const requestId = crypto.randomUUID()
   const signal = input.signal
@@ -29,36 +36,33 @@ export async function brokerFetch(url: string, input: BrokerRequest = {}, api: O
   const request: PluginFetchRequest & { requestId: string } = {
     url, requestId, method: encoded.method as PluginFetchRequest['method'],
     headers: Object.fromEntries(encoded.headers), credential: input.credential,
-    timeoutMs: input.stream ? 900_000 : 30_000,
+    timeoutMs: input.timeoutMs ?? 900_000,
     ...(input.body === undefined || input.body === null ? {} : { bodyBase64: base64(new Uint8Array(await encoded.arrayBuffer())) })
   }
-  let cancelling: Promise<void> | undefined
-  const cancel = (): Promise<void> => cancelling ??= network.cancel(requestId).then(() => undefined)
-  const abort = (): void => { void cancel().catch(() => undefined) }
+  let ended = false, cancelling: Promise<void> | undefined
+  const cancel = (): Promise<void> => cancelling ??= network.cancel(requestId).then(() => undefined, () => undefined)
+  const abort = (): void => { void cancel() }
   signal?.throwIfAborted()
   signal?.addEventListener('abort', abort, { once: true })
-  const cleanup = (): void => signal?.removeEventListener('abort', abort)
   try {
-    if (!input.stream) {
-      const response = await network.fetch(request)
-      signal?.throwIfAborted()
-      return new Response([101, 103, 204, 205, 304].includes(response.status) ? null : decode(response.bodyBase64), { status: response.status, headers: response.headers })
-    }
-    const response = await network.fetchStream(request)
-    if (signal?.aborted) { await cancel(); signal.throwIfAborted() }
-    const body = new ReadableStream<Uint8Array>({
+    const answer = await network.fetchStream(request).catch(error => { throw errorWithoutToken(error) })
+    signal?.throwIfAborted()
+    const body = [204, 205, 304].includes(answer.status) ? null : new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
           signal?.throwIfAborted()
-          const chunk = await network.readStream(response.streamId, { maxBytes: 64 * 1024 })
+          const chunk = await network.readStream(answer.streamId, { maxBytes: 64 * 1024 })
+          if (chunk.done) ended = true
           signal?.throwIfAborted()
           if (chunk.bodyBase64) controller.enqueue(decode(chunk.bodyBase64))
-          if (chunk.done) { cleanup(); controller.close() }
-        } catch (error) { cleanup(); await cancel().catch(() => undefined); controller.error(errorWithoutToken(error)) }
+          if (chunk.done) controller.close()
+        } catch (error) { controller.error(errorWithoutToken(error)) }
       },
-      async cancel() { cleanup(); await cancel() }
+      cancel
     })
-    return new Response(body, { status: response.status, headers: response.headers })
-  } catch (error) { cleanup(); await cancel().catch(() => undefined); throw errorWithoutToken(error) }
-  finally { if (!input.stream) cleanup() }
+    return await read(new Response(body, { status: answer.status, headers: answer.headers }))
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    if (!ended) await cancel()
+  }
 }

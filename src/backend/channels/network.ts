@@ -9,30 +9,12 @@ import { errorWithoutToken } from './outcome'
 import { credentialForEndpoint } from '../secrets'
 import { openOwnedAttachment, findAttachment } from '../attachments'
 
-export async function readBoundedMedia(response: Response, limit: number, signal?: AbortSignal): Promise<Uint8Array> {
-  const expected = Number(response.headers.get('content-length'))
-  if (Number.isFinite(expected) && expected > limit) { await response.body?.cancel(); throw new Error(`Media exceeds the ${limit}-byte download limit`) }
-  const reader = response.body?.getReader()
-  if (!reader) throw new Error('Media response has no body')
-  const chunks: Uint8Array[] = []; let size = 0
-  try {
-    for (;;) {
-      signal?.throwIfAborted()
-      const part = await reader.read()
-      if (part.done) break
-      size += part.value.length
-      if (size > limit) throw new Error(`Media exceeds the ${limit}-byte download limit`)
-      chunks.push(part.value)
-    }
-    if (!size) throw new Error('Media response is empty')
-    const bytes = new Uint8Array(size); let offset = 0
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
-    return bytes
-  } catch (error) { await reader.cancel().catch(() => undefined); throw error }
-  finally { reader.releaseLock() }
-}
+export type ChannelRequest = RequestInit & { timeoutMs?: number }
+type Reader<T> = (response: Response) => Promise<T>
+/** The whole answer in memory: whoever gets it holds nothing open. */
+const whole: Reader<Response> = async response => new Response(response.body ? await response.arrayBuffer() : null, { status: response.status, headers: response.headers })
 
-export async function telegramFetch(url: string, input: RequestInit = {}, api: OwnerApi = backendApi()): Promise<Response> {
+async function telegram<T>(url: string, input: ChannelRequest, read: Reader<T>, api: OwnerApi): Promise<T> {
   const target = new URL(url)
   const parts = target.pathname.split('/')
   const index = parts.findIndex((part) => /^bot[0-9a-f-]{36}$/.test(part))
@@ -40,15 +22,20 @@ export async function telegramFetch(url: string, input: RequestInit = {}, api: O
   const handle = parts[index].slice(3)
   parts[index] = ':token'
   target.pathname = parts.join('/')
-  return brokerFetch(target.toString(), { ...input, headers: Object.fromEntries(new Headers(input.headers)), stream: true, credential: { handle, placement: 'path', name: 'token', prefix: 'bot' } }, api)
+  return brokerFetch(target.toString(), { ...input, headers: Object.fromEntries(new Headers(input.headers)), credential: { handle, placement: 'path', name: 'token', prefix: 'bot' } }, read, api)
 }
-export async function whatsappFetch(url: string, input: RequestInit = {}, api: OwnerApi = backendApi()): Promise<Response> {
+async function whatsapp<T>(url: string, input: ChannelRequest, read: Reader<T>, api: OwnerApi): Promise<T> {
   const headers = new Headers(input.headers)
   const handle = headers.get('authorization')?.replace(/^Bearer /, '')
   if (!handle) throw new Error(t('assistant.backend.missingChannelCredential'))
   headers.delete('authorization')
-  return brokerFetch(url, { ...input, headers: Object.fromEntries(headers), stream: true, credential: { handle: await credentialForEndpoint(handle, url, api), placement: 'header', name: 'Authorization', prefix: 'Bearer ' } }, api)
+  return brokerFetch(url, { ...input, headers: Object.fromEntries(headers), credential: { handle: await credentialForEndpoint(handle, url, api), placement: 'header', name: 'Authorization', prefix: 'Bearer ' } }, read, api)
 }
+export const telegramFetch = (url: string, input: ChannelRequest = {}, api: OwnerApi = backendApi()): Promise<Response> => telegram(url, input, whole, api)
+export const whatsappFetch = (url: string, input: ChannelRequest = {}, api: OwnerApi = backendApi()): Promise<Response> => whatsapp(url, input, whole, api)
+/** A file is not taken into memory: `read` gets the open answer, which is closed after it. */
+export const telegramDownload = <T>(url: string, input: ChannelRequest, read: Reader<T>, api: OwnerApi = backendApi()): Promise<T> => telegram(url, input, read, api)
+export const whatsappDownload = <T>(url: string, input: ChannelRequest, read: Reader<T>, api: OwnerApi = backendApi()): Promise<T> => whatsapp(url, input, read, api)
 export async function uploadFile(url: string, credential: NonNullable<PluginFetchRequest['credential']>, absolutePath: string, fields: Record<string, string>, field: string, options?: { fileName?: string; mimeType?: string; maxBytes?: number }, api: OwnerApi = backendApi()): Promise<Response> {
   const relative = path.relative(REALM_ROOT, absolutePath)
   if (relative.startsWith('../') || path.isAbsolute(relative)) throw new Error(t('assistant.backend.outsideRealm'))
