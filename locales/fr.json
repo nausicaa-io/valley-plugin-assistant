@@ -595,7 +595,7 @@
   "assistant.plan.description": "Préparer et examiner un plan avant sa mise en œuvre",
   "assistant.plan.review": "Examiner ce plan",
   "assistant.plan.change": "Affiner le plan",
-  "assistant.plan.implement": "Oui, le mettre en œuvre",
+  "assistant.plan.implement": "Oui, l’appliquer",
   "assistant.plan.placeholder": "Décrivez la tâche à planifier…",
   "assistant.plan.changesPlaceholder": "Que souhaitez-vous modifier ?",
   "assistant.plan.wait": "Arrêtez l’exécution en cours avant de commencer un autre plan.",

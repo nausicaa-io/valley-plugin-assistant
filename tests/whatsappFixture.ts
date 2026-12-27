@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
+import type { PluginBackendApi } from '@valley/plugin-sdk'
 import type { PluginWebhookRequest } from '@valley/plugin-sdk/pluginWebhook'
 import type { SessionSnapshot } from '../src/contracts/execution'
 import type { RuntimeHooks } from '../src/backend/runtimes'
@@ -30,6 +31,8 @@ export const STRANGER = '15550109999'
 type Manager = typeof import('../src/backend/channels/manager')['channelManager']
 const closing: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of closing.splice(0)) await close() })
+
+export type ApprovalRequest = Parameters<Parameters<PluginBackendApi['approvals']['onRequest']>[0]>[0]
 
 export async function whatsappFixture() {
   const { channelManager: manager } = await vi.importActual<{ channelManager: Manager }>('../src/backend/channels/manager')
@@ -67,7 +70,16 @@ export async function whatsappFixture() {
     if (reply.destroy) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
     return { status: reply.status ?? 200, headers: reply.headers ?? { 'content-type': 'application/json' }, body: reply.body ?? Buffer.from(JSON.stringify(reply.json ?? {})) }
   }
+  // The host's side of `api.approvals`. It hands nothing over for WhatsApp; `ask` is what the plugin does when it did.
+  const requests = new Set<(request: ApprovalRequest) => void>()
+  const approvals = {
+    listen: vi.fn(async () => {}), close: vi.fn(async () => {}), onClosed: vi.fn(() => () => {}),
+    onRequest: vi.fn((listener: (request: ApprovalRequest) => void) => { requests.add(listener); return () => { requests.delete(listener) } }),
+    answer: vi.fn(async () => ({ taken: true })),
+    ask: (request: ApprovalRequest) => requests.forEach(listener => listener(request))
+  }
   const host = {
+    approvals,
     credentials: {
       presence: async (key: string) => secrets[key] ? 'stored' : 'absent', state: async (key: string) => secrets[key] ? 'ok' : 'absent', handle: async (key: string) => secrets[key] ? key : null,
       verify: async ({ handle, comparison, dataBase64, signature }: { handle: string; comparison?: string; dataBase64?: string; signature?: string }) => {
@@ -135,6 +147,7 @@ export async function whatsappFixture() {
     await runtime.restore()
     channelFixture.channels = await manager.list('/realm')
     await vi.waitFor(() => { if (!listening) throw new Error('The webhook does not listen yet') })
+    await runtime.approvals.start()
     await manager.recoverInbound()
     return { ...made, deliveries, manager }
   }
@@ -144,7 +157,7 @@ export async function whatsappFixture() {
   const session = (): SessionSnapshot | undefined => valley.runtime.coordinator.snapshot(conversationId()) ?? undefined
   const idle = () => vi.waitFor(() => { const now = session(); if (!now || !['IDLE', 'AWAITING_QUESTION', 'FAILED'].includes(now.state) || now.queue.length) throw new Error(`The conversation is ${now?.state ?? 'not there'}`); return now }, { timeout: 4000 })
   return {
-    meta, line, seen, secrets, start: async () => { valley = await start() }, stop: () => close(),
+    meta, line, seen, secrets, approvals, start: async () => { valley = await start() }, stop: () => close(),
     get valley() { return valley },
     get runtime() { return valley.runtime },
     conversationId, session, idle,
@@ -189,6 +202,8 @@ afterEach(() => {
   if (expected !== undefined) expect(vi.mocked(console.error).mock.calls).toEqual([[`[assistant:channel:${CHANNEL}]`, expect.stringContaining(expected)]])
   expected = undefined
 })
+/** The next answer of the model is one call of a tool. */
+export const calls = (name: string, args: Record<string, unknown>) => { channelFixture.infer.mockImplementationOnce(async (_input: unknown, _context: unknown, hooks: RuntimeHooks) => { await hooks.tool({ id: randomUUID(), name, arguments: args }) }) }
 export const messageId = (test: Fixture, text: string) => test.meta.sent(FERN).find(message => message.text?.body === text)!.id
 /** A conversation with one message and its answer. */
 export async function started() {
