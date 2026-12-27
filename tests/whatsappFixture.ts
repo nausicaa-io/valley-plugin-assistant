@@ -33,8 +33,11 @@ afterEach(async () => { for (const close of closing.splice(0)) await close() })
 
 export async function whatsappFixture() {
   const { channelManager: manager } = await vi.importActual<{ channelManager: Manager }>('../src/backend/channels/manager')
-  /** `up`: the network. `failures`: how the next messages fail. `loseAnswers`: Meta does not get this many answers of the webhook. `beforeAnswer`: runs once Meta took a message, before Valley knows. */
-  const line: { up: boolean; failures: Array<Parameters<WhatsAppApi['fail']>[1]>; loseAnswers: number; beforeAnswer?: (messageId: string) => Promise<unknown> } = { up: true, failures: [], loseAnswers: 0 }
+  /**
+   * `up`: the network. `failures`: how the next messages fail. `loseAnswers`: Meta does not get this many answers of the webhook.
+   * `beforeAnswer`: runs once Meta took a message, before Valley knows. `beforeCheck`: before a signature is checked. `beforeFile`: before a file arrives.
+   */
+  const line: { up: boolean; failures: Array<Parameters<WhatsAppApi['fail']>[1]>; loseAnswers: number; beforeAnswer?: (messageId: string) => Promise<unknown>; beforeCheck?: (body: string) => Promise<unknown>; beforeFile?: () => Promise<unknown> } = { up: true, failures: [], loseAnswers: 0 }
   const listeners = new Set<(request: PluginWebhookRequest) => void>(), answers = new Map<string, (status: number) => void>()
   let listening: { id: string; path: string } | undefined
   const post = (request: Omit<PluginWebhookRequest, 'listenerId' | 'requestId'>): Promise<number> => {
@@ -67,12 +70,16 @@ export async function whatsappFixture() {
   const host = {
     credentials: {
       presence: async (key: string) => secrets[key] ? 'stored' : 'absent', state: async (key: string) => secrets[key] ? 'ok' : 'absent', handle: async (key: string) => secrets[key] ? key : null,
-      verify: async ({ handle, comparison, dataBase64, signature }: { handle: string; comparison?: string; dataBase64?: string; signature?: string }) =>
-        comparison !== undefined ? comparison === secrets[handle] : createHmac('sha256', secrets[handle]).update(Buffer.from(dataBase64!, 'base64')).digest('hex') === signature
+      verify: async ({ handle, comparison, dataBase64, signature }: { handle: string; comparison?: string; dataBase64?: string; signature?: string }) => {
+        if (comparison !== undefined) return comparison === secrets[handle]
+        const body = Buffer.from(dataBase64!, 'base64')
+        await line.beforeCheck?.(body.toString())
+        return createHmac('sha256', secrets[handle]).update(body).digest('hex') === signature
+      }
     },
     network: {
       cancel: async () => {},
-      fetchStream: async (request: Parameters<typeof call>[0]) => { const { status, headers, body } = await call(request), streamId = randomUUID(); streams.set(streamId, body); return { streamId, status, headers } },
+      fetchStream: async (request: Parameters<typeof call>[0]) => { if (request.url.includes('attachments')) await line.beforeFile?.(); const { status, headers, body } = await call(request), streamId = randomUUID(); streams.set(streamId, body); return { streamId, status, headers } },
       readStream: async (streamId: string) => { const body = streams.get(streamId)!; streams.delete(streamId); return { bodyBase64: body.toString('base64'), done: true } },
       fetch: async (request: Parameters<typeof call>[0] & { multipart?: { fields: Record<string, string>; files: Array<{ name: string; handle: string; fileName?: string; mimeType?: string }> } }) => {
         const form = new FormData()
@@ -103,6 +110,8 @@ export async function whatsappFixture() {
   const seen: DeliveryView[] = []
   /** Starts Valley's backend, with everything the last run left in its files, as `index.ts` does. */
   const start = async () => {
+    // The manager is one for all tests; what it only remembers ends with the backend.
+    manager.access.forget(CHANNEL)
     const made = createBackendChannelFixture(data), { runtime } = made
     data = made.data
     Object.assign(made.api, host)
@@ -141,6 +150,11 @@ export async function whatsappFixture() {
     conversationId, session, idle,
     /** Meta checks the address with the verify token, as when the webhook is entered there. */
     challenge: (token = meta.verifyToken) => post({ method: 'GET', path: `/assistant/whatsapp/${CHANNEL}?hub.mode=subscribe&hub.verify_token=${token}&hub.challenge=42`, headers: {}, bodyBase64: '' }),
+    /** A signed post of Meta beside the ones that wait for each other: texts of one person, to `number`. */
+    post: (texts: string[], { number = meta.phoneNumberId, id = (text: string) => `wamid.${text}` } = {}) => {
+      const raw = Buffer.from(JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: '700000000000009', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '15550100000', phone_number_id: number }, contacts: [{ wa_id: FERN, profile: { name: 'Fern' } }], messages: texts.map(text => ({ from: FERN, id: id(text), timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } })) } }] }] }))
+      return deliver(raw, { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', meta.appSecret).update(raw).digest('hex')}` })
+    },
     /** The connection as Settings shows it. */
     connection: async () => (await manager.list('/realm'))[0],
     texts: (person = FERN) => meta.sent(person).map(message => message.text?.body ?? message.interactive?.body.text ?? `<${message.type}>`),
