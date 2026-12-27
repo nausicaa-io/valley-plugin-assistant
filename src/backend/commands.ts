@@ -110,11 +110,12 @@ export function assistantCommands({ runtime, accepted, submit }: Ports) {
   }
 
   // A command writes only to a conversation of the app: a Telegram or WhatsApp chat would send the answer to other people.
-  const addressed = async (id: string, owner: Owner): Promise<void> => {
-    const thread = await accepted(() => readChat(REALM_ROOT, id, owner), true).catch((error: unknown) => { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'not-applied' }) })
+  const local = async (read: Promise<AiChatThread | null>): Promise<void> => {
+    const thread = await read.catch((error: unknown) => { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'not-applied' }) })
     if (!thread) throw missing()
     if (thread.source) throw refused('REMOTE_CONVERSATION', t('assistant.error.remoteMessage'))
   }
+  const addressed = (id: string, owner: Owner): Promise<void> => local(accepted(() => readChat(REALM_ROOT, id, owner), true))
 
   // A turn waits for its own end, beside the bound of ordinary requests.
   const turns: Record<string, Run> = {
@@ -141,14 +142,15 @@ export function assistantCommands({ runtime, accepted, submit }: Ports) {
   const runs: Record<string, Run> = {
     sessionSnapshotCommand: (input, owner) => runtime.coordinator.load(parse(conversation, input).conversationId, owner),
     sessionStopCommand: async (input, owner) => { await runtime.coordinator.stop(parse(conversation, input).conversationId, owner); return null },
-    sessionResumeCommand: async (input, owner, context) => { const id = parse(conversation, input).conversationId; await runtime.coordinator.resume(id, owner); await runtime.coordinator.waitForTurn(id, undefined, context.cancellation); return null },
+    sessionResumeCommand: async (input, owner, context) => { const id = parse(conversation, input).conversationId; await local(readChat(REALM_ROOT, id, owner)); await runtime.coordinator.resume(id, owner); await runtime.coordinator.waitForTurn(id, undefined, context.cancellation); return null },
     sessionQueueCommand: async (input, owner, context) => {
       const value = parse(conversation.extend({ turnId: z.string().min(1).max(256), patch: z.object({ text: z.string().max(500000).optional(), editing: z.boolean().optional(), index: z.number().int().nonnegative().optional(), remove: z.boolean().optional() }).strict() }).strict(), input)
+      await local(readChat(REALM_ROOT, value.conversationId, owner))
       await runtime.coordinator.edit(value.conversationId, value.turnId, value.patch, owner)
       if (!value.patch.remove && !runtime.coordinator.snapshot(value.conversationId)?.queue.find(turn => turn.id === value.turnId)?.editing) await runtime.coordinator.waitForTurn(value.conversationId, value.turnId, context.cancellation)
       return null
     },
-    sessionSteerCommand: async (input, owner, context) => { const value = parse(conversation.extend({ turnId: z.string().min(1).max(256) }).strict(), input); await runtime.coordinator.steer(value.conversationId, value.turnId, owner); await runtime.coordinator.waitForTurn(value.conversationId, value.turnId, context.cancellation); return null },
+    sessionSteerCommand: async (input, owner, context) => { const value = parse(conversation.extend({ turnId: z.string().min(1).max(256) }).strict(), input); await local(readChat(REALM_ROOT, value.conversationId, owner)); await runtime.coordinator.steer(value.conversationId, value.turnId, owner); await runtime.coordinator.waitForTurn(value.conversationId, value.turnId, context.cancellation); return null },
     sessionCompactCommand: (input, owner) => runtime.compact(parse(conversation, input).conversationId, owner),
     sessionPlanCommand: async (input, owner) => { await runtime.coordinator.change(parse(conversation, input).conversationId, async thread => { thread.mode = 'plan'; if (thread.plan) thread.plan.status = 'changes'; return {} }, owner); return null },
     // Reports the state the conversation really has instead of assuming that the stop landed.

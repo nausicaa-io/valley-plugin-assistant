@@ -10,7 +10,8 @@ import { readChat, saveChat } from '../src/backend/store'
 import { getCredential, channelKey, setSecret, hasSecret } from '../src/backend/secrets'
 import { register } from '../src/backend/index'
 import { AssistantRuntime } from '../src/backend/engine/service'
-import type { CoordinatorPorts } from '../src/backend/engine/coordinator'
+import { SessionCoordinator, type CoordinatorPorts } from '../src/backend/engine/coordinator'
+import { executeWorkflowOperation } from '../src/backend/workflow'
 import { channelManager } from '../src/backend/channels/manager'
 import { dispatchTelegram } from '../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../src/backend/channels/adapters/whatsapp'
@@ -1166,6 +1167,37 @@ describe('Assistant package persistence', () => {
         for (const remote of ['telegram', 'whatsapp']) await expect(send(remote)).rejects.toMatchObject({ code: 'REMOTE_CONVERSATION', outcome: 'not-applied' })
         await expect(send('no-such-chat')).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
         await expect(send('fern', 'approval:plan')).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
+        expect(submit).not.toHaveBeenCalled()
+      } finally { submit.mockRestore() }
+    })
+
+    it.each([
+      ['sessionResumeCommand', 'resume', {}],
+      ['sessionQueueCommand', 'edit', { turnId: 'turn', patch: { text: 'Hello' } }],
+      ['sessionSteerCommand', 'steer', { turnId: 'turn' }]
+    ] as const)('refuses %s for a Telegram or WhatsApp conversation and an unknown one', async (name, method, input) => {
+      const port = vi.spyOn(SessionCoordinator.prototype, method).mockResolvedValue(undefined as never), wait = vi.spyOn(SessionCoordinator.prototype, 'waitForTurn').mockResolvedValue({ state: 'IDLE' } as never)
+      try {
+        await saved('fern')
+        for (const source of ['telegram', 'whatsapp'] as const) await saveChat('/realm', { id: source, title: 'Remote', createdAt: 1, updatedAt: 1, source, channelId: source, chatRef: '123', messages: [] })
+        const run = (conversationId: string) => commandOf(name)({ input: { conversationId, ...input } })
+        for (const remote of ['telegram', 'whatsapp']) await expect(run(remote)).rejects.toMatchObject({ code: 'REMOTE_CONVERSATION', outcome: 'not-applied' })
+        await expect(run('no-such-chat')).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
+        expect(port).not.toHaveBeenCalled()
+        // A conversation of the app goes through.
+        expect(await run('fern')).toBeNull()
+        expect(port).toHaveBeenCalledOnce()
+      } finally { port.mockRestore(); wait.mockRestore() }
+    })
+
+    it('starts no turn in a Telegram or WhatsApp conversation from the Workflow block "Submit a new text turn"', async () => {
+      const submit = vi.spyOn(AssistantRuntime.prototype, 'submit')
+      try {
+        for (const source of ['telegram', 'whatsapp'] as const) await saveChat('/realm', { id: source, title: 'Remote', createdAt: 1, updatedAt: 1, source, channelId: source, chatRef: '123', messages: [] })
+        // The block runs the command's own handler (`workflow.local` in backend/index.ts).
+        const block = (conversationId: string) => executeWorkflowOperation({ method: 'sessionSubmitCommand', wrap: false, effect: 'execute' }, input => commandOf('sessionSubmitCommand')({ input }), { nodeTypeId: 'session.submit', parameters: { id: 'turn', conversationId, text: 'Hello' }, items: [] } as unknown as Parameters<typeof executeWorkflowOperation>[2], operation())
+        for (const remote of ['telegram', 'whatsapp']) await expect(block(remote)).rejects.toMatchObject({ code: 'REMOTE_CONVERSATION', outcome: 'not-applied' })
+        await expect(block('no-such-chat')).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
         expect(submit).not.toHaveBeenCalled()
       } finally { submit.mockRestore() }
     })
