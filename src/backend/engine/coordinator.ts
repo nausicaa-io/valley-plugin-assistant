@@ -409,8 +409,10 @@ export class SessionCoordinator {
         if (!session) return
         session.paused = true
         await this.commit(session, 'stop.requested', {}, [], api)
-        this.active.get(id)?.controller.abort()
-        if (!this.active.has(id)) { session.state = 'INTERRUPTED'; await this.commit(session, 'interrupted', {}, [], api) }
+        const active = this.active.get(id)
+        active?.controller.abort()
+        // A turn whose answer is only still on its way to the phone settles no state any more: without this the pause would hold the next message too.
+        if (!active || active.completed) { session.state = 'INTERRUPTED'; await this.commit(session, 'interrupted', {}, [], api) }
       }), 'Saving is slow').catch(error => {
         if (!(error instanceof StalledSave)) throw error
         // A stalled save must not hold Stop: stop now, show it, and let the stop record follow the stalled write.

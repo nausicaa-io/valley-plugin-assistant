@@ -42,6 +42,33 @@ describe('backend-owned remote conversations', () => {
     expect(channelFixture.threads.get(conversationId)!.messages.filter(message => message.role === 'user').map(message => message.displayContent ?? message.content)).toEqual(['Count all the ferns', 'Water the beds', 'Sort the beds'])
   })
 
+  it('answers the next message after a /stop that came while the last answer was still on its way', async () => {
+    const { runtime } = createBackendChannelFixture()
+    let arrive!: () => void
+    const { conversationId } = await runtime.inbound('telegram', incoming({ text: 'Hello', chatType: 'private' }))
+    await settled(runtime, conversationId)
+    await vi.waitFor(() => expect(channelFixture.dispatch).toHaveBeenCalled())
+    channelFixture.dispatch.mockClear()
+    let finish!: () => void
+    const run = channelFixture.infer.getMockImplementation()!
+    channelFixture.infer.mockImplementationOnce(async (...args: unknown[]) => { await new Promise<void>(resolve => { finish = resolve }); return run(...args) })
+    channelFixture.dispatch.mockImplementationOnce(async () => { await new Promise<void>(resolve => { arrive = resolve }); return ['7'] })
+    await runtime.inbound('telegram', incoming({ text: 'Count all the ferns', providerEventId: 'event-2', chatType: 'private' }))
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    await runtime.inbound('telegram', incoming({ text: 'Delete the old lists', providerEventId: 'event-3', chatType: 'private' }))
+    finish()
+    await vi.waitFor(() => expect(arrive).toBeDefined())
+    const runs = channelFixture.infer.mock.calls.length
+    const stopping = runtime.inbound('telegram', incoming({ text: '/stop', providerEventId: 'stop-1', chatType: 'private' }))
+    await vi.waitFor(() => expect(runtime.coordinator.snapshot(conversationId)).toMatchObject({ paused: true, queue: [] }))
+    arrive()
+    await stopping
+    await runtime.inbound('telegram', incoming({ text: 'Water the beds', providerEventId: 'event-4', chatType: 'private' }))
+    await vi.waitFor(() => expect(channelFixture.infer).toHaveBeenCalledTimes(runs + 1))
+    await settled(runtime, conversationId)
+    expect(channelFixture.threads.get(conversationId)!.messages.filter(message => message.role === 'user').map(message => message.displayContent ?? message.content)).toEqual(['Hello', 'Count all the ferns', 'Water the beds'])
+  })
+
   it('says "Stopped" for a message that /stop ended before it became a turn', async () => {
     const { runtime } = createBackendChannelFixture()
     const said = () => channelFixture.dispatch.mock.calls.map(call => (call[1] as { text?: string })?.text).filter(text => /stop|nothing/i.test(text ?? ''))
