@@ -15,12 +15,19 @@ import { REALM_ROOT, backendApi, t } from '../runtime'
 import { effectiveSettings } from '../configuration/settings'
 import { probeLocalSticker, trustedProviderReference, type ChannelDispatchAttachment } from './mediaProbe'
 
+/** A message that waited longer than this is not sent by itself any more. */
+const HELD_MS = 24 * 60 * 60 * 1000
+
 interface Prepared { content: MessageContent; parts: MessageContent[]; dispatch(part: MessageContent): Promise<string[]> }
 
 export class ChannelBus {
   readonly deliveries: DeliveryQueue
   constructor(readonly store: ChannelStore, private local: (destination: MessageDestination, content: MessageContent) => Promise<string[]>, private api: OwnerApi = backendApi()) {
-    this.deliveries = new DeliveryQueue(store, async delivery => finishing((await this.prepare(delivery.destination, delivery.requestContent ?? delivery.content)).dispatch, delivery))
+    this.deliveries = new DeliveryQueue(store, async delivery => {
+      // An answer to yesterday's question can surprise or mislead: from here on the person decides.
+      if (Date.now() - (delivery.resentAt ?? delivery.createdAt ?? 0) > HELD_MS) throw new DeliveryRejected(t('assistant.channel.waitedTooLong'))
+      return finishing((await this.prepare(delivery.destination, delivery.requestContent ?? delivery.content)).dispatch, delivery)
+    })
   }
   async send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; triggeringCallId?: string; hold?: false; replaces?: string; approval?: ApprovalMark }, resend?: Resend | boolean) {
     if (input.replaces && await isApprovalMessage(this.store, input.destination, input.replaces)) input = { ...input, replaces: undefined }

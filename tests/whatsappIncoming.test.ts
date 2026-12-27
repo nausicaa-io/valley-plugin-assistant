@@ -135,9 +135,13 @@ describe('a message on its way from WhatsApp', () => {
     await shows(test, { state: 'WAITING' })
     later(25 * HOUR)
     test.line.up = true
-    test.runtime.channels.deliveries.connected('whatsapp-1')
-    await shows(test, { state: 'FAILED', error: expect.stringContaining('24 hours') })
-    await answered(test, 'Answer to moss')
+    const { id } = (await test.shown())!
+    // The person writes again, so WhatsApp would take it: it is too old all the same.
+    await write(test, 'bark')
+    await answered(test, 'Answer to moss', 'Answer to bark')
+    expect((await test.valley.deliveries.list(test.conversationId())).find(view => view.id === id)).toMatchObject({ state: 'FAILED', error: expect.stringContaining('waited for more than 24 hours') })
+    await test.idle()
+    expect(await test.valley.deliveries.resend(test.conversationId(), id)).toMatchObject({ state: 'ACCEPTED' })
   })
 })
 

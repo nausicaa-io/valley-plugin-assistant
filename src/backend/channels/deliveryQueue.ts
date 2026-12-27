@@ -12,6 +12,8 @@ export interface OutboundDelivery extends DeliveryReceipt {
   requestContent?: MessageContent
   triggeringCallId?: string
   createdAt?: number
+  /** When a person last chose "Send again": from then on it waits anew. */
+  resentAt?: number
   hold?: false
   replaces?: string
   approval?: ApprovalMark
@@ -147,6 +149,7 @@ export class DeliveryQueue {
       }
       const delivery: OutboundDelivery = existing?.parts ? existing : { ...input, state: 'PENDING', createdAt: Date.now(), providerMessageIds: [], parts: contents.map((content, index) => ({ id: `${input.id}:${index}`, content, state: 'PENDING', providerMessageIds: [] })) }
       delivery.error = undefined
+      if (existing && again) delivery.resentAt = Date.now()
       if (lane) {
         if (delivery.hold === false) { await this.giveUp(delivery, 'Earlier messages of this chat are still waiting to be sent'); return delivery }
         delivery.state = lane.state; delivery.dueAt = lane.dueAt
