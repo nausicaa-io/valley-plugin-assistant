@@ -232,8 +232,9 @@ class ChannelManager {
         if (config?.enabled && acceptsSender(event, config.allowFrom)) return runtime.onChange?.(id, event)
       },
       error: (id, error) => { const channel = this.instances.get(id); if (channel) channel.lastError = error; emitDriverEvent('channels', 'ingestion.failed', { channelId: id, error }); emitDriverEvent('channels', 'channels.changed', {}) },
-      // dispatch only reaches allowed recipients, so a sender who is not allowed gets no reply.
+      // dispatch checks the chat alone: in a listed group, a sender who is not allowed any more gets no reply either.
       failed: async (id, message, error) => {
+        if (!acceptsSender(message, (await this.readConfig('/realm'))[id]?.allowFrom ?? [])) return
         await this.dispatch(await this.origin(id, message), { type: 'text', text: t('assistant.channel.messageFailed', { error }), format: 'plain' })
       }
     })

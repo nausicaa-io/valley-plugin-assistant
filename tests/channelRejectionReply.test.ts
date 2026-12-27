@@ -24,12 +24,13 @@ describe('a channel message rejected before it reaches a conversation', () => {
       { kind: 'whatsapp', conversationId: 'channel:wa:moss', channelId: 'wa', chatRef: 'moss', topicId: undefined, chatType: 'private', replyToMessageId: 'wamid.2' },
       { type: 'text', text: 'This message failed and was not processed: Assistant is stopping', format: 'plain' }])
 
-    // A sender who is not allowed is rejected before onInbound; the reply goes through dispatch, which only reaches allowed recipients.
-    dispatch.mockRestore()
-    const rejected = vi.spyOn(channelManager, 'dispatch')
+    // A sender who is not allowed is rejected before onInbound and gets no reply; dispatch would refuse the chat as well.
     await manager.mediaQueue.accept('bot', { providerEventId: '3', providerMessageId: '43', chatRef: 'stranger', senderId: 'stranger', text: 'hello' })
-    await vi.waitFor(() => expect(rejected).toHaveBeenCalledOnce())
-    await expect(rejected.mock.results[0].value).rejects.toThrow('Destination is not explicitly allowed for this connection')
+    await vi.waitFor(async () => expect((await channelManager.inboundJobs('bot')).at(-1)).toMatchObject({ chatRef: 'stranger', state: 'FAILED' }))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(dispatch).toHaveBeenCalledTimes(2)
     expect(onInbound).toHaveBeenCalledTimes(2)
+    dispatch.mockRestore()
+    await expect(channelManager.dispatch({ kind: 'telegram', conversationId: 'channel:bot:stranger', channelId: 'bot', chatRef: 'stranger' }, { type: 'text', text: 'hello' })).rejects.toThrow('Destination is not explicitly allowed for this connection')
   })
 })

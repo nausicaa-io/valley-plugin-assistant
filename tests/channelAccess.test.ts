@@ -196,6 +196,29 @@ describe('access to a running connection', () => {
     expect(inbound).not.toHaveBeenCalled()
   })
 
+  it('answers nobody who was taken off the list while their message waited, also in a group that is still on it', async () => {
+    const inbound = vi.fn(async () => {}), dispatch = vi.spyOn(channelManager, 'dispatch').mockResolvedValue(['1'])
+    channelManager.bindRuntime({ onInbound: inbound, onLifecycle: async () => {} })
+    const id = await start(), allowFrom = ['-1001', '4242', '5150']
+    vi.spyOn(channelManager as unknown as { readConfig(): Promise<unknown> }, 'readConfig').mockImplementation(async () => ({ [id]: { type: 'telegram', enabled: true, allowFrom: [...allowFrom] } }))
+    const group = { chatRef: '-1001', chatType: 'supergroup' as const }
+    // Taken off before the message is handed on, and while the conversation takes it.
+    allowFrom.pop()
+    await context!.ingest!(message('water the beds', { ...group, senderId: '5150', providerEventId: '1' }))
+    await vi.waitFor(async () => expect(await channelManager.inboundJobs(id)).toMatchObject([{ state: 'FAILED', error: 'Sender is no longer allowed' }]))
+    expect(inbound).not.toHaveBeenCalled()
+    allowFrom.push('5150')
+    inbound.mockImplementationOnce(async () => { allowFrom.pop(); throw new Error('Conversation is busy') })
+    await context!.ingest!(message('and the ferns', { ...group, senderId: '5150', providerEventId: '2' }))
+    await vi.waitFor(async () => expect((await channelManager.inboundJobs(id)).map(job => job.state)).toEqual(['FAILED', 'FAILED']))
+    // Somebody who is on the list still hears that a message failed.
+    inbound.mockImplementationOnce(async () => { throw new Error('Conversation is busy') })
+    await context!.ingest!(message('hello', { ...group, providerEventId: '3' }))
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalled())
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(dispatch.mock.calls.map(([destination, content]) => [destination.chatRef, (content as { text: string }).text])).toEqual([['-1001', 'This message failed and was not processed: Conversation is busy']])
+  })
+
   it('takes a pairing code once, and none from an edited message', async () => {
     vi.spyOn(channelManager, 'dispatch').mockResolvedValue(['1'])
     const changed = vi.fn(async () => {})
