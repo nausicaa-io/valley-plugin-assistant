@@ -91,6 +91,40 @@ describe('a message on its way from WhatsApp', () => {
     expect(written(test)).not.toContain('bark')
   })
 
+  /** The model works on "fern" until it is stopped, and to stop it takes a moment, as with a slow disk. */
+  const working = (test: Fixture) => {
+    const turn = channelFixture.infer.getMockImplementation()!, { coordinator } = test.runtime, stop = coordinator.stop.bind(coordinator)
+    channelFixture.infer.mockImplementation(async (...args: unknown[]) => {
+      const { request } = args[0] as { request: { messages: Array<{ content: string }> } }, { cancellation } = args[1] as { cancellation: AbortSignal }
+      if (!request.messages.at(-1)!.content.endsWith('fern')) return turn(...args)
+      await new Promise((_resolve, reject) => cancellation.addEventListener('abort', () => reject(new Error('stopped')), { once: true }))
+    })
+    vi.spyOn(coordinator, 'stop').mockImplementation(async id => { await new Promise(resolve => setTimeout(resolve, 40)); return stop(id) })
+  }
+
+  it('answers what was written after /stop, also when the message before it was just being handed on', async () => {
+    const test = await started(), { runtime } = test, inbound = runtime.inbound.bind(runtime)
+    working(test)
+    let handedOn!: () => void
+    vi.spyOn(runtime, 'inbound').mockImplementationOnce(async (...args) => { const session = await inbound(...args); await new Promise<void>(resolve => { handedOn = resolve }); return session })
+    await write(test, 'fern')
+    await vi.waitFor(() => expect(handedOn).toBeDefined())
+    expect(await test.post(['/stop', 'reed'])).toBe(200)
+    handedOn()
+    await answered(test, 'Answer to moss', 'Stopped.', 'Answer to reed')
+    expect(written(test)).toEqual(['moss', 'fern', 'reed'])
+  })
+
+  it('answers what came in one batch with /stop, behind it, while a turn was running', async () => {
+    const test = await started()
+    working(test)
+    await write(test, 'fern')
+    await vi.waitFor(() => expect(channelFixture.infer).toHaveBeenCalledTimes(2))
+    expect(await test.post(['bark', '/stop', 'reed'])).toBe(200)
+    await answered(test, 'Answer to moss', 'Stopped.', 'Answer to reed')
+    expect(written(test)).toEqual(['moss', 'fern', 'reed'])
+  })
+
   it('keeps the order in which the posts came, however long the check of a signature takes', async () => {
     const test = await started()
     test.line.beforeCheck = body => body.includes('fern') ? new Promise(resolve => setTimeout(resolve, 60)) : Promise.resolve()

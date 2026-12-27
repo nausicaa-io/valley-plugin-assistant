@@ -54,7 +54,11 @@ const HANDING_MS = 3_000
 
 /** What one chat still has to be handled, one after the other: a text never overtakes a voice note that is still loading. */
 interface Entry { id: string; albumId?: string; topicId?: string; event?: true }
-interface Lane { waiting: Entry[]; current?: { entries: Entry[]; task: Promise<void>; abort: AbortController }; readyAt: number; timer?: ReturnType<typeof setTimeout> }
+interface Lane {
+  waiting: Entry[]; current?: { entries: Entry[]; task: Promise<void>; abort: AbortController }; readyAt: number; timer?: ReturnType<typeof setTimeout>
+  /** How many `/stop` of this chat are being handled. Until then nothing newer starts: they end every message the conversation has. */
+  stopping: number
+}
 
 /** Why a job ends that `/stop` overtook. */
 const STOPPED = new Error('Stopped by the person')
@@ -114,8 +118,13 @@ export class InboundMediaQueue {
     this.taken.add(job.id)
     const key = JSON.stringify([job.channelId, job.message.chatRef])
     let lane = this.lanes.get(key)
-    if (!job.event && overtakes(job.message)) { const older = this.halt(job, lane); this.run([job.id], undefined, () => this.stopOlder(job, older)); return }
-    if (!lane) { lane = { waiting: [], readyAt: 0 }; this.lanes.set(key, lane) }
+    if (!lane) { lane = { waiting: [], readyAt: 0, stopping: 0 }; this.lanes.set(key, lane) }
+    if (!job.event && overtakes(job.message)) {
+      const held = lane, older = this.halt(job, held)
+      held.stopping++
+      this.run([job.id], () => { held.stopping--; this.pump() }, () => this.stopOlder(job, older))
+      return
+    }
     const albumId = job.parts ? undefined : job.message.albumId
     lane.waiting.push({ id: job.id, topicId: job.message.topicId, ...(albumId ? { albumId } : {}), ...(job.event ? { event: true } : {}) })
     if (albumId) lane.readyAt = Date.now() + this.quietMs
@@ -126,8 +135,7 @@ export class InboundMediaQueue {
    * Takes the older messages of a conversation out of its lane, at once: from here on none of them starts. One that is
    * being handed on already is a turn or becomes one, so `/stop` waits for it. Edits and reactions start nothing and stay.
    */
-  private halt(stop: InboundMediaJob, lane?: Lane): { ids: string[]; handing?: Promise<void> } {
-    if (!lane) return { ids: [] }
+  private halt(stop: InboundMediaJob, lane: Lane): { ids: string[]; handing?: Promise<void> } {
     const older = (entry: Entry) => !entry.event && entry.topicId === stop.message.topicId, { current } = lane
     const waiting = lane.waiting.filter(older).map(entry => entry.id)
     lane.waiting = lane.waiting.filter(entry => !older(entry))
@@ -177,7 +185,7 @@ export class InboundMediaQueue {
     let running = [...this.lanes.values()].filter(lane => lane.current).length
     for (const [key, lane] of [...this.lanes]) {
       if (running >= CHATS_AT_ONCE) return
-      if (lane.current) continue
+      if (lane.current || lane.stopping) continue
       const first = lane.waiting[0]
       if (!first) { clearTimeout(lane.timer); this.lanes.delete(key); continue }
       const wait = first.albumId ? lane.readyAt - Date.now() : 0
