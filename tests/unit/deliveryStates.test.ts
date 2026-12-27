@@ -114,6 +114,38 @@ describe('a message that cannot go out now', () => {
   })
 })
 
+describe('a message that only counts now', () => {
+  const now = (id: string) => ({ ...message(id), hold: false as const })
+
+  it('is not kept for later when the network is gone, the provider is busy or others wait before it', async () => {
+    let failure: Error | undefined = offline()
+    const provider = vi.fn(async (_content: MessageContent) => { if (failure) throw failure; return ['ok'] })
+    const { send, state, queue } = fixture(provider)
+    expect(await send(now('offline'))).toMatchObject({ state: 'FAILED', error: expect.stringContaining('ENOTFOUND') })
+    failure = new DeliveryLimited('Too Many Requests', 1_000)
+    expect((await send(now('busy'))).state).toBe('FAILED')
+    await send(message('waiting'))
+    expect((await send(now('behind'))).state).toBe('FAILED')
+    expect(provider).toHaveBeenCalledTimes(3)
+    failure = undefined
+    queue.connected('bot')
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(provider.mock.calls.map(call => textOf(call[0]))).toEqual(['offline', 'busy', 'waiting', 'waiting'])
+    expect([await state('offline'), await state('busy'), await state('behind'), await state('waiting')]).toEqual(['FAILED', 'FAILED', 'FAILED', 'ACCEPTED'])
+  })
+
+  it('is not sent after a restart, and nobody can send it again', async () => {
+    const provider = vi.fn(async () => ['ok'])
+    const { send, state, queue, repository } = fixture(provider)
+    await repository.put('bot', 'delivery', { ...now('approval'), conversationId: 'chat-1', state: 'PENDING', createdAt: 1, providerMessageIds: [], parts: [{ id: 'approval:0', content: now('approval').content, state: 'PENDING', providerMessageIds: [] }] })
+    await queue.recover()
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(await state('approval')).toBe('FAILED')
+    await send(now('approval'), 'refused'); await send(now('approval'), 'unknown')
+    expect(provider).not.toHaveBeenCalled()
+  })
+})
+
 describe('a message the provider refused', () => {
   it('goes out once more as plain text when only its formatting was refused', async () => {
     const provider = vi.fn(async (content: MessageContent) => { if ((content as { format?: string }).format === 'telegramHtml') throw new FormattingRejected("Bad Request: can't parse entities"); return ['ok'] })

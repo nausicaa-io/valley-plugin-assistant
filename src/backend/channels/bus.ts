@@ -20,7 +20,7 @@ export class ChannelBus {
   constructor(readonly store: ChannelStore, private local: (destination: MessageDestination, content: MessageContent) => Promise<string[]>, private api: OwnerApi = backendApi()) {
     this.deliveries = new DeliveryQueue(store, async delivery => (await this.prepare(delivery.destination, delivery.requestContent ?? delivery.content)).dispatch)
   }
-  async send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; triggeringCallId?: string }, resend?: Resend | boolean) {
+  async send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; triggeringCallId?: string; hold?: false }, resend?: Resend | boolean) {
     const { destination } = input, again = resend === true ? 'refused' : resend || undefined
     if (destination.conversationId !== input.conversationId) throw new DeliveryRejected('Messaging is limited to the current conversation')
     const previous = await this.deliveries.get(channelOf(destination), input.id)
@@ -73,7 +73,8 @@ export class ChannelBus {
   async retry(channelId: string, id: string, conversationId: string, again: Resend = 'refused'): Promise<OutboundDelivery> {
     const delivery = await this.deliveries.get(channelId, id)
     if (!delivery || delivery.destination.conversationId !== conversationId) throw new DeliveryRejected('Delivery is unavailable to this conversation')
-    if (delivery.state !== 'FAILED' && !(delivery.state === 'UNKNOWN' && again === 'unknown')) throw new DeliveryRejected('Only a confirmed failed delivery may be retried; unknown outcomes require reconciliation')
+    if (delivery.hold === false) throw new DeliveryRejected('This message only counted when it was sent')
+    if (delivery.state !== 'FAILED' &&!(delivery.state === 'UNKNOWN' && again === 'unknown')) throw new DeliveryRejected('Only a confirmed failed delivery may be retried; unknown outcomes require reconciliation')
     return this.send({ id, conversationId, destination: delivery.destination, content: delivery.requestContent ?? delivery.content, triggeringCallId: delivery.triggeringCallId }, again)
   }
 }

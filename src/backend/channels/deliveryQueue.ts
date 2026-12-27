@@ -11,9 +11,11 @@ export interface OutboundDelivery extends DeliveryReceipt {
   requestContent?: MessageContent
   triggeringCallId?: string
   createdAt?: number
+  hold?: false
   parts?: Array<DeliveryReceipt & { content: MessageContent }>
 }
-export interface DeliveryInput { id: string; destination: MessageDestination; content: MessageContent; requestContent?: MessageContent; triggeringCallId?: string }
+/** `hold: false` is for a message that only counts now, such as an approval's buttons: it goes out at once or not at all, and nobody can send it again. */
+export interface DeliveryInput { id: string; destination: MessageDestination; content: MessageContent; requestContent?: MessageContent; triggeringCallId?: string; hold?: false }
 type Dispatch = (content: MessageContent) => Promise<string[]>
 /** What a person allows to be sent again: a message that was refused, or also one that may have arrived. */
 export type Resend = 'refused' | 'unknown'
@@ -61,7 +63,11 @@ export class DeliveryQueue {
   async recover(): Promise<void> {
     const kept: OutboundDelivery[] = []
     for (const channelId of await this.channels.channels()) for (const delivery of await this.channels.all<OutboundDelivery>(channelId, 'delivery')) {
-      if (HELD.has(delivery.state) && delivery.parts) { kept.push(delivery); continue }
+      if (HELD.has(delivery.state) && delivery.parts) {
+        if (delivery.hold === false) await this.giveUp(delivery, 'The app stopped before this message was sent')
+        else kept.push(delivery)
+        continue
+      }
       if (delivery.state !== 'DISPATCHING') continue
       delivery.state = 'UNKNOWN'; delivery.error = 'The app stopped before a provider receipt was saved. Do not retry automatically.'
       for (const part of delivery.parts ?? []) if (part.state === 'DISPATCHING') { part.state = 'UNKNOWN'; part.error = delivery.error }
@@ -89,6 +95,14 @@ export class DeliveryQueue {
     for (const listener of this.shared.changed) listener(delivery)
   }
 
+  /** Ends a message of which nothing more was sent: its next part is the one that failed. */
+  private async giveUp(delivery: OutboundDelivery, reason: string): Promise<void> {
+    delivery.state = 'FAILED'; delivery.error = reason; delivery.dueAt = undefined
+    const part = delivery.parts?.find(value => !DONE.has(value.state))
+    if (part) { part.state = 'FAILED'; part.error = reason }
+    await this.persist(delivery)
+  }
+
   async send(input: DeliveryInput, dispatch: () => Promise<string[]>): Promise<OutboundDelivery> {
     return this.sendParts(input, [input.content], () => dispatch())
   }
@@ -113,6 +127,7 @@ export class DeliveryQueue {
       const delivery: OutboundDelivery = existing?.parts ? existing : { ...input, state: 'PENDING', createdAt: Date.now(), providerMessageIds: [], parts: contents.map((content, index) => ({ id: `${input.id}:${index}`, content, state: 'PENDING', providerMessageIds: [] })) }
       delivery.error = undefined
       if (lane) {
+        if (delivery.hold === false) { await this.giveUp(delivery, 'Earlier messages of this chat are still waiting to be sent'); return delivery }
         delivery.state = lane.state; delivery.dueAt = lane.dueAt
         await this.persist(delivery)
         lane.ids.push(delivery.id)
@@ -136,7 +151,8 @@ export class DeliveryQueue {
         catch (error) {
           const plain = error instanceof FormattingRejected && (part.content as { format?: string }).format !== 'plain' ? withoutFormatting(part.content) : part.content
           if (plain !== part.content) { part.content = plain; continue }
-          if (error instanceof DeliveryLimited) { part.state = 'LIMITED'; delivery.dueAt = Date.now() + (error.retryAfterMs ?? backoff(LIMIT_MS, attempts)) }
+          if (delivery.hold === false && (error instanceof DeliveryLimited || neverLeft(error))) { part.state = 'FAILED'; part.error = String(error) }
+          else if (error instanceof DeliveryLimited) { part.state = 'LIMITED'; delivery.dueAt = Date.now() + (error.retryAfterMs ?? backoff(LIMIT_MS, attempts)) }
           else if (neverLeft(error)) { part.state = 'WAITING'; delivery.dueAt = Date.now() + backoff(OFFLINE_MS, attempts) }
           else { part.state = error instanceof DeliveryRejected || refusedByValley(error) ? 'FAILED' : 'UNKNOWN'; part.error = String(error) }
         }
@@ -180,9 +196,7 @@ export class DeliveryQueue {
           try { if (!this.open) throw new DeliveryRejected('This message cannot be sent again'); dispatch = await this.open(delivery) }
           catch (error) {
             // Nothing was sent by these checks, whatever went wrong in them.
-            delivery.state = 'FAILED'; delivery.error = String(error); delivery.dueAt = undefined
-            for (const part of delivery.parts ?? []) if (!DONE.has(part.state)) { part.state = 'FAILED'; part.error = delivery.error; break }
-            await this.persist(delivery)
+            await this.giveUp(delivery, String(error))
             return delivery
           }
           await this.transmit(delivery, dispatch, lane.attempts)
@@ -216,6 +230,7 @@ export class DeliveryQueue {
 
 /** Whether a known message may be sent on: what is left of one that never went out whole, or one a person repeats. */
 function resumable(delivery: OutboundDelivery, again?: Resend): boolean {
+  if (delivery.hold === false) return false
   if (!delivery.parts) return delivery.state === 'FAILED' && again !== undefined
   const states = delivery.parts.map(part => part.state)
   if (states.includes('DISPATCHING') || states.includes('UNKNOWN') && again !== 'unknown') return false
