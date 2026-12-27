@@ -1,4 +1,5 @@
 import { ChannelReplyService, channelPlace } from '../channels/replies'
+import { ApprovalRoute } from '../channels/approvalRoute'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { registerChannelTools } from '../channels/tools'
@@ -100,6 +101,7 @@ export class AssistantRuntime {
   readonly store: ChatStore
   readonly coordinator: SessionCoordinator
   readonly channels: ChannelBus
+  readonly approvals: ApprovalRoute
   readonly replies: ChannelReplyService
   readonly plans: PlanService
   constructor(private api: PluginBackendApi) {
@@ -107,6 +109,12 @@ export class AssistantRuntime {
     this.plans = new PlanService(this.store)
     this.channels = new ChannelBus(channelStore(), async () => { throw new Error('Local delivery uses the conversation transcript') })
     this.replies = this.repliesFor(channelStore(), this.channels)
+    this.approvals = new ApprovalRoute(api, {
+      channels: () => channelStore(),
+      place: async id => await this.store.exists(id) ? channelPlace((await this.coordinator.load(id))?.thread) : undefined,
+      send: input => this.channels.send(input),
+      signal: (destination, content) => channelManager.dispatch(destination, content)
+    })
     this.coordinator = new SessionCoordinator(this.store, {
       run: (session, turn, controls) => this.run(session, turn, controls),
       project: async (session, restoring, owner) => {
@@ -482,6 +490,18 @@ export class AssistantRuntime {
     if (!channel) return Object.assign(new Error(t('assistant.channel.connectionGone')), { code: 'CHANNEL_REMOVED' })
     return authenticatedSender(thread, channel, actor) ? undefined : Object.assign(new Error(t('assistant.channel.senderGone')), { code: 'SENDER_NOT_ALLOWED' })
   }
+  /**
+   * Who outside Valley a turn answers to, for the host's approvals and its audit: the person who wrote this very message, or
+   * who approved this plan by a button in the chat. A turn typed in Valley or started by a command names nobody, and the
+   * last person who wrote in the chat is never taken for its author.
+   */
+  private async origin(thread: AiChatThread, turn: TurnSubmission | undefined, approvalTurn: string | undefined, store: ChatStore): Promise<{ channel: 'telegram' | 'whatsapp'; sender: string } | undefined> {
+    if ((thread.source !== 'telegram' && thread.source !== 'whatsapp') || turn?.place === 'valley') return undefined
+    const place = `${thread.channelId}:${thread.chatRef}:`
+    const approver = approvalTurn ? (await store.log(thread.id)).approvals.get(approvalTurn.slice('approval:'.length))?.actor : undefined
+    const sender = turn?.channelActor?.senderId ?? (approver?.startsWith(place) ? approver.slice(place.length) : undefined)
+    return sender ? { channel: thread.source, sender } : undefined
+  }
   private async executeTurn(session: SessionSnapshot, turn: TurnSubmission | undefined, controls: RunControls, progress: TurnProgress, simple: boolean) {
     const api = controls.api ?? this.api
     const store = this.store.as(api)
@@ -622,9 +642,10 @@ export class AssistantRuntime {
     let { scopeId } = await begin({ ...scope, targetReference, ...(!targetReference && (thread.channelId || targetFallback) ? { targetFallback: 'sole-window' as const } : {}) })
       .catch(error => { if (!targetReference) throw error; return begin(scope) })
     let boundScope: string | undefined, unbinding: Promise<void> | undefined
-    const invokeInScope = async (command: string, input: Record<string, unknown>, execution?: { correlationId: string; idempotencyKey: string }): Promise<unknown> => {
-      const invoke = api.agent.invoke as (scopeId: string, command: string, input: Record<string, unknown>, execution?: { correlationId: string; idempotencyKey: string }) => Promise<unknown>
-      const run = () => (execution ? invoke(scopeId, command, input, execution) : invoke(scopeId, command, input)).catch(error => { throw refusedByGuards(error) })
+    const origin = await this.origin(thread, acting, approvalTurn, store)
+    const invokeInScope = async (command: string, input: Record<string, unknown>, requested?: { correlationId: string; idempotencyKey: string }): Promise<unknown> => {
+      const execution = origin ? { correlationId: `${runId}:${crypto.randomUUID()}`, ...requested, origin } : requested
+      const run = () => (execution ? api.agent.invoke(scopeId, command, input, execution) : api.agent.invoke(scopeId, command, input)).catch(error => { throw refusedByGuards(error) })
       try { return await run() } catch (error) {
         if (!originGone(error)) throw error
         await (unbinding ??= begin(scope).then(next => { boundScope = scopeId; scopeId = next.scopeId }))
@@ -655,7 +676,7 @@ export class AssistantRuntime {
       if (event.scopeId !== scopeId) return
       if (event.state === 'awaiting-approval') executor.pause(); else executor.resume()
       // Not part of the turn's own steps: a slow or failed message must not delay the permission or its answer.
-      if (event.state === 'awaiting-approval') void presence?.waiting(t('assistant.channel.waitsInValley')).catch(() => undefined)
+      if (event.state === 'awaiting-approval') void (origin?.channel === 'telegram' ? this.approvals.carries(thread.id) : Promise.resolve(false)).then(carried => carried ? undefined : presence?.waiting(t('assistant.channel.waitsInValley'))).catch(() => undefined)
       events = events.then(async () => {
         if (event.target) actionTarget = event.target
         if (event.state === 'awaiting-approval') { progress.stage('awaiting permission', 0); await controls.state('AWAITING_APPROVAL') }
@@ -901,7 +922,7 @@ export class AssistantRuntime {
     const record = [...(await this.store.as(api).log(conversationId)).compaction.records].reverse().find(value => !known.has(value.id))
     return record ? { outcome: record.outcome ?? 'failed', compaction: record } : { outcome: 'nothing' as const }
   }
-  close() { return this.coordinator.close() }
+  close() { this.approvals.close(); return this.coordinator.close() }
 }
 
 /** The message from which compaction keeps everything: the call a pending plan approval or an open (or just answered) question depends on. */

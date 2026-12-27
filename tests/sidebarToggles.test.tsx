@@ -230,12 +230,11 @@ it('leaves the backend request bound to the loading store while a long chronolog
     inFlight++
     try { await new Promise(resolve => setTimeout(resolve, 5)); return await run() } finally { inFlight-- }
   }
-  const readChat = mock.api.assistant.readChat, listPending = mock.api.assistant.listPending
+  const readChat = mock.api.assistant.readChat
   const reads = vi.spyOn(mock.api.assistant, 'readChat').mockImplementation(id => admit(async () => {
     readPeak = Math.max(readPeak, ++reading)
     try { return await readChat(id) } finally { reading-- }
   }) as ReturnType<typeof readChat>)
-  vi.spyOn(mock.api.assistant, 'listPending').mockImplementation(() => admit(listPending) as ReturnType<typeof listPending>)
   vi.spyOn(mock.api.markdown, 'render').mockImplementation(async text => text)
   initRuntime(mock.api)
   const store = getStore(mock.api)

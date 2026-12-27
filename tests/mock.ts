@@ -1,6 +1,5 @@
 import { createMockValleyApi as createHostMock } from '@valley/plugin-testkit'
 import type { AiStreamEvent, ChannelAccessInfo, ChannelMessage, ChannelInfo, AiChatThread, AiPersonality, CustomCommand, AssistantConfig, AiUsageStats, AiModelInfo, AiProviderStatus, AiConnectionStatus } from '../src/types'
-import type { PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 import type { ValleyPluginApi } from '../src/api'
 import type { ComponentProps } from 'react'
 import { vi } from 'vitest'
@@ -16,7 +15,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
   const channelsState: ChannelInfo[] = [...(options.channels ?? [])]
   const channelAccess = new Map<string, ChannelAccessInfo>()
   const chatThreads = new Map<string, AiChatThread>()
-  const pendingApprovals = new Map<string, PendingApprovalRecord>()
   const personalities = new Map<string, AiPersonality>()
   let overallCommands: CustomCommand[] = [...(options.commands ?? [])]
   const defaultAiConfig: AssistantConfig = {
@@ -86,21 +84,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
         getGuard: async () => {
           await recordDriver('ai', 'getGuard', {})
           return { ok: true, data: { guard: guardPolicy } }
-        },
-        appendGuardAudit: (entry) => recordDriver('ai', 'appendGuardAudit', { entry }),
-        addPending: async (record) => {
-          const result = await recordDriver('ai', 'addPending', { record })
-          pendingApprovals.set(record.requestId, record)
-          return result
-        },
-        removePending: async (requestId) => {
-          const result = await recordDriver('ai', 'removePending', { requestId })
-          pendingApprovals.delete(requestId)
-          return result
-        },
-        listPending: async () => {
-          await recordDriver('ai', 'listPending', {})
-          return { ok: true, data: { pending: [...pendingApprovals.values()] } }
         },
         listChats: async () => {
           await recordDriver('ai', 'listChats', {})
@@ -258,7 +241,7 @@ export function createMockValleyApi(options: MockOptions = {}) {
         }
       }
   }
-  return { ...mock, api, accessControl, channelAccess, chatThreads, pendingApprovals,
+  return { ...mock, api, accessControl, channelAccess, chatThreads,
     emitAiStream: (event: AiStreamEvent) => aiStreamListeners.forEach((listener) => listener(event)),
     emitChannelMessage: (event: ChannelMessage) => channelMessageListeners.forEach((listener) => listener(event))
   }

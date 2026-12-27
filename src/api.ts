@@ -2,7 +2,7 @@ import type { SettingsDocument } from './backend/configuration/settings'
 import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
 import type { DriverResult } from '@valley/plugin-sdk/types'
 import type { ChannelsInfo, AiStreamEvent, ChannelMessage } from './types'
-import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardResult, AiModelsResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelAccessResult, ChannelsResult } from './apiTypes'
+import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardResult, AiModelsResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelAccessResult, ChannelsResult } from './apiTypes'
 export type ValleyPluginApi = HostApi & {
   assistant: AiDriver
   channels: ChannelDriver
@@ -55,10 +55,6 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         getConfig: () => driverCall('ai', 'getConfig', {}) as Promise<AiConfigResult>,
         writeRule: (name, content, expectedRevision) => driverCall('ai', 'writeRule', { name, content, expectedRevision }),
         getGuard: () => driverCall('ai', 'getGuard', {}) as Promise<AiGuardResult>,
-        appendGuardAudit: (entry) => driverCall('ai', 'appendGuardAudit', { entry }),
-        addPending: (record) => driverCall('ai', 'addPending', { record }),
-        removePending: (requestId) => driverCall('ai', 'removePending', { requestId }),
-        listPending: () => driverCall('ai', 'listPending', {}) as Promise<AiPendingResult>,
         listChats: (cursor) => driverCall('ai', 'listChats', cursor ? { cursor } : {}) as Promise<AiChatListResult>,
         readChat: (id) => driverCall('ai', 'readChat', { id }) as Promise<AiChatThreadResult>,
         saveChat: (thread) => driverCall('ai', 'saveChat', { thread }) as Promise<AiChatSaveResult>,

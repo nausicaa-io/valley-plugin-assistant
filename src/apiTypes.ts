@@ -1,6 +1,6 @@
 import type { DriverResult } from '@valley/plugin-sdk/types'
 import type { AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelAccessInfo, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
-import type { GuardPolicy, GuardOverrides, GuardAuditEntry, PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
+import type { GuardPolicy, GuardOverrides } from '@valley/plugin-sdk/guard/types'
 export interface AiProvidersResult extends DriverResult {
   data?: AiProvidersStatus
 }
@@ -24,11 +24,6 @@ export interface AiConfigResult extends DriverResult {
 /** `DriverResult` whose `data` carries the persisted Guard policy (`guards.json`). */
 export interface AiGuardResult extends DriverResult {
   data?: { guard: GuardPolicy }
-}
-
-/** `DriverResult` whose `data` carries the persisted pending channel approvals. */
-export interface AiPendingResult extends DriverResult {
-  data?: { pending: PendingApprovalRecord[] }
 }
 
 /** `DriverResult` whose `data` carries the started run's id. */
@@ -111,14 +106,6 @@ export interface AiDriver {
   writeRule(name: string, content: string, expectedRevision?: number): Promise<DriverResult>
   /** Read the Guard policy (`guards.json`) — the single permission rule set. */
   getGuard(): Promise<AiGuardResult>
-  /** Append one decision to the guard audit trail (best-effort; never throws). */
-  appendGuardAudit(entry: GuardAuditEntry): Promise<DriverResult>
-  /** Persist a pending channel approval to runtime (survives restart, C8). */
-  addPending(record: PendingApprovalRecord): Promise<DriverResult>
-  /** Forget a pending channel approval (resolved/expired/recovered). */
-  removePending(requestId: string): Promise<DriverResult>
-  /** Every persisted pending approval — recovered on launch to expire dead waits. */
-  listPending(): Promise<AiPendingResult>
   /** One page of saved conversation summaries; pass the returned `cursor` for the next page. */
   listChats(cursor?: string): Promise<AiChatListResult>
   /** Read one full conversation thread. */

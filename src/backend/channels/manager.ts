@@ -30,6 +30,7 @@ import { channelCapabilities } from './capabilities'
 import { DeliveryRejected } from './deliveryQueue'
 import { acceptsSender } from './senders'
 import { ChannelAccess } from './access'
+import { isApprovalPress } from './approvalRoute'
 import { parseQuestionCallback } from '../../questions'
 import type { ChannelDispatchAttachment } from './mediaProbe'
 
@@ -39,6 +40,8 @@ export interface ChannelRuntimeBinding {
   onAction?(channelId: string, action: PlanChannelAction, actor: ChannelActor): Promise<void>
   /** A press on an answer button (`q:<id>:<option>`): it answers only its question, never a plan or a guarded action. */
   onQuestionPress?(channelId: string, message: ChannelInboundMessage): Promise<void>
+  /** A press on a button of one of Valley's approvals (`apr:<id>:<answer>`); whether it counts is the host's decision. */
+  onApprovalPress?(channelId: string, message: ChannelInboundMessage): Promise<void>
 }
 
 /**
@@ -229,6 +232,11 @@ class ChannelManager {
     })
   }
 
+  /** Not stored, not queued and never part of a conversation. The connection goes on listening while the host decides. */
+  private approvalPress(id: string, message: ChannelInboundMessage): void {
+    void this.runtime?.onApprovalPress?.(id, message).catch(error => console.warn('[assistant] an approval press failed', error instanceof Error ? error.message : String(error)))
+  }
+
   async recoverInbound(): Promise<void> { await this.mediaQueue?.recover() }
   async inboundJobs(channelId?: string) {
     if (!this.runtime) return []
@@ -389,7 +397,7 @@ class ChannelManager {
       secrets,
       allowFrom,
       onRefused: async msg => { if (current()) await this.access.message(channel.id, msg, false) },
-      ...(this.mediaQueue ? { ingest: async (msg: ChannelInboundMessage) => { if (!current()) throw new Error('Channel session is no longer active'); if (await this.access.message(channel.id, msg, true)) return; await this.mediaQueue!.accept(channel.id, msg) } } : {}),
+      ...(this.mediaQueue ? { ingest: async (msg: ChannelInboundMessage) => { if (!current()) throw new Error('Channel session is no longer active'); if (isApprovalPress(msg)) return this.approvalPress(channel.id, msg); if (await this.access.message(channel.id, msg, true)) return; await this.mediaQueue!.accept(channel.id, msg) } } : {}),
       onLifecycle: async event => {
         if (!current()) throw new Error('Channel session is no longer active')
         if (this.runtime) await this.runtime.onLifecycle(channel.id, event)

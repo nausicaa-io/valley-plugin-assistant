@@ -38,7 +38,8 @@ export type MessageContent =
   | { type: 'attachment'; attachmentId?: string; path?: string; media?: ChannelMediaKind; caption?: string; metadata?: ChannelMediaMetadata; title?: string; performer?: string; uncompressed?: boolean }
   | { type: 'contact'; contact: ContactCard }
   | { type: 'location'; latitude: number; longitude: number; name?: string; address?: string; livePeriod?: number }
-  | { type: 'buttons'; text: string; choices: Array<{ label: string; value: string }>; header?: string }
+  /** `plain` (Telegram): the text is shown exactly as it is, without Markdown, markup or a link preview. */
+  | { type: 'buttons'; text: string; choices: Array<{ label: string; value: string }>; header?: string; format?: 'plain' }
   | { type: 'list'; text: string; button: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }>; header?: string }
   /** Telegram: acknowledges a button press (`answerCallbackQuery`), with an optional notice of at most 200 characters. */
   | { type: 'callback'; callbackId: string; text?: string }

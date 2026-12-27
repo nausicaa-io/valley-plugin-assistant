@@ -30,7 +30,6 @@ describe('renderer and backend unload ownership', () => {
         if (method === 'configuration.settings') return read()
         if (method === 'ai.getConfig') return (await backend.api.assistant.getConfig()).data
         if (method === 'ai.listChats') return (await backend.api.assistant.listChats()).data
-        if (method === 'ai.listPending') return (await backend.api.assistant.listPending()).data
         if (method === 'channels.list') return (await backend.api.channels.list()).data
         return originalCall(method, input)
       }) as typeof host.backend.call,
@@ -329,24 +328,6 @@ describe('renderer and backend unload ownership', () => {
     expect(next.store.getSnapshot().ready).toBe(true)
     expect(backend.chatThreads.get(id)?.messages.at(-1)?.content).toBe('Old moss answer')
   })
-
-  it('does not install a renderer guard when legacy recovered approvals cannot be cleared', async () => {
-    const backend = fixture()
-    await backend.api.assistant.addPending({ requestId: 'old', channelId: 'telegram', chatRef: 'forest', chatId: 'tg-telegram-forest', actionLabel: 'write', createdAt: 0, expiresAt: Date.now() + 1000 })
-    const original = backend.api.assistant.removePending
-    const clearing = vi.spyOn(backend.api.assistant, 'removePending').mockResolvedValue({ ok: false, error: 'Disk unavailable' })
-    const guard = vi.spyOn(backend.api.guard, 'registerRuntime')
-    const dispose = register(backend.api); disposers.push(dispose)
-    const store = getStore(backend.api)
-    await expect(store.whenReady).rejects.toThrow(en['assistant.guard.persistenceFailed'])
-    await expect(store.prepareUnload()).rejects.toThrow(en['assistant.guard.persistenceFailed'])
-    expect(guard).not.toHaveBeenCalled()
-    expect(store.getSnapshot().ready).toBe(false)
-    expect(backend.pendingApprovals.size).toBe(1)
-    clearing.mockImplementation(original)
-    await dispose()
-    expect(backend.pendingApprovals.size).toBe(0)
-  })
 })
 
 describe('store load while the backend is busy', () => {
@@ -366,8 +347,7 @@ describe('store load while the backend is busy', () => {
   it.each([
     ['the chat listing', 'listChats', BUSY],
     ['the chat listing', 'listChats', TIMEOUT],
-    ['the newest conversation', 'readChat', BUSY],
-    ['the pending approvals', 'listPending', BUSY]
+    ['the newest conversation', 'readChat', BUSY]
   ] as const)('retries the load when %s (%s) is refused after the configuration loaded and shows the chat list without a reload', async (_part, method, refusal) => {
     const backend = seeded()
     const refused = vi.spyOn(backend.api.assistant, method).mockResolvedValueOnce({ ok: false, error: refusal })

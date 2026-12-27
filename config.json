@@ -1165,6 +1165,7 @@
       ]
     },
     "credentials": true,
+    "approvals": true,
     "storage": {
       "realm": true,
       "metadata": [
@@ -1730,7 +1731,6 @@
       }
     },
     "state": [
-      "realm",
       "activePluginTab",
       "dateFormat",
       "timeFormat"

@@ -75,7 +75,7 @@ describe('backend channel interactions', () => {
     expect(channelFixture.dispatch).toHaveBeenCalledOnce()
     expect(channelFixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ conversationId: first.conversationId }), expect.objectContaining({ type: 'attachment', attachmentId: document.id }), { path: `/realm/${document.path}`, fileName: document.fileName, mime: 'application/pdf' }, api)
     expect(api.files.release).toHaveBeenCalledWith(['original-pdf'])
-    expect(api.agent.invoke).toHaveBeenCalledWith('scope', 'authorize.external', expect.objectContaining({ target: { kind: 'tool', id: 'channel.attachment_import', sideEffect: 'write' } }))
+    expect(api.agent.invoke).toHaveBeenCalledWith('scope', 'authorize.external', expect.objectContaining({ target: { kind: 'tool', id: 'channel.attachment_import', sideEffect: 'write' } }), { correlationId: expect.any(String), origin: { channel: 'telegram', sender: 'sender' } })
   })
 
   it.each(['private', 'supergroup', undefined] as const)('binds provider chat type %s to guarded Web App keyboard dispatch', async chatType => {

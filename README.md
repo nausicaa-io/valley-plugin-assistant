@@ -157,7 +157,6 @@ nausicaa.assistant/
 ├── state/import-2x.json           what was imported from Assistant 2.x: old and new chat ids, failures and a log
 ├── state/running/<chat id>        a marker per run still to recover (running, or turns waiting), so a start reads only those
 ├── state/instructions-last-valid/ one last valid copy per instruction note, used to compile again while a note is invalid
-├── state/pending-approvals.json   channel approvals still open
 ├── state/unclaimed/<id>/          an import whose chat is not known yet (channel downloads); it moves into the chat
 └── cache/                         may be deleted at any time and is rebuilt; named from the chat, removed with it:
     ├── fences.json                the code-block fences of the installed plugins, as the Assistant UI last read them
@@ -254,6 +253,17 @@ works once, for ten minutes, and ends after five wrong tries; a wrong code gets 
 allowed appear under **Tried to write**, with **Allow**: name, id and number of messages, never what they wrote, at most
 twenty, forgotten when the backend stops (`src/backend/channels/access.ts`, `pairing.ts`). Being on the list lets somebody
 chat, never approve: who may approve from a phone is set in Valley's Guards settings.
+
+## Approvals by Telegram
+
+When a turn that somebody started from Telegram needs a permission, and that person is on Valley's own **May approve**
+list, Valley hands the request to Assistant (`api.approvals`, permission `approvals`), which sends it into that chat as
+one message with **Allow once** and **Disallow** (27 Dec; `src/backend/channels/approvalRoute.ts`). Assistant only
+carries: Valley decides who may approve, what may leave the Mac and whether a press counts, and names what is shown only
+in Valley. The same request stays open in Valley's window; whichever answer comes first counts, and the buttons close.
+The text is sent whole and without markup, or not at all; then the chat says that the permission is given in Valley. So
+it does for WhatsApp, which gets no approvals. A press counts once, only from the message the request was sent in, and
+never reaches the conversation or a model; no written message and no tool answers a request or changes its message.
 
 ## Answer buttons
 

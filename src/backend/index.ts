@@ -39,7 +39,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   const workflow = createWorkflowAdapter(api)
   initBackend(api)
   const runtime = new AssistantRuntime(api)
-  channelManager.bindRuntime({ onInbound: (id, message) => runtime.inbound(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onQuestionPress: (id, message) => runtime.questionPress(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onLifecycle: async (id, event) => { if (event.type === 'receipt' && event.state) await runtime.channels.deliveries.providerReceipt(id, event.providerMessageId, event.state, event.error) }, onAction: async (_id, action, actor) => { if (action.kind === 'plan.approve') await runtime.approve(action.conversationId, action, `${actor.channelId}:${actor.chatRef}:${actor.senderId}`); else await runtime.refine(action) } })
+  channelManager.bindRuntime({ onInbound: (id, message) => runtime.inbound(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onQuestionPress: (id, message) => runtime.questionPress(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onApprovalPress: (id, message) => runtime.approvals.press(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }), onLifecycle: async (id, event) => { if (event.type === 'receipt' && event.state) await runtime.channels.deliveries.providerReceipt(id, event.providerMessageId, event.state, event.error) }, onAction: async (_id, action, actor) => { if (action.kind === 'plan.approve') await runtime.approve(action.conversationId, action, `${actor.channelId}:${actor.chatRef}:${actor.senderId}`); else await runtime.refine(action) } })
   const offAi = api.ai.onStream(event => relayAiStream(api, event))
   let active = true
   let disposal: Promise<void> | undefined
@@ -96,7 +96,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     return task
   }
   const offChannelKeepAlive = channelManager.onEnabledChange(count => { enabledChannels = count; syncKeepAlive() })
-  const startup = ready.then(() => { if (active && !holdChannels) return channelManager.ensureStarted(REALM_ROOT).then(() => channelManager.recoverInbound()) }, () => undefined).catch((error) => { if (active) api.rpc.emit('backendError', String(error)) })
+  const startup = ready.then(() => { if (active && !holdChannels) return channelManager.ensureStarted(REALM_ROOT).then(() => { if (active) void runtime.approvals.start().catch(error => console.warn('[assistant] approvals stay in Valley', error instanceof Error ? error.message : String(error))); return channelManager.recoverInbound() }) }, () => undefined).catch((error) => { if (active) api.rpc.emit('backendError', String(error)) })
   // Channel logs keep only the latest line of each record and seven days of receipts; a failed pass is repeated at the next start.
   const compaction = ready.then(async () => { const store = channelStore(); for (const channelId of await store.channels()) if (active) await store.compact(channelId) }, () => undefined).catch(error => console.warn('[assistant] channel log compaction stopped', error instanceof Error ? error.message : String(error)))
   const sessionInput = z.object({ conversationId: z.string().min(1).max(256) })

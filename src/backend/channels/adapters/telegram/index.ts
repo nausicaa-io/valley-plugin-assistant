@@ -21,7 +21,7 @@ export async function dispatchTelegram(token: string, destination: MessageDestin
   if (content.type === 'text') { method = 'sendMessage'; body = { ...base, text: content.text, ...(content.format === 'telegramHtml' ? { parse_mode: 'HTML' } : {}) } }
   else if (content.type === 'buttons') {
     if (content.choices.some(choice => new TextEncoder().encode(choice.value).length > 64)) throw new DeliveryRejected('Telegram callback values are limited to 64 bytes')
-    method = 'sendMessage'; body = { ...base, text: formatInline(content.text, 'telegram'), parse_mode: 'HTML', reply_markup: { inline_keyboard: content.choices.map(choice => [{ text: choice.label, callback_data: choice.value }]) } }
+    method = 'sendMessage'; body = { ...base, ...(content.format === 'plain' ? { text: content.text, link_preview_options: { is_disabled: true } } : { text: formatInline(content.text, 'telegram'), parse_mode: 'HTML' }), reply_markup: { inline_keyboard: content.choices.map(choice => [{ text: choice.label, callback_data: choice.value }]) } }
   } else if (content.type === 'callback') { method = 'answerCallbackQuery'; body = { callback_query_id: content.callbackId, ...(content.text ? { text: content.text } : {}) } }
   else if (content.type === 'markup') { method = 'editMessageReplyMarkup'; body = { chat_id: destination.chatRef, message_id: Number(content.messageId), reply_markup: { inline_keyboard: content.choices.map(choice => [{ text: choice.label, callback_data: choice.value }]) } } }
   else if (content.type === 'keyboard') {

@@ -7,6 +7,7 @@ import type { ChannelMediaMetadata } from '../../contracts/channel'
 import { formatTextParts } from './formatting'
 import { acceptsSender } from './senders'
 import { parseQuestionCallback } from '../../questions'
+import { isApprovalPress } from './approvalRoute'
 
 /**
  * Telegram Bot API adapter — long-polls `getUpdates` (offset loop) and replies
@@ -273,7 +274,7 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
         for (const m of messages) {
           if (!active()) break
           if (!acceptsSender(m, current.allowFrom)) { await current.onRefused?.(m); continue }
-          if (current.ingest) { if (m.callbackQueryId && parseQuestionCallback(m.data)) answeredLater.add(m.callbackQueryId); await current.ingest(m); continue }
+          if (current.ingest) { if (m.callbackQueryId && (parseQuestionCallback(m.data) || isApprovalPress(m))) answeredLater.add(m.callbackQueryId); await current.ingest(m); continue }
           // Download any attachment(s) and persist into the realm before dispatch,
           // so the agent turn carries realm paths, not raw bytes.
           const attachments: InboundAttachmentRef[] = []

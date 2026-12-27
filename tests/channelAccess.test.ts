@@ -169,6 +169,19 @@ describe('access to a running connection', () => {
     expect(channelManager.access.info(id)).toEqual({ pairing: null, refused: [] })
   })
 
+  it('hands a press on an approval button on at once, never into a conversation or the queue, and none of a refused sender', async () => {
+    const inbound = vi.fn(async () => {}), pressed = vi.fn<(id: string, message: ChannelInboundMessage) => Promise<void>>(() => new Promise(() => {}))
+    channelManager.bindRuntime({ onInbound: inbound, onLifecycle: async () => {}, onApprovalPress: pressed })
+    const id = await start(), data = `apr:${crypto.randomUUID()}:allow`
+    // The host may take its time: the connection does not wait for it.
+    await context!.ingest!(message('', { data, callbackMessageId: '9', callbackQueryId: 'q' }))
+    expect(pressed).toHaveBeenCalledWith(id, expect.objectContaining({ data, senderId: '4242', chatRef: '4242' }))
+    await context!.onRefused!(message('', { data, senderId: '5150', chatRef: '-1001', chatType: 'supergroup', callbackMessageId: '9', callbackQueryId: 'q' }))
+    expect(pressed).toHaveBeenCalledOnce()
+    expect(inbound).not.toHaveBeenCalled()
+    expect(await channelManager.inboundJobs(id)).toEqual([])
+  })
+
   it('lists the commands of the connection in the phone\'s menu, before the ones of every chat', async () => {
     const id = await start()
     await vi.waitFor(() => expect(menus).toHaveLength(1))

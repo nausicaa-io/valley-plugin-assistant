@@ -5,19 +5,18 @@ import { transportValue } from './backend/transport'
 import { admitTurn } from './backend/engine/responsiveness'
 import type { ValleyPluginApi } from './api'
 import type { AiChatSummary, AiChatThread, AiProviderId, AssistantConfig, InboundAttachment } from './types'
-import type { GuardAuditEntry, GuardDangerousMode } from '@valley/plugin-sdk/guard/types'
+import type { GuardDangerousMode } from '@valley/plugin-sdk/guard/types'
 import { valleyCancellationOf } from '@valley/plugin-sdk/valleyCancellation'
 import { parseModelValue, supportedEfforts } from './models'
 import type { RouteResult } from './router'
 import { api as runtimeApi, initRuntime } from './runtime'
-import { createApprovalOwner } from './approvalOwner'
 import { createUiText } from './localization'
 
 /**
  * The assistant's runtime engine lives in the host's owner-scoped session
  * runtime. It owns chat threads, the
- * streaming state machine and the remote-channel bridge; approvals are asked and
- * answered in Valley's window. Runs are serialized **per chat** (not globally): a
+ * streaming state machine and the remote-channel bridge; approvals are Valley's
+ * own and never pass through here. Runs are serialized **per chat** (not globally): a
  * turn parked on an approval never freezes other chats or the in-app composer (C8).
  * Views subscribe via `useSyncExternalStore`.
  */
@@ -132,7 +131,6 @@ class AssistantStore {
   private initializationRetryable = false
   private threadsRetries = 0
   private threadsRetry: ReturnType<typeof setTimeout> | undefined
-  private approvals: ReturnType<typeof createApprovalOwner>
   private disposal: Promise<void> | undefined
   private chatHistory: string[] = []
   private chatHistoryIndex = -1
@@ -148,9 +146,6 @@ class AssistantStore {
 
   constructor(api: ValleyPluginApi) {
     this.api = api
-    this.approvals = createApprovalOwner(api, {
-      active: () => this.state.ready && !this.preparing && !this.disposed, audit: (entry) => this.audit(entry)
-    })
     this.snap = this.build()
     this.offProjects = api.backend.on('projects.changed', value => {
       const event = value as { method: string; id?: string }
@@ -380,7 +375,6 @@ class AssistantStore {
     this.preparing = true
     clearTimeout(this.initializationRetry)
     this.initializationRetry = undefined
-    this.approvals.pause()
     this.notify()
     const retry = [...this.dirtyThreads.values()].filter((thread) => this.failedThreads.has(thread.id))
     try {
@@ -390,7 +384,6 @@ class AssistantStore {
       for (const thread of retry) {
         if (this.dirtyThreads.get(thread.id) === thread) await this.saveThread(thread)
       }
-      await this.approvals.drain()
       if (this.dirtyThreads.size) throw new Error(this.state.error || 'Assistant chat save failed')
     } catch (error) {
       this.resumeAfterUnloadCancellation()
@@ -401,7 +394,6 @@ class AssistantStore {
   resumeAfterUnloadCancellation(): void {
     if (!this.preparing || this.disposed) return
     this.preparing = false
-    this.approvals.resume()
     this.notify()
     if (!this.configurationLoaded && !this.initializationPending && !this.initializationError) this.whenReady = this.initialize()
     else this.scheduleInitializationRetry()
@@ -421,8 +413,6 @@ class AssistantStore {
       else this.newChat(undefined, false)
       if (this.state.active) this.pushChatHistory(this.state.active.id)
     }
-    if (this.disposed) return
-    await this.approvals.recover()
     if (this.disposed) return
     this.state.ready = true
     this.notify()
@@ -664,10 +654,6 @@ class AssistantStore {
     }
   }
 
-  private audit(entry: GuardAuditEntry): void {
-    void this.api.assistant.appendGuardAudit(entry).catch(() => {})
-  }
-
   stop(id = this.state.active?.id): void {
     if (id) for (const admission of this.admissions.get(id) ?? []) admission.abort()
     if (id && this.sessions.has(id)) { void this.api.backend.call('session.stop', { conversationId: id }); return }
@@ -789,7 +775,6 @@ class AssistantStore {
     this.initializationRetry = undefined
     clearTimeout(this.threadsRetry)
     this.threadsRetry = undefined
-    this.approvals.pause()
     this.offSessions?.(); this.offSessions = null
     for (const off of this.offBackendErrors) off()
     this.offBackendErrors = []
@@ -799,10 +784,8 @@ class AssistantStore {
     this.offChannel = null
     this.offConfiguration?.(); this.offConfiguration = null
     this.listeners.clear()
-    const approvals = this.approvals.dispose()
-    return this.disposal = Promise.allSettled([this.whenReady, approvals]).then(async () => {
+    return this.disposal = Promise.allSettled([this.whenReady]).then(async () => {
       while (this.pendingWork.size || this.pendingSaves.size) await Promise.allSettled([...this.pendingWork, ...this.pendingSaves])
-      await approvals
     })
   }
 }

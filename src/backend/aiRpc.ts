@@ -1,11 +1,9 @@
-import { listConnections, readGuardPolicy, appendGuardAudit } from './exports'
+import { listConnections, readGuardPolicy } from './exports'
 import { z } from 'zod'
 import { startRun, cancelRun } from './exports'
 import { readCommandsSnapshot } from './store'
 import { clearChat, deleteChat, deletePersonality, listChatPage, listPersonalities, readChat, readConfig, readPersonality, renameChat, saveChat, saveCommands, savePersonality, setChatPinned, writeRule } from './exports'
-import { addPending, listPending, removePending } from './exports'
 import { backendApi } from './runtime'
-import type { GuardAuditEntry } from '@valley/plugin-sdk/guard/types'
 import { defineDriver, defineDriverMethod } from './contract'
 
 /** Cache TTLs — model lists rarely change; balances move with spend; completions are deterministic. */
@@ -49,21 +47,6 @@ const aiMessage = z.object({
 
 /** A connection id is a file-safe slug — it keys a secret and a cache entry. */
 const connectionId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
-
-const guardAuditEntry: z.ZodType<GuardAuditEntry> = z.object({
-  ts: z.number(),
-  caller: z.enum(['palette', 'hotkey', 'agent', 'channel', 'plugin']),
-  decision: z.enum(['allow', 'confirm', 'deny', 'bypass', 'expired', 'skipped']),
-  source: z.enum(['hard-block', 'global-guard', 'profile', 'channel', 'chat', 'dangerous-mode', 'caller']),
-  reason: z.string(),
-  targetKind: z.enum(['tool', 'command', 'file']),
-  targetId: z.string().optional(),
-  path: z.string().optional(),
-  fileOperation: z.enum(['list', 'search', 'open', 'read', 'create', 'write', 'delete']).optional(),
-  pluginId: z.string().optional(),
-  channelId: z.string().optional(),
-  chatId: z.string().optional()
-})
 
 const chatRequest = z.object({
   requestId: z.string().min(1),
@@ -183,32 +166,6 @@ export const aiDriver = defineDriver({
   // onto defaults, hard-blocks are always re-seeded), so the renderer can never
   // persist a malformed or weakened policy.
   getGuard: defineDriverMethod(z.object({}).optional(), async (root) => ({ guard: await readGuardPolicy(root) })),
-  appendGuardAudit: defineDriverMethod(z.object({ entry: guardAuditEntry }), async (root, payload) => {
-      await appendGuardAudit(root, payload.entry)
-      return { ok: true }
-    }),
-  // Pending channel approvals (C8) — persisted in the plugin's data folder so a
-  // Telegram button tapped after a restart is recognized (and the runtime trail is
-  // legible). The live promise/resolver stays renderer-side; only this record is on disk.
-  addPending: defineDriverMethod(z.object({
-      record: z.object({
-        requestId: z.string().min(1),
-        channelId: z.string().optional(),
-        chatRef: z.string().optional(),
-        chatId: z.string(),
-        actionLabel: z.string(),
-        createdAt: z.number(),
-        expiresAt: z.number()
-      })
-    }), async (root, payload) => {
-      await addPending(root, payload.record)
-      return { ok: true }
-    }),
-  removePending: defineDriverMethod(z.object({ requestId: z.string().min(1) }), async (root, payload) => {
-      await removePending(root, payload.requestId)
-      return { ok: true }
-    }),
-  listPending: defineDriverMethod(z.object({}).optional(), async (root) => ({ pending: await listPending(root) })),
   listChats: defineDriverMethod(z.object({ limit: z.number().int().min(1).max(500).optional(), cursor: z.string().min(1).max(1024).optional() }).optional(), (root, payload) => listChatPage(root, payload ?? {})),
   readChat: defineDriverMethod(z.object({ id: z.string() }), async (root, payload) => ({ thread: await readChat(root, payload.id) })),
   saveChat: defineDriverMethod(z.object({ thread: chatThread }), (root, payload) => saveChat(root, payload.thread)),
