@@ -742,9 +742,9 @@ class AssistantStore {
 
   /**
    * Speak into a Telegram or WhatsApp conversation **as the bot** — no model call.
-   * The text goes out over the channel first, and only a delivered message is
-   * appended here, so a failed send never leaves a phantom line the remote side
-   * never saw; it rejects, and the composer keeps the text. It lands as an
+   * The text goes out over the channel first. One the channel refused rejects, and
+   * the composer keeps the text; one that waits or may not have arrived stands in
+   * the chat with that state and its "Send again". It lands as an
    * `assistant` message because that is what the bot said: it renders on the
    * bot's side and stays in the model's context for the next turn. The same text
    * tried again keeps its identity, so a message that did arrive is never sent twice.

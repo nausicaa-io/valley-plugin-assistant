@@ -149,10 +149,10 @@ export class AssistantRuntime {
   }
   async restore() {
     await this.channels.deliveries.recover(); await this.replies.recover(); await this.coordinator.restore()
-    // A manual reply that was accepted by the provider but not yet added to its conversation when the app stopped.
+    // A manual reply that was sent, or waits to be, but was not yet added to its conversation when the app stopped.
     const channels = channelStore()
     for (const channelId of await channels.channels()) for (const delivery of await channels.all<OutboundDelivery>(channelId, 'delivery')) {
-      if (!delivery.id.startsWith('manual:') || !['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state) || delivery.content.type !== 'text') continue
+      if (!delivery.id.startsWith('manual:') || delivery.state === 'FAILED' || delivery.content.type !== 'text') continue
       const id = delivery.destination.conversationId
       if (!await this.store.exists(id) || (await this.store.log(id)).messages.some(message => message.channelDeliveryId === delivery.id)) continue
       const thread = await readChat(REALM_ROOT, id)
@@ -168,7 +168,7 @@ export class AssistantRuntime {
     }, api)
   }
   /**
-   * Adds a delivered manual reply to its conversation. A turn that started while it was on its way holds the conversation:
+   * Adds a manual reply to its conversation. A turn that started while it was on its way holds the conversation:
    * the reply is added once that turn settled, and after a restart by `restore()`. It is never sent again for it.
    */
   private async keepManualReply(conversationId: string, id: string, text: string, api: PluginBackendOperationContext['api']): Promise<void> {
@@ -183,9 +183,9 @@ export class AssistantRuntime {
     }
   }
   /**
-   * Sends the person's text into the channel chat as the bot. Rejects only when the message is not known to have arrived;
-   * the same `id` again never sends a second one: a delivered message is only confirmed, one with an unknown outcome is
-   * refused, and with `again` one the channel certainly did not take is tried once more.
+   * Sends the person's text into the channel chat as the bot. Rejects only when the channel refused it; one that waits, or
+   * that may not have arrived, stands in the conversation with that state. The same `id` again never sends a second one,
+   * and with `again` one the channel certainly did not take is tried once more.
    */
   async sendAsChannel(input: { id: string; conversationId: string; text: string; again?: boolean }, api: PluginBackendOperationContext['api'] = this.api) {
     const channels = new ChannelBus(channelStore(api), async () => { throw new Error('Local delivery uses the conversation transcript') }, api)
@@ -195,8 +195,7 @@ export class AssistantRuntime {
     if (!['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state)) throw new Error('Wait for the current turn before sending a manual reply')
     const id = `manual:${thread.id}:${input.id}`
     const delivery = await channels.send({ id, conversationId: thread.id, destination: { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType }, content: { type: 'text', text: input.text } }, input.again)
-    if (delivery.state === 'UNKNOWN' || delivery.state === 'DISPATCHING') throw new Error(t('assistant.channel.sendUnknown', { error: delivery.error ?? delivery.state.toLowerCase() }))
-    if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state)) throw new Error(delivery.error ?? `Message is ${delivery.state.toLowerCase()}`)
+    if (delivery.state === 'FAILED') throw new Error(delivery.error ?? 'Message was refused')
     await this.keepManualReply(thread.id, id, input.text, api)
     return this.coordinator.snapshot(thread.id)!
   }

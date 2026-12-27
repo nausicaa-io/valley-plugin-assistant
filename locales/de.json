@@ -1095,7 +1095,6 @@
   "assistant.plan.reviewInValley": "Dieser Plan wird in Valley geprüft.",
   "assistant.channel.waitsInValley": "Dafür braucht es eine Erlaubnis, die in Valley erteilt wird, nicht hier. Die Anfrage wartet, bis sie dort beantwortet ist.",
   "assistant.channel.notSent": "Es wurde nichts gesendet. Versuche es gleich noch einmal.",
-  "assistant.channel.sendUnknown": "Es ist nicht bekannt, ob diese Nachricht angekommen ist ({{error}}). Sieh im Chat auf dem Telefon nach. Valley sendet denselben Text nicht noch einmal; ändere ihn, wenn du ihn erneut senden willst.",
   "assistant.channel.connectionGone": "Diese Nachricht wurde nicht ausgeführt: Ihre Verbindung wurde entfernt.",
   "assistant.channel.senderGone": "Diese Nachricht wurde nicht ausgeführt: Ihr Absender ist für diese Verbindung nicht mehr zugelassen.",
   "assistant.question.notYours": "Diese Frage gilt jemand anderem.",

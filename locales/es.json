@@ -1095,7 +1095,6 @@
   "assistant.plan.reviewInValley": "Este plan se revisa en Valley.",
   "assistant.channel.waitsInValley": "Esto necesita un permiso que se da en Valley, no aquí. La solicitud espera hasta que se responda allí.",
   "assistant.channel.notSent": "No se envió nada. Inténtalo de nuevo en un momento.",
-  "assistant.channel.sendUnknown": "No se sabe si este mensaje llegó ({{error}}). Comprueba el chat en el teléfono. Valley no volverá a enviar el mismo texto; cámbialo si quieres enviarlo otra vez.",
   "assistant.channel.connectionGone": "Este mensaje no se ejecutó: su conexión se ha eliminado.",
   "assistant.channel.senderGone": "Este mensaje no se ejecutó: su remitente ya no está permitido en esta conexión.",
   "assistant.question.notYours": "Esta pregunta es para otra persona.",
