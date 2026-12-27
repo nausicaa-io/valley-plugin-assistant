@@ -213,6 +213,18 @@ describe('access to a running connection', () => {
     expect(changed).not.toHaveBeenCalled()
   })
 
+  it('takes no part of an album as a press on an approval, and a code in its captions once', async () => {
+    const dispatch = vi.spyOn(channelManager, 'dispatch').mockResolvedValue(['1']), pressed = vi.fn(async () => {})
+    channelManager.bindRuntime({ onInbound: async () => {}, onLifecycle: async () => {}, onApprovalPress: pressed })
+    const id = await start(), { pairing: { code } } = await channelsDriver.pair.run(root, { channelId: id }) as { pairing: { code: string } }
+    const part = (text: string, patch: Partial<ChannelInboundMessage> = {}) => message(text, { albumId: 'album', media: [{ provider: 'telegram', mediaId: 'fern', kind: 'image', fileName: 'fern.jpg', mime: 'image/jpeg', metadata: { media: 'image' } }], ...patch })
+    for (const senderId of ['4242', '5150']) await context!.onRefused!(part(`/pair ${code}`, { senderId, chatRef: senderId }))
+    expect((await configuration())[id].allowFrom).toEqual(['4242'])
+    expect(dispatch).toHaveBeenCalledOnce()
+    for (const text of [`apr:${crypto.randomUUID()}:allow`, 'Allow once']) await context!.ingest(part(text))
+    expect(pressed).not.toHaveBeenCalled()
+  })
+
   it('lists the commands of the connection in the phone\'s menu, before the ones of every chat', async () => {
     const id = await start()
     await vi.waitFor(() => expect(menus).toHaveLength(1))
