@@ -366,6 +366,19 @@ describe('a turn that asks for an approval', () => {
     expect(test.sent('buttons')).toEqual([])
   })
 
+  it('says nothing of the kind when it was answered in Valley before the chat was told', async () => {
+    const test = await conversation(), carries = vi.spyOn(test.runtime.approvals, 'carries')
+    let allow = () => {}
+    allow = act(test, () => setTimeout(() => allow(), 50))
+    const run = channelFixture.infer.getMockImplementation()!
+    // The turn goes on with other work while the route still waits for the host.
+    channelFixture.infer.mockImplementation(async (input: unknown, context: unknown, hooks: RuntimeHooks) => { await run(input, context, { ...hooks, event: () => {} }); await carries.mock.results[0].value; await new Promise(resolve => setTimeout(resolve, 50)); hooks.event({ type: 'message', message: { id: 'final', role: 'assistant', content: 'Written.' } }) })
+    await test.runtime.inbound('telegram', inbound('Write it down', 'write'))
+    await vi.waitFor(() => expect(test.sent('text').some(content => content.text.includes('Written.'))).toBe(true), { timeout: 4_800 })
+    expect(await carries.mock.results[0].value).toBe(false)
+    expect(test.sent('text').some(content => content.text.startsWith(waits))).toBe(false)
+  })
+
   it('names nobody for what was typed in Valley, also right after somebody wrote from the phone', async () => {
     const test = await conversation()
     act(test, () => {})

@@ -675,15 +675,16 @@ export class AssistantRuntime {
     let repeatingCall = false
     const budget = callBudget()
     let actionTarget: { kind: 'REALM' | 'EXTERNAL'; path: string } | undefined
-    let offScope = () => {}
+    let offScope = () => {}, scopeStates = 0
     try {
     controls.signal.throwIfAborted()
     const registry = new ToolRegistry(), executor = new ToolExecutor(registry, store)
     offScope = api.agent.onState(event => {
       if (event.scopeId !== scopeId) return
       if (event.state === 'awaiting-approval') executor.pause(); else executor.resume()
-      // Not part of the turn's own steps: a slow or failed message must not delay the permission or its answer.
-      if (event.state === 'awaiting-approval') void (origin?.channel === 'telegram' ? this.approvals.carries(thread.id) : Promise.resolve(false)).then(carried => carried ? undefined : presence?.waiting(t('assistant.channel.waitsInValley'))).catch(() => undefined)
+      // Not part of the turn's own steps: a slow or failed message must not delay the permission or its answer. One that was answered meanwhile is not announced.
+      const asked = ++scopeStates
+      if (event.state === 'awaiting-approval') void (origin?.channel === 'telegram' ? this.approvals.carries(thread.id) : Promise.resolve(false)).then(carried => carried || asked !== scopeStates ? undefined : presence?.waiting(t('assistant.channel.waitsInValley'))).catch(() => undefined)
       events = events.then(async () => {
         if (event.target) actionTarget = event.target
         if (event.state === 'awaiting-approval') { progress.stage('awaiting permission', 0); await controls.state('AWAITING_APPROVAL') }
