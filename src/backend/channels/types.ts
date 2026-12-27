@@ -118,6 +118,8 @@ export interface MessagingChannel {
   lastError?: string
   /** Begin the inbound loop (long-poll / socket). Idempotent if already running. */
   start(ctx: MessagingChannelContext): void
+  /** What sending a message showed about the connection, for a provider that calls Valley and is never asked: it worked, or this error. */
+  sent?(error?: unknown): void
   /** Stop the loop. */
   stop(): void | Promise<void>
   /**

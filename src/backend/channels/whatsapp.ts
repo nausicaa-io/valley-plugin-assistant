@@ -13,6 +13,7 @@ import type {
   MessagingChannelContext
 } from './types'
 import { acceptsSender } from './senders'
+import { AccessRefused, neverLeft } from './outcome'
 
 const GRAPH = 'https://graph.facebook.com'
 export const DEFAULT_WHATSAPP_GRAPH_VERSION = 'v25.0'
@@ -201,10 +202,20 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
     ctx?.onError(message)
   }
 
+  let called = false
+  /** Why nothing goes out. The next call of Meta proves that the network is back, but not that Meta takes the token again. */
+  let blocked: 'network' | 'token' | undefined
+
   /** Meta got through to this Mac: with its check of the address, before anybody wrote, or with a signed event. */
   function reached(context: MessagingChannelContext): void {
-    const changed = !channel.connected || Boolean(channel.lastError)
-    channel.connected = true
+    called = true
+    if (blocked === 'token') return
+    blocked = undefined
+    settle(context)
+  }
+  function settle(context: MessagingChannelContext): void {
+    const changed = channel.connected !== called || Boolean(channel.lastError)
+    channel.connected = called
     channel.lastError = undefined
     if (changed) context.onConnectionChange?.()
   }
@@ -277,10 +288,21 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
       if (running) return
       running = true
       channel.running = true
-      channel.connected = false
-      channel.lastError = undefined
+      channel.connected = called = false
+      channel.lastError = blocked = undefined
       const version = generation + 1
       void track(startServer(next).catch(error => { if (version !== generation) return; running = false; channel.running = false; reportError(error instanceof Error ? error.message : String(error)) }))
+    },
+    sent(error): void {
+      if (!running || !ctx) return
+      if (error === undefined) {
+        if (blocked) { blocked = undefined; settle(ctx) }
+        return
+      }
+      const reason = error instanceof AccessRefused ? 'token' : neverLeft(error) ? 'network' : undefined
+      if (!reason || reason === blocked) return
+      blocked = reason
+      reportError(error instanceof Error ? error.message : String(error))
     },
     async stop(): Promise<void> {
       running = false

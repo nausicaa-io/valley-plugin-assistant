@@ -607,7 +607,10 @@ class ChannelManager {
     const token = await this.credential('/realm', channelId, undefined, api)
     if (!token) throw new DeliveryRejected('The channel has no configured credential')
     if (cfg.type === 'telegram') return dispatchTelegram(token, destination, content, attachment, api)
-    if (cfg.type === 'whatsapp') return dispatchWhatsApp(token, this.runtimeConfig(cfg), destination, content, attachment, api)
+    if (cfg.type === 'whatsapp') {
+      const channel = this.instances.get(channelId)
+      return dispatchWhatsApp(token, this.runtimeConfig(cfg), destination, content, attachment, api).then(ids => { channel?.sent?.(); return ids }, error => { channel?.sent?.(error); throw error })
+    }
     throw new DeliveryRejected('Unsupported channel')
   }
 
