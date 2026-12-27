@@ -316,7 +316,7 @@ describe('the adapters', () => {
     channel.start({ token: 'TOKEN', allowFrom: ['-1001', '1087968824', '136817688', '4242'], ingest, onError: vi.fn() })
     await vi.waitFor(() => expect(polls).toBe(2))
     expect(ingest.mock.calls).toMatchObject([[{ data, senderId: '4242' }]])
-    expect(acknowledged).toEqual(['query-1', 'query-2'])
+    expect(acknowledged).toEqual([])
     void channel.stop()
   })
 

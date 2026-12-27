@@ -37,8 +37,8 @@ describe('the sender gate', () => {
     await vi.waitFor(() => expect(fetchMock.mock.calls.filter(call => String(call[0]).includes('/getUpdates'))).toHaveLength(2))
     expect(ingest.mock.calls.map(call => [call[0].chatRef, call[0].senderId, call[0].text || call[0].data])).toEqual([['4242', '4242', 'hello'], ['-1001', '4242', 'water the beds'], ['4242', '4242', 'q:0f8fad5bd9cb:1'], ['4242', '4242', 'choice:abc']])
     const acknowledged = fetchMock.mock.calls.filter(call => String(call[0]).includes('answerCallbackQuery')).map(call => JSON.parse(String((call[1] as RequestInit).body)).callback_query_id)
-    // The accepted answer press waits for the conversation ("Already answered" or nothing); every other press is acknowledged here.
-    expect(acknowledged).toEqual(['cb-stranger', 'cb-picker'])
+    // The accepted answer press waits for the conversation ("Already answered" or nothing), every other accepted one is acknowledged here, and a stranger's never.
+    expect(acknowledged).toEqual(['cb-picker'])
     // The parked long poll never settles in this fixture, so the loop is not awaited.
     void channel.stop()
   })

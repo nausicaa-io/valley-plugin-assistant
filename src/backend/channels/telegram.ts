@@ -13,7 +13,7 @@ import { isApprovalPress } from './approvalRoute'
  * The bot token is created by the user with @BotFather and
  * stored encrypted; only messages `acceptsSender` lets through are accepted (a listed chat, and in a group a listed sender). Presses
  * on inline-keyboard buttons come as `callback_query` updates, parsed into
- * `data`-carrying messages and acked so Telegram clears the button spinner. Pure
+ * `data`-carrying messages, those of accepted senders acked so Telegram clears the button spinner. Pure
  * helpers (`parseUpdates`, `isAllowed`) are exported for unit testing.
  */
 const API = 'https://api.telegram.org'
@@ -155,19 +155,17 @@ function quoteOf(message: TgMessage, bot?: TelegramBot): ChannelInboundMessage['
 /**
  * Parse a getUpdates response into inbound messages + the next polling offset.
  * Both plain text messages and button taps (`callback_query`) become inbound
- * messages — a tap carries its `data` and empty `text`; `callbackIds` lists the
- * callback ids to ack so Telegram stops the button's loading state.
+ * messages — a tap carries its `data`, empty `text` and the callback id to ack
+ * so Telegram stops the button's loading state.
  */
 export function parseUpdates(json: unknown, bot?: TelegramBot): {
   messages: ParsedMessage[]
   nextOffset: number | null
-  callbackIds: string[]
   lifecycle: ChannelLifecycleEvent[]
 } {
   const result = (json as { ok?: boolean; result?: TgUpdate[] }) ?? {}
   const updates = Array.isArray(result.result) ? result.result : []
   const messages: ParsedMessage[] = []
-  const callbackIds: string[] = []
   const lifecycle: ChannelLifecycleEvent[] = []
   let maxId = -Infinity
   for (const u of updates) {
@@ -218,10 +216,9 @@ export function parseUpdates(json: unknown, bot?: TelegramBot): {
         data: cb.data,
         callbackQueryId: cb.id, callbackMessageId: cb.message?.message_id !== undefined ? String(cb.message.message_id) : undefined
       })
-      if (cb.id) callbackIds.push(cb.id)
     }
   }
-  return { messages, nextOffset: Number.isFinite(maxId) ? maxId + 1 : null, callbackIds, lifecycle }
+  return { messages, nextOffset: Number.isFinite(maxId) ? maxId + 1 : null, lifecycle }
 }
 
 /** Allow-list check. An empty list rejects everything (the safe default). */
@@ -291,10 +288,10 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
           await backoffSleep()
           continue
         }
-        const { messages, nextOffset, callbackIds, lifecycle } = parseUpdates(await res.json(), bot)
+        const { messages, nextOffset, lifecycle } = parseUpdates(await res.json(), bot)
         if (!active()) break
-        // An answer button's press is acknowledged by the conversation once it knows whether it answered ("Already answered").
-        const answeredLater = new Set<string>()
+        // Only a listed person's press is acknowledged: a request for each press of a stranger would let anybody slow this loop down.
+        const pressed: string[] = []
         for (const m of [...messages, ...lifecycle].sort((a, b) => Number(a.providerEventId) - Number(b.providerEventId))) {
           if (!active()) break
           if ('type' in m) {
@@ -303,10 +300,11 @@ export function createTelegramChannel(id = 'telegram', name = 'Telegram'): Messa
             continue
           }
           if (!acceptsSender(m, current.allowFrom)) { await current.onRefused?.(m); continue }
-          if (m.callbackQueryId && (parseQuestionCallback(m.data) || isApprovalPress(m))) answeredLater.add(m.callbackQueryId)
+          // An answer button's press is acknowledged by the conversation once it knows whether it answered ("Already answered").
+          if (m.callbackQueryId && !parseQuestionCallback(m.data) && !isApprovalPress(m)) pressed.push(m.callbackQueryId)
           await current.ingest(m)
         }
-        for (const id of callbackIds) { if (!active()) break; if (!answeredLater.has(id)) await answerCallbackQuery(current.token, id) }
+        for (const id of pressed) { if (!active()) break; await answerCallbackQuery(current.token, id) }
         // A loop that was ended in the middle has not taken every message of this answer.
         if (!active()) break
         if (nextOffset != null) {

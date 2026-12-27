@@ -35,7 +35,7 @@ describe('telegram adapter (pure)', () => {
   })
 
   it('parseUpdates turns a callback_query (button tap) into a data-carrying message + ack id', () => {
-    const { messages, callbackIds, nextOffset } = parseUpdates({
+    const { messages, nextOffset } = parseUpdates({
       ok: true,
       result: [
         {
@@ -45,7 +45,6 @@ describe('telegram adapter (pure)', () => {
       ]
     })
     expect(messages).toMatchObject([{ providerEventId: '20', callbackQueryId: 'cb1', chatRef: '123', chatId: '123', from: 'fern', text: '', data: 'yes' }])
-    expect(callbackIds).toEqual(['cb1'])
     expect(nextOffset).toBe(21)
   })
 })

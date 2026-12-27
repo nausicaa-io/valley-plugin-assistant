@@ -61,12 +61,12 @@ const sent = { json: { ok: true, result: { message_id: 900 } } }
 const press = (update_id: number, from: number, data = 'choice:fern') => ({ update_id, callback_query: { id: `query-${update_id}`, data, from: { id: from }, message: { message_id: 9, chat: { id: -1001, type: 'supergroup' } } } })
 
 describe('no answer of Telegram stays open', () => {
-  it.each([['a stranger', 5150], ['a listed person', 4242]])('after 40 presses of a button by %s an answer still goes out', async (_who, from) => {
+  it.each([['a stranger, which cost no request', 5150, 0], ['a listed person', 4242, 40]])('after 40 presses of a button by %s an answer still goes out', async (_who, from, acknowledged) => {
     let polls = 0
     const line = host(url => url.includes('/getUpdates') ? ++polls > 1 ? never : { json: { ok: true, result: Array.from({ length: 40 }, (_, index) => press(index + 1, from)) } } : url.includes('/sendMessage') ? sent : {})
     listen()
     await until(() => polls === 2)
-    expect(line.count('answerCallbackQuery')).toBe(40)
+    expect(line.count('answerCallbackQuery')).toBe(acknowledged)
     expect(await say('Both beds are watered.')).toEqual(['900'])
     // Only the running poll is open, and the presses were acknowledged one after the other.
     expect(line.open.size).toBe(1)
