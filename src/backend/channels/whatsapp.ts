@@ -13,6 +13,7 @@ import type {
   MessagingChannelContext
 } from './types'
 import { acceptsSender } from './senders'
+import { AccessRefused, neverLeft } from './outcome'
 
 const GRAPH = 'https://graph.facebook.com'
 export const DEFAULT_WHATSAPP_GRAPH_VERSION = 'v25.0'
@@ -109,17 +110,20 @@ interface WhatsAppIncoming {
 }
 interface WhatsAppPayloadMedia { id?: string; mime_type?: string; caption?: string; filename?: string; voice?: boolean; animated?: boolean }
 interface WhatsAppValue {
+  metadata?: { phone_number_id?: string }
   contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>
   messages?: WhatsAppIncoming[]
   statuses?: Array<{ id?: string; recipient_id?: string; status?: string; timestamp?: string; errors?: Array<{ title?: string; message?: string }> }>
 }
-function webhookValues(payload: unknown): WhatsAppValue[] {
+/** An app at Meta can have several numbers, and calls one address with the events of all of them: only `phoneNumberId`'s count. */
+function webhookValues(payload: unknown, phoneNumberId?: string): WhatsAppValue[] {
   const root = payload as { entry?: Array<{ changes?: Array<{ value?: WhatsAppValue }> }> } | null
-  return asArray(root?.entry).flatMap(entry => asArray(entry.changes).map(change => change.value).filter((value): value is WhatsAppValue => Boolean(value)))
+  const ours = (value: WhatsAppValue) => !phoneNumberId || !value.metadata?.phone_number_id || value.metadata.phone_number_id === phoneNumberId
+  return asArray(root?.entry).flatMap(entry => asArray(entry.changes).map(change => change.value).filter((value): value is WhatsAppValue => Boolean(value && ours(value))))
 }
-export function parseWhatsAppWebhook(payload: unknown): ChannelInboundMessage[] {
+export function parseWhatsAppWebhook(payload: unknown, phoneNumberId?: string): ChannelInboundMessage[] {
   const messages: ChannelInboundMessage[] = []
-  for (const value of webhookValues(payload)) for (const msg of asArray(value.messages)) {
+  for (const value of webhookValues(payload, phoneNumberId)) for (const msg of asArray(value.messages)) {
     if (!msg.from || !msg.id || msg.reaction) continue
     const base: ChannelInboundMessage = { providerEventId: msg.id, providerMessageId: msg.id, senderId: msg.from, chatType: 'private', chatRef: msg.from, from: contactName(value, msg.from) ?? msg.from, text: '', ...(msg.timestamp && Number.isFinite(Number(msg.timestamp)) ? { receivedAt: Number(msg.timestamp) * 1000 } : {}), ...(msg.context?.id ? { replyToMessageId: msg.context.id } : {}) }
     if (msg.text?.body != null) { messages.push({ ...base, text: msg.text.body }); continue }
@@ -139,9 +143,9 @@ export function parseWhatsAppWebhook(payload: unknown): ChannelInboundMessage[] 
   }
   return messages
 }
-export function parseWhatsAppLifecycle(payload: unknown): ChannelLifecycleEvent[] {
+export function parseWhatsAppLifecycle(payload: unknown, phoneNumberId?: string): ChannelLifecycleEvent[] {
   const events: ChannelLifecycleEvent[] = []
-  for (const value of webhookValues(payload)) {
+  for (const value of webhookValues(payload, phoneNumberId)) {
     for (const status of asArray(value.statuses)) {
       if (!status.id || !status.recipient_id || !['delivered', 'read', 'failed'].includes(status.status ?? '')) continue
       events.push({ type: 'receipt', providerEventId: `${status.id}:${status.status}:${status.timestamp ?? ''}`, chatRef: status.recipient_id, providerMessageId: status.id, state: status.status!.toUpperCase() as 'DELIVERED' | 'READ' | 'FAILED', error: status.errors?.map(error => error.message ?? error.title).filter(Boolean).join('; ') || undefined })
@@ -188,6 +192,7 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
   let generation = 0
   let ctx: MessagingChannelContext | null = null
   let listenerOwner: ReturnType<typeof backendApi> | undefined
+  let posts: Promise<unknown> = Promise.resolve()
   const pending = new Set<Promise<unknown>>()
   const track = <T>(task: Promise<T>): Promise<T> => {
     pending.add(task)
@@ -201,10 +206,20 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
     ctx?.onError(message)
   }
 
+  let called = false
+  /** Why nothing goes out. The next call of Meta proves that the network is back, but not that Meta takes the token again. */
+  let blocked: 'network' | 'token' | undefined
+
   /** Meta got through to this Mac: with its check of the address, before anybody wrote, or with a signed event. */
   function reached(context: MessagingChannelContext): void {
-    const changed = !channel.connected || Boolean(channel.lastError)
-    channel.connected = true
+    called = true
+    if (blocked === 'token') return
+    blocked = undefined
+    settle(context)
+  }
+  function settle(context: MessagingChannelContext): void {
+    const changed = channel.connected !== called || Boolean(channel.lastError)
+    channel.connected = called
     channel.lastError = undefined
     if (changed) context.onConnectionChange?.()
   }
@@ -225,9 +240,9 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
     } catch {
       return reply(400, 'bad json')
     }
-    const events = parseWhatsAppLifecycle(parsed)
+    const { phoneNumberId } = normalizeConfig(context.config), events = parseWhatsAppLifecycle(parsed, phoneNumberId)
     for (const event of events) if (event.type !== 'reaction' && isAllowed(event.chatRef, context.allowFrom)) await context.onLifecycle?.(event)
-    for (const msg of parseWhatsAppWebhook(parsed)) {
+    for (const msg of parseWhatsAppWebhook(parsed, phoneNumberId)) {
       if (!current()) return reply(503, 'not running')
       if (!acceptsSender(msg, context.allowFrom)) { await context.onRefused?.(msg); continue }
       await context.ingest(msg)
@@ -260,7 +275,12 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
           if (challenge != null && generation === version) reached(next)
           return challenge == null ? send(req, 403, 'bad verify token', owner) : send(req, 200, challenge, owner)
         }
-        if (req.method === 'POST') return handlePost(req, owner)
+        if (req.method === 'POST') {
+          // One after the other: two posts at once would mix the order of their messages.
+          const post = posts.then(() => handlePost(req, owner))
+          posts = post.catch(() => undefined)
+          return post
+        }
         return send(req, 405, 'method not allowed', owner)
       })().catch(async error => { if (generation === version) reportError(error instanceof Error ? error.message : String(error)); await send(req, 500, 'error', owner).catch(() => undefined) }))
     })
@@ -277,10 +297,21 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
       if (running) return
       running = true
       channel.running = true
-      channel.connected = false
-      channel.lastError = undefined
+      channel.connected = called = false
+      channel.lastError = blocked = undefined
       const version = generation + 1
       void track(startServer(next).catch(error => { if (version !== generation) return; running = false; channel.running = false; reportError(error instanceof Error ? error.message : String(error)) }))
+    },
+    sent(error): void {
+      if (!running || !ctx) return
+      if (error === undefined) {
+        if (blocked) { blocked = undefined; settle(ctx) }
+        return
+      }
+      const reason = error instanceof AccessRefused ? 'token' : neverLeft(error) ? 'network' : undefined
+      if (!reason || reason === blocked) return
+      blocked = reason
+      reportError(error instanceof Error ? error.message : String(error))
     },
     async stop(): Promise<void> {
       running = false

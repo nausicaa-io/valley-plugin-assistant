@@ -47,6 +47,14 @@ describe('who may write, in the settings of a connection', () => {
   })
 })
 
+it('says why somebody who writes anonymously or as a channel cannot be allowed', async () => {
+  const { container } = await open(connection(), { pairing: null, refused: [], shared: [{ chatRef: '-1001', name: 'Moss news', count: 2 }] })
+  await screen.findByText('Tried to write')
+  expect(container.textContent).toContain('Moss news')
+  expect(container.textContent).toContain('Anonymous or as a channel in group -1001. Several people can write under this name, so it cannot be allowed. Write there under your own name.')
+  expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull()
+})
+
 describe('setting up WhatsApp', () => {
   const whatsapp = (patch: Partial<ChannelInfo> = {}) => connection({ type: 'whatsapp', displayName: 'Greenhouse', connected: false, webhookLocalUrl: 'http://127.0.0.1:8788/whatsapp/garden', ...patch })
 
@@ -61,6 +69,31 @@ describe('setting up WhatsApp', () => {
   it('names the whole address to enter at Meta', async () => {
     const { container } = await open(whatsapp({ publicCallbackUrl: 'https://garden.example.com' }))
     expect(container.textContent).toContain('enter https://garden.example.com/whatsapp/garden as the callback URL')
+  })
+
+  it('says that nothing is approved through WhatsApp, and never who may approve', async () => {
+    const { container } = await open(whatsapp({ connected: true }))
+    expect(container.textContent).toContain('Nothing can be approved through WhatsApp')
+    expect(container.textContent).not.toMatch(/may approve|Guards/i)
+  })
+
+  it('says what WhatsApp does differently, and only there', async () => {
+    const { container } = await open(whatsapp({ connected: true }))
+    for (const part of ['What is different in WhatsApp', 'one finished message', 'edits there does not reach Valley', 'as single messages', 'cannot be changed', 'within 24 hours', 'Meta sends it again']) expect(container.textContent).toContain(part)
+    cleanup()
+    const telegram = await open(connection())
+    expect(telegram.container.textContent).not.toContain('What is different in WhatsApp')
+  })
+
+  it('does not start over when a connection that worked breaks: it says "Not connected" and why', async () => {
+    const { container } = await open(whatsapp({ error: 'Invalid OAuth access token' }))
+    expect(container.textContent).toContain('Not connected')
+    expect(container.textContent).toContain('Invalid OAuth access token')
+    expect(container.textContent).not.toContain('Create a Meta app')
+    cleanup()
+    // One that could not start still shows the steps.
+    const never = await open(whatsapp({ running: false, error: 'Port in use' }))
+    expect(never.container.textContent).toContain('Create a Meta app')
   })
 
   it('is gone once the connection works, and an error is not called waiting', async () => {

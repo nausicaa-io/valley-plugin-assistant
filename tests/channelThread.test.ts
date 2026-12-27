@@ -27,6 +27,29 @@ describe('backend-owned remote conversations', () => {
     expect(channelFixture.infer).toHaveBeenCalledOnce()
   })
 
+  it('ends with /stop also what the phone sent after the running turn, but not what the person typed in Valley', async () => {
+    const { runtime } = createBackendChannelFixture()
+    channelFixture.infer.mockImplementationOnce(async (_input: unknown, context: { cancellation?: AbortSignal }) => { await new Promise((_resolve, reject) => context.cancellation?.addEventListener('abort', () => reject(new Error('stopped')), { once: true })) })
+    const { conversationId } = await runtime.inbound('telegram', incoming({ text: 'Count all the ferns', chatType: 'private' }))
+    await vi.waitFor(() => expect(channelFixture.infer).toHaveBeenCalledOnce())
+    await runtime.inbound('telegram', incoming({ text: 'Delete the old lists', providerEventId: 'event-2', chatType: 'private' }))
+    await runtime.submit({ id: 'typed-1', conversationId, text: 'Sort the beds', place: 'valley' })
+    await runtime.inbound('telegram', incoming({ text: '/stop', providerEventId: 'stop-1', chatType: 'private' }))
+    expect(runtime.coordinator.snapshot(conversationId)!.queue.map(turn => turn.text)).toEqual(['Sort the beds'])
+    await runtime.inbound('telegram', incoming({ text: 'Water the beds', providerEventId: 'event-3', chatType: 'private' }))
+    await vi.waitFor(() => expect(channelFixture.infer).toHaveBeenCalledTimes(3))
+    await settled(runtime, conversationId)
+    expect(channelFixture.threads.get(conversationId)!.messages.filter(message => message.role === 'user').map(message => message.displayContent ?? message.content)).toEqual(['Count all the ferns', 'Water the beds', 'Sort the beds'])
+  })
+
+  it('says "Stopped" for a message that /stop ended before it became a turn', async () => {
+    const { runtime } = createBackendChannelFixture()
+    const said = () => channelFixture.dispatch.mock.calls.map(call => (call[1] as { text?: string })?.text).filter(text => /stop|nothing/i.test(text ?? ''))
+    await runtime.inbound('telegram', incoming({ text: '/stop', providerEventId: 'stop-1', chatType: 'private', stoppedWaiting: true }))
+    await runtime.inbound('telegram', incoming({ text: '/stop', providerEventId: 'stop-2', chatType: 'private' }))
+    await vi.waitFor(() => expect(said()).toEqual(['Stopped.', 'Nothing is running in this chat.']))
+  })
+
   it('tells the model what it can write and which skills it has in one system prompt that stays the same between turns', async () => {
     const { runtime } = createBackendChannelFixture()
     const prompts: string[] = [], tools: string[][] = []

@@ -66,6 +66,8 @@ interface TgMessage {
   caption?: string
   chat?: { id?: number; username?: string; first_name?: string; type?: string }
   from?: TgUser
+  /** Written as a channel or by an anonymous administrator: `from` is then one account that Telegram uses for everybody who writes this way. */
+  sender_chat?: { id?: number; title?: string }
   photo?: TgPhotoSize[]
   document?: TgFile
   voice?: TgFile
@@ -167,7 +169,7 @@ export function parseUpdates(json: unknown, bot?: TelegramBot): {
   for (const u of updates) {
     if (typeof u.update_id === 'number') maxId = Math.max(maxId, u.update_id)
     const edited = u.edited_message
-    if (edited?.chat?.id !== undefined && edited.message_id !== undefined) lifecycle.push({ type: edited.location ? 'liveLocation' : 'edited', providerEventId: String(u.update_id), chatRef: String(edited.chat.id), providerMessageId: String(edited.message_id), ...writer(edited.from, edited.chat.type), text: ownCommand(edited.text ?? edited.caption, bot), ...(edited.location ? { location: { latitude: edited.location.latitude, longitude: edited.location.longitude, livePeriod: edited.location.live_period } } : {}) })
+    if (edited?.chat?.id !== undefined && edited.message_id !== undefined) lifecycle.push({ type: edited.location ? 'liveLocation' : 'edited', providerEventId: String(u.update_id), chatRef: String(edited.chat.id), providerMessageId: String(edited.message_id), ...writer(edited.sender_chat ? undefined : edited.from, edited.chat.type), text: ownCommand(edited.text ?? edited.caption, bot), ...(edited.location ? { location: { latitude: edited.location.latitude, longitude: edited.location.longitude, livePeriod: edited.location.live_period } } : {}) })
     const reaction = u.message_reaction
     if (reaction?.chat?.id !== undefined && reaction.message_id !== undefined) lifecycle.push({ type: 'reaction', providerEventId: String(u.update_id), chatRef: String(reaction.chat.id), providerMessageId: String(reaction.message_id), ...writer(reaction.user, reaction.chat.type), emoji: reaction.new_reaction?.[0]?.emoji ?? '' })
     const chatId = u.message?.chat?.id
@@ -179,12 +181,13 @@ export function parseUpdates(json: unknown, bot?: TelegramBot): {
       messages.push({
         providerEventId: String(u.update_id),
         ...(u.message?.message_id !== undefined ? { providerMessageId: String(u.message.message_id) } : {}),
-        ...(u.message?.from?.id !== undefined ? { senderId: String(u.message.from.id) } : {}),
+        // Without a sender the gate refuses it, and nobody can pair or be allowed under a name that others share.
+        ...(u.message?.sender_chat ? { sharedSender: true as const } : u.message?.from?.id !== undefined ? { senderId: String(u.message.from.id) } : {}),
         ...(u.message?.message_thread_id !== undefined ? { topicId: String(u.message.message_thread_id) } : {}),
         chatRef: String(chatId),
         chatType: verifiedChatType(u.message?.chat?.type),
         chatId: String(chatId),
-        from: u.message?.from?.username || u.message?.from?.first_name || u.message?.chat?.username,
+        from: u.message?.sender_chat?.title || u.message?.from?.username || u.message?.from?.first_name || u.message?.chat?.username,
         text,
         ...(u.message?.date ? { receivedAt: u.message.date * 1000 } : {}),
         ...(u.message?.reply_to_message?.message_id !== undefined ? { replyToMessageId: String(u.message.reply_to_message.message_id) } : {}),

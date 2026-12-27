@@ -40,6 +40,38 @@ describe('the state of a message, shown at the message', () => {
     expect(JSON.stringify(seen)).not.toContain('Reply from agent.')
   })
 
+  it('does not send by itself what has waited for more than 24 hours, and sends it when the person says so', async () => {
+    const first = fixture(), start = Date.now()
+    let now = start
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    channelFixture.dispatch.mockRejectedValue(offline())
+    const id = await first.answered(), old = first.reply(id)
+    await vi.waitFor(async () => expect((await first.deliveries.list(id))[0]?.state).toBe('WAITING'))
+    now = start + 2 * 3_600_000
+    await first.answered('event-2')
+    const young = first.reply(id)
+    await vi.waitFor(async () => expect(await first.deliveries.list(id)).toHaveLength(2))
+    first.close(); await first.runtime.close()
+
+    now = start + 25 * 3_600_000
+    channelFixture.dispatch.mockReset().mockResolvedValue(['provider-reply'])
+    const { runtime, deliveries } = fixture(first.data)
+    await runtime.restore()
+    const states = async () => Object.fromEntries((await deliveries.list(id)).map(view => [view.id, view]))
+    await vi.waitFor(async () => expect((await states())[young].state).toBe('ACCEPTED'))
+    expect((await states())[old]).toMatchObject({ state: 'FAILED', error: 'It waited for more than 24 hours, so Valley no longer sends it by itself.' })
+    expect(channelFixture.dispatch).toHaveBeenCalledOnce()
+
+    // Sent again while the network is gone it waits anew, not a day less.
+    channelFixture.dispatch.mockRejectedValueOnce(offline())
+    expect(await deliveries.resend(id, old)).toMatchObject({ state: 'WAITING' })
+    now += 3_600_000
+    runtime.channels.deliveries.connected('telegram')
+    await vi.waitFor(async () => expect((await states())[old].state).toBe('ACCEPTED'))
+    expect(channelFixture.dispatch).toHaveBeenCalledTimes(3)
+    clock.mockRestore()
+  })
+
   it('makes the buttons of a waiting plan work once its message is there', async () => {
     const { runtime, answered, deliveries } = fixture()
     channelFixture.dispatch.mockRejectedValue(offline())

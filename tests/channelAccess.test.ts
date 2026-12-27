@@ -255,6 +255,28 @@ describe('the adapters', () => {
     void channel.stop()
   })
 
+  it('takes a name many people share in Telegram for nobody: not heard, not paired, not to be allowed', async () => {
+    const group = { id: -1001, type: 'supergroup', title: 'Field group' }, channelChat = { id: -1002, type: 'channel', title: 'Moss news' }
+    // What Telegram sends for an administrator who stays anonymous, and for somebody who writes as a channel.
+    const anonymous = { chat: group, from: { id: 1087968824, username: 'GroupAnonymousBot' }, sender_chat: group }, asChannel = { chat: group, from: { id: 136817688, username: 'Channel_Bot' }, sender_chat: channelChat }
+    const access = new ChannelAccess({ allow: vi.fn(async () => {}), reply: vi.fn(async () => {}), changed: vi.fn() }), { code } = access.codes.create('bot')
+    let polls = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).includes('/getUpdates')
+      ? ++polls === 1 ? { ok: true, json: async () => ({ ok: true, result: [
+        { update_id: 1, message: { message_id: 1, text: `/pair ${code}`, ...anonymous } }, { update_id: 2, message: { message_id: 2, text: 'water the beds', ...asChannel } }, { update_id: 3, message: { message_id: 3, text: 'and the moss', ...asChannel } },
+        { update_id: 4, edited_message: { message_id: 2, text: 'dig up the beds', ...asChannel } }, { update_id: 5, message: { message_id: 5, text: 'hello', chat: group, from: { id: 4242, username: 'fern' } } }
+      ] }) } : new Promise(() => {})
+      : { ok: true, json: async () => ({ ok: true, result: true }) }))
+    const ingest = vi.fn(async () => {}), ingestEvent = vi.fn(async () => {}), channel = createTelegramChannel('bot')
+    // Also when an earlier version put the shared ids on the list.
+    channel.start({ token: 'TOKEN', allowFrom: ['-1001', '-1002', '1087968824', '136817688', '4242'], ingest, ingestEvent, onRefused: async refused => { await access.message('bot', refused, false) }, onError: vi.fn() })
+    await vi.waitFor(() => expect(polls).toBe(2))
+    expect(ingest.mock.calls).toMatchObject([[{ text: 'hello', senderId: '4242' }]])
+    expect(ingestEvent).not.toHaveBeenCalled()
+    expect(access.info('bot')).toMatchObject({ pairing: { code }, refused: [], shared: [{ chatRef: '-1001', name: 'Moss news', count: 2 }, { chatRef: '-1001', name: 'Field group', count: 1 }] })
+    void channel.stop()
+  })
+
   it('WhatsApp counts as reached once Meta has checked the address, before any message', async () => {
     let receive!: (request: import('@valley/plugin-sdk/pluginWebhook').PluginWebhookRequest) => void
     const respond = vi.fn(async () => {}), before = backendApi()

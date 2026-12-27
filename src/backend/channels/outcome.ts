@@ -8,6 +8,9 @@ export class DeliveryLimited extends DeliveryRejected {
   constructor(message: string, readonly retryAfterMs?: number) { super(message) }
 }
 
+/** The provider does not accept the connection's token: nothing can be sent until it is entered again. */
+export class AccessRefused extends DeliveryRejected {}
+
 /** The provider could not read the formatting: the same text without it may still arrive. */
 export class FormattingRejected extends DeliveryRejected {}
 

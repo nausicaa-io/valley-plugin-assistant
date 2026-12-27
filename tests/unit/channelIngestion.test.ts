@@ -125,6 +125,64 @@ describe('the order of what comes in', () => {
     arrive(); await queue.stop()
   })
 
+  const states = async (repository: ReturnType<typeof memoryChannels>) => (await repository.all<InboundMediaJob>('bot', 'media')).map(job => [job.message.text || job.event?.type || job.id, job.state])
+
+  it('/stop ends what its chat was sent before it and has not started, and nothing else', async () => {
+    const { queue, repository, download, seen, received, arrive } = fixture()
+    await queue.accept('bot', message('voice')); await queue.accept('bot', said('2', 'Delete the old lists'))
+    await queue.acceptEvent('bot', { type: 'reaction', providerEventId: '3', chatRef: 'fern', senderId: 'fern', providerMessageId: '0', emoji: '👍' })
+    await queue.accept('bot', { ...said('4', 'In another topic'), topicId: 'beds' })
+    await queue.accept('bot', { ...message('5'), chatRef: 'moss', senderId: 'moss' })
+    await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(2))
+    await queue.accept('bot', said('6', '/stop')); await queue.accept('bot', said('7', 'Water the beds'))
+    await vi.waitFor(() => expect(seen[0]).toBe('/stop'))
+    expect(received[0].stoppedWaiting).toBe(true)
+    arrive()
+    await vi.waitFor(() => expect(seen).toHaveLength(5))
+    expect(seen.filter(text => text !== '5')).toEqual(['/stop', 'reaction:0', 'In another topic', 'Water the beds'])
+    expect(await states(repository)).toEqual([[JSON.stringify(['bot', 'voice']), 'COMPLETE'], ['Delete the old lists', 'COMPLETE'], ['reaction', 'COMPLETE'], ['In another topic', 'COMPLETE'], [JSON.stringify(['bot', '5']), 'COMPLETE'], ['/stop', 'COMPLETE'], ['Water the beds', 'COMPLETE']])
+    expect(files.size).toBe(0)
+    await queue.stop()
+    // Nor after a restart.
+    const after = fixture(repository)
+    await after.queue.recover(); await after.queue.accept('bot', said('8', 'Hello'))
+    await vi.waitFor(() => expect(after.seen).toEqual(['Hello']))
+    await after.queue.stop()
+  })
+
+  it('/stop that waited with older messages while Valley was closed ends them too', async () => {
+    const repository = memoryChannels(), before = fixture(repository)
+    await before.queue.accept('bot', message('voice')); await vi.waitFor(() => expect(before.download).toHaveBeenCalledOnce())
+    await before.queue.accept('bot', said('2', 'Delete the old lists'))
+    before.receive.mockImplementation(async () => { throw new Error('unused') })
+    // Valley stops before /stop could say anything.
+    const stored = repository.put.bind(repository)
+    vi.spyOn(repository, 'put').mockImplementationOnce(async (...args) => { await stored(...args); void before.queue.stop() })
+    await before.queue.accept('bot', said('3', '/stop'))
+    before.arrive(); await before.queue.stop()
+    const after = fixture(repository)
+    after.download.mockImplementation(async () => downloaded())
+    await after.queue.recover(); await after.queue.accept('bot', said('4', 'Water the beds'))
+    await vi.waitFor(() => expect(after.seen).toHaveLength(2))
+    expect(after.received.map(value => [value.text, value.stoppedWaiting])).toEqual(expect.arrayContaining([['/stop', true], ['Water the beds', undefined]]))
+    await after.queue.stop()
+  })
+
+  it('/stop waits for a message that is just being handed on, so that its turn can be stopped', async () => {
+    const { queue, receive, seen } = fixture()
+    let handedOn!: () => void
+    receive.mockImplementationOnce(async (_channelId, value) => { await new Promise<void>(resolve => { handedOn = resolve }); seen.push(value.text) })
+    await queue.accept('bot', said('1', 'Delete the old lists'))
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce())
+    await queue.accept('bot', said('2', '/stop'))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(receive).toHaveBeenCalledOnce()
+    handedOn()
+    await vi.waitFor(() => expect(seen).toEqual(['Delete the old lists', '/stop']))
+    expect(receive.mock.calls[1][1].stoppedWaiting).toBeUndefined()
+    await queue.stop()
+  })
+
   it('goes on with the next message after one that failed', async () => {
     const { queue, receive, seen } = fixture()
     receive.mockRejectedValueOnce(new Error('Conversation is busy'))

@@ -12,6 +12,8 @@ export interface ChannelInboundMessage {
   providerEventId?: string
   providerMessageId?: string
   senderId?: string
+  /** Telegram names no person: an anonymous administrator, or somebody who writes as a channel. There is no `senderId` then. */
+  sharedSender?: true
   topicId?: string
   replyToMessageId?: string
   callbackQueryId?: string
@@ -23,6 +25,8 @@ export interface ChannelInboundMessage {
   quote?: { from?: string; own?: true; text: string }
   /** It waited while Valley was closed or could not reach the provider. */
   late?: boolean
+  /** On `/stop`: it ended older messages of its chat before they reached the conversation. */
+  stoppedWaiting?: true
   contacts?: ContactCard[]
   location?: { latitude: number; longitude: number; name?: string; address?: string; livePeriod?: number }
   media?: InboundMediaSpec[]
@@ -118,6 +122,8 @@ export interface MessagingChannel {
   lastError?: string
   /** Begin the inbound loop (long-poll / socket). Idempotent if already running. */
   start(ctx: MessagingChannelContext): void
+  /** What sending a message showed about the connection, for a provider that calls Valley and is never asked: it worked, or this error. */
+  sent?(error?: unknown): void
   /** Stop the loop. */
   stop(): void | Promise<void>
   /**

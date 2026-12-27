@@ -26,6 +26,7 @@ const plainName = (value: string | undefined): string => [...(value ?? '').repla
 export class ChannelAccess {
   readonly codes = new PairingCodes()
   private people = new Map<string, Map<string, RefusedSender>>()
+  private shared = new Map<string, Map<string, NonNullable<ChannelAccessInfo['shared']>[number]>>()
   /** Why the last pairing of a connection came to nothing, for Settings. */
   private problems = new Map<string, string>()
   constructor(private ports: AccessPorts) {}
@@ -54,8 +55,8 @@ export class ChannelAccess {
 
   /** What Settings shows. Never handed to a model: the names are what strangers call themselves. */
   info(channelId: string): ChannelAccessInfo {
-    const problem = this.problems.get(channelId)
-    return { pairing: this.codes.current(channelId) ?? null, refused: structuredClone([...this.people.get(channelId)?.values() ?? []].reverse()), ...(problem ? { problem } : {}) }
+    const problem = this.problems.get(channelId), shared = structuredClone([...this.shared.get(channelId)?.values() ?? []].reverse())
+    return { pairing: this.codes.current(channelId) ?? null, refused: structuredClone([...this.people.get(channelId)?.values() ?? []].reverse()), ...(shared.length ? { shared } : {}), ...(problem ? { problem } : {}) }
   }
 
   /** Allows a person in the chat they wrote in: a private chat has the person's own id, a group needs both. */
@@ -66,15 +67,25 @@ export class ChannelAccess {
     this.ports.changed(channelId)
   }
 
-  forget(channelId: string): void { this.codes.drop(channelId); this.people.delete(channelId); this.problems.delete(channelId) }
+  forget(channelId: string): void { this.codes.drop(channelId); this.people.delete(channelId); this.shared.delete(channelId); this.problems.delete(channelId) }
 
   private note(channelId: string, message: ChannelInboundMessage): void {
-    if (!message.senderId || message.data) return
+    if (message.data) return
+    if (message.sharedSender) return this.noteShared(channelId, message)
+    if (!message.senderId) return
     const people = this.people.get(channelId) ?? new Map<string, RefusedSender>(), key = `${message.chatRef}:${message.senderId}`, known = people.get(key)
     this.people.set(channelId, people)
     people.delete(key)
     people.set(key, { senderId: message.senderId, chatRef: message.chatRef, ...(message.chatType ? { chatType: message.chatType } : {}), name: plainName(message.from) || known?.name || message.senderId, count: (known?.count ?? 0) + 1, lastAt: Date.now() })
     if (people.size > MAX_REFUSED) people.delete(people.keys().next().value!)
+    if (!known) this.ports.changed(channelId)
+  }
+  private noteShared(channelId: string, message: ChannelInboundMessage): void {
+    const names = this.shared.get(channelId) ?? new Map(), name = plainName(message.from) || message.chatRef, key = JSON.stringify([message.chatRef, name]), known = names.get(key)
+    this.shared.set(channelId, names)
+    names.delete(key)
+    names.set(key, { chatRef: message.chatRef, name, count: (known?.count ?? 0) + 1 })
+    if (names.size > MAX_REFUSED) names.delete(names.keys().next().value!)
     if (!known) this.ports.changed(channelId)
   }
 }

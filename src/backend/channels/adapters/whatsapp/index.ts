@@ -3,7 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import { backendApi } from '../../../runtime'
 import type { MessageContent, MessageDestination } from '../../../../contracts/channel'
 import { whatsappFetch, uploadFile } from '../../network'
-import { DeliveryLimited, DeliveryRejected, neverLeft } from '../../outcome'
+import { AccessRefused, DeliveryLimited, DeliveryRejected, neverLeft } from '../../outcome'
 import type { ChannelRuntimeConfig } from '../../types'
 import { normalizeGraphVersion } from '../../whatsapp'
 import { channelCapabilities, resolveMedia, validateContent } from '../../capabilities'
@@ -17,6 +17,7 @@ interface GraphError { message?: string; code?: number }
 function refusal(status: number, error: GraphError | undefined, sends: boolean): Error {
   const reason = error?.message ?? `WhatsApp rejected the request (${status})`
   if (status === 429 || LIMITED.has(error?.code ?? 0)) return new DeliveryLimited(reason)
+  if (status === 401 || error?.code === 190) return new AccessRefused(reason)
   return sends && status >= 500 ? new Error(reason) : new DeliveryRejected(reason)
 }
 

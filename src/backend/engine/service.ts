@@ -394,7 +394,10 @@ export class AssistantRuntime {
         const running = this.coordinator.snapshot(conversationId)
         const busy = Boolean(running && !['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(running.state))
         if (allowed && busy) await this.coordinator.stop(conversationId)
-        const text = !allowed ? t('assistant.command.reply.notAuthenticated', { command: 'stop' }) : busy ? t('assistant.command.reply.stopped') : t('assistant.command.reply.nothingToStop')
+        // What the phone sent before it and has not started ends too: nobody there sees the queue, and it would run after the next message.
+        const queued = allowed ? (this.coordinator.snapshot(conversationId)?.queue ?? []).filter(turn => turn.id.startsWith(`inbound:${channelId}:`)) : []
+        for (const turn of queued) await this.coordinator.edit(conversationId, turn.id, { remove: true })
+        const text = !allowed ? t('assistant.command.reply.notAuthenticated', { command: 'stop' }) : busy || queued.length || message.stoppedWaiting ? t('assistant.command.reply.stopped') : t('assistant.command.reply.nothingToStop')
         const delivery = await this.channels.send({ id: `command:${id}:0`, conversationId, destination: { kind: thread.source!, conversationId, channelId, chatRef: message.chatRef, topicId: message.topicId, chatType: message.chatType }, content: { type: 'text', text } })
         // The mirror shows the answer once the stopped turn has settled; until then the delivery record alone holds it.
         await this.coordinator.change(conversationId, async value => { if (!value.messages.some(item => item.id === `command:${id}:0`)) value.messages.push({ id: `command:${id}:0`, channelDeliveryId: delivery.id, role: 'assistant', content: text, ts: Date.now() }); return {} }).catch(() => undefined)
