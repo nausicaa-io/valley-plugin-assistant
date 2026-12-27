@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { build, type BuildOptions } from 'esbuild'
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -64,9 +64,9 @@ async function splitProbe(name: string, entry: string, prepare?: (runtime: strin
   return pathToFileURL(path.join(runtime, 'backend.js')).href
 }
 
-function syntheticPdf(): Uint8Array {
+function syntheticPdf(catalog = ''): Uint8Array {
   const stream = 'BT /F1 12 Tf 30 90 Td (Valley synthetic PDF text) Tj ET'
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`]
+  const objects = [`<< /Type /Catalog /Pages 2 0 R ${catalog} >>`, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`]
   let pdf = '%PDF-1.4\n'
   const offsets = [0]
   for (const [index, object] of objects.entries()) { offsets.push(Buffer.byteLength(pdf)); pdf += `${index + 1} 0 obj\n${object}\nendobj\n` }
@@ -86,10 +86,23 @@ it('extracts synthetic PDF text through the split PDF pipeline and its packaged 
     await cp(path.join(pdfRoot, 'standard_fonts'), path.join(assets, 'standard_fonts'), { recursive: true })
   })
   expect(await inRealm(readPdf, { url, pdf })).toMatchObject({ value: { pageCount: 1, pages: [{ page: 1, method: 'text', text: 'Valley synthetic PDF text' }] } })
+  // Attachments come from other people: a script in the file is never run, and the text is read all the same.
+  const scripted = [...syntheticPdf('/OpenAction << /S /JavaScript /JS (globalThis.scriptRan = true) >>')]
+  expect(await inRealm(`const read = async () => { ${readPdf} }; const result = await read(); await new Promise(resolve => setTimeout(resolve, 50)); return { text: result.pages[0].text, ran: 'scriptRan' in globalThis }`, { url, pdf: scripted })).toEqual({ value: { text: 'Valley synthetic PDF text', ran: false } })
   const missingWorker = await splitProbe('pdf-missing-worker', 'src/backend/attachments/pdfPipeline.ts')
   expect(await inRealm(readPdf, { url: missingWorker, pdf })).toMatchObject({ error: expect.stringMatching(/ENOENT|file|module/i) })
 }, 30_000)
 
+it('uses PDF.js to read only: no viewer, no annotation layer and no engine that could run a script in a PDF', async () => {
+  const source = await readFile(path.join(root, 'src/backend/attachments/pdfPipeline.ts'), 'utf8')
+  expect(source).not.toMatch(/pdfjs-dist\/|AnnotationLayer|enableScripting|sandbox/i)
+  const outDir = path.join(directory, 'assets-only')
+  const { default: buildAssets } = await import(/* @vite-ignore */ pathToFileURL(path.join(root, 'build.mjs')).href) as { default(input: { root: string; outDir: string }): Promise<unknown> }
+  await buildAssets({ root, outDir })
+  const shipped = await readdir(path.join(outDir, 'assets/pdf'), { recursive: true })
+  expect(shipped).toEqual(expect.arrayContaining(['pdf.worker.min.mjs', 'wasm/openjpeg.wasm']))
+  expect(shipped.filter(name => /quickjs|sandbox|viewer|scripting/i.test(name))).toEqual([])
+}, 30_000)
 
 // A scanned page: no text, one 40×30 RGB picture painted over the whole page (hex-encoded, so the PDF stays ASCII).
 function scannedPdf(): Uint8Array {

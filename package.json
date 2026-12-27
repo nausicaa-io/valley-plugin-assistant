@@ -38,7 +38,7 @@
     "@noble/hashes": "2.0.1",
     "katex": "0.17.0",
     "path-browserify": "1.0.1",
-    "pdfjs-dist": "6.0.227",
+    "pdfjs-dist": "6.2.108",
     "yaml": "^2.9.0",
     "zod": "3.25.76",
     "zod-to-json-schema": "3.25.1"

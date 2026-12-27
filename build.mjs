@@ -24,7 +24,11 @@ export default async function ({ root, outDir }) {
   await fs.mkdir(pdfTarget, { recursive: true })
   await fs.copyFile(path.join(pdfRoot, 'build/pdf.worker.min.mjs'), path.join(pdfTarget, 'pdf.worker.min.mjs'))
   await fs.copyFile(path.join(pdfRoot, 'LICENSE'), path.join(pdfTarget, 'LICENSE'))
-  for (const directory of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) await fs.cp(path.join(pdfRoot, directory), path.join(pdfTarget, directory), { recursive: true })
+  for (const directory of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) await fs.cp(path.join(pdfRoot, directory), path.join(pdfTarget, directory), {
+    recursive: true,
+    // The engine for scripts inside a PDF. The Assistant runs none, so it does not ship it.
+    filter: source => !path.basename(source).startsWith('quickjs-')
+  })
   await fs.mkdir(path.join(outDir, 'assets/licenses'), { recursive: true })
   await fs.copyFile(path.join(root, 'licenses/DeepSeek-LICENSE'), path.join(outDir, 'assets/licenses/DeepSeek-LICENSE'))
   await fs.copyFile(path.join(root, 'licenses/reader-crates.txt'), path.join(outDir, 'assets/licenses/reader-crates.txt'))
