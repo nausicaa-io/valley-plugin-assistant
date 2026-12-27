@@ -358,6 +358,27 @@ describe('a turn that asks for an approval', () => {
     expect(test.sent('text').some(content => content.text.startsWith(waits))).toBe(false)
   })
 
+  it('is never answered by /stop: the turn ends, the host takes its question back, and the buttons count no more', async () => {
+    const test = await conversation(), waiting = test.request()
+    act(test, () => test.valley.ask(waiting))
+    // The host withdraws what a closed scope still waits for.
+    vi.mocked(test.api.agent.close).mockClear().mockImplementation(async () => { test.valley.end(waiting.requestId) })
+    await test.runtime.inbound('telegram', inbound('Write it down', 'write'))
+    await vi.waitFor(() => expect(test.sent('buttons')).toHaveLength(1))
+    await vi.waitFor(async () => expect(await test.runtime.channels.store.get('telegram', 'action', `approval:${waiting.requestId}`)).toMatchObject({ state: 'OPEN' }))
+    // Another chat's /stop leaves it open.
+    await test.runtime.inbound('telegram', inbound('/stop', 'stop-elsewhere', { chatRef: '456', senderId: '456' }))
+    expect(test.api.agent.close).not.toHaveBeenCalledWith('scope')
+    expect(test.sent('markup')).toEqual([])
+    await test.runtime.inbound('telegram', inbound('/stop', 'stop'))
+    await vi.waitFor(() => expect(test.sent('markup')).toHaveLength(1))
+    expect(test.sent('markup')[0].choices).toEqual([{ label: 'Closed', value: `apr:${waiting.requestId}:done` }])
+    await test.press(test.sent('buttons')[0].choices[0].value)
+    expect(test.valley.approvals.answer).not.toHaveBeenCalled()
+    expect(test.api.agent.resume).not.toHaveBeenCalled()
+    expect(test.sent('text').some(content => content.text.includes('Written.'))).toBe(false)
+  })
+
   it('says that it waits in Valley when the host hands nothing over', async () => {
     const test = await conversation()
     act(test, () => {})

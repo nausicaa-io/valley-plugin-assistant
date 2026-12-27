@@ -277,6 +277,26 @@ describe('the adapters', () => {
     void channel.stop()
   })
 
+  it('lets no press on an approval through under an id many people share in Telegram', async () => {
+    const group = { id: -1001, type: 'supergroup' }, data = 'apr:0f8fad5b-d9cb-469f-a165-70867728950e:allow'
+    const press = (update_id: number, from: { id: number; username?: string }) => ({ update_id, callback_query: { id: `query-${update_id}`, data, from, message: { message_id: 900, chat: group } } })
+    let polls = 0
+    const acknowledged: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/answerCallbackQuery')) acknowledged.push((JSON.parse(String(init!.body)) as { callback_query_id: string }).callback_query_id)
+      return String(url).includes('/getUpdates')
+        ? ++polls === 1 ? { ok: true, json: async () => ({ ok: true, result: [press(1, { id: 1087968824, username: 'GroupAnonymousBot' }), press(2, { id: 136817688, username: 'Channel_Bot' }), press(3, { id: 4242, username: 'fern' })] }) } : new Promise(() => {})
+        : { ok: true, json: async () => ({ ok: true, result: true }) }
+    }))
+    const ingest = vi.fn(async () => {}), channel = createTelegramChannel('bot')
+    // Also when an earlier version put the shared ids on the list.
+    channel.start({ token: 'TOKEN', allowFrom: ['-1001', '1087968824', '136817688', '4242'], ingest, onError: vi.fn() })
+    await vi.waitFor(() => expect(polls).toBe(2))
+    expect(ingest.mock.calls).toMatchObject([[{ data, senderId: '4242' }]])
+    expect(acknowledged).toEqual(['query-1', 'query-2'])
+    void channel.stop()
+  })
+
   it('WhatsApp counts as reached once Meta has checked the address, before any message', async () => {
     let receive!: (request: import('@valley/plugin-sdk/pluginWebhook').PluginWebhookRequest) => void
     const respond = vi.fn(async () => {}), before = backendApi()

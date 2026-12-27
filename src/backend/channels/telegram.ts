@@ -135,7 +135,10 @@ export function parseAttachment(m: TgMessage): TgAttachmentSpec | null {
   return null
 }
 
-const writer = (user: TgUser | undefined, chatType: string | undefined): Pick<ChannelLifecycleEvent, 'senderId' | 'from' | 'chatType'> => ({ ...(user?.id !== undefined ? { senderId: String(user.id) } : {}), from: user?.username || user?.first_name, chatType: verifiedChatType(chatType) })
+/** The accounts Telegram uses for everybody who acts as an anonymous administrator, as a channel, or for a linked channel's posts. */
+const SHARED_ACCOUNTS = [1087968824, 136817688, 777000]
+const personOf = (user: TgUser | undefined): { senderId?: string } => user?.id !== undefined && !SHARED_ACCOUNTS.includes(user.id) ? { senderId: String(user.id) } : {}
+const writer = (user: TgUser | undefined, chatType: string | undefined): Pick<ChannelLifecycleEvent, 'senderId' | 'from' | 'chatType'> => ({ ...personOf(user), from: user?.username || user?.first_name, chatType: verifiedChatType(chatType) })
 /** In a group, Telegram's own menu writes `/stop@botname`: for this bot that is the command `/stop`, and one for another bot stays a text. */
 function ownCommand(text: string | undefined, bot?: TelegramBot): string | undefined {
   const match = bot?.username ? /^(\/[a-z0-9_]+)@([a-z0-9_]+)(?=\s|$)/i.exec(text ?? '') : null
@@ -203,7 +206,8 @@ export function parseUpdates(json: unknown, bot?: TelegramBot): {
       messages.push({
         providerEventId: String(u.update_id),
         ...(cb.message?.message_id !== undefined ? { providerMessageId: String(cb.message.message_id) } : {}),
-        ...(cb.from?.id !== undefined ? { senderId: String(cb.from.id) } : {}),
+        // A press names its person; one under a shared account answers nothing.
+        ...personOf(cb.from),
         ...(cb.message?.message_thread_id !== undefined ? { topicId: String(cb.message.message_thread_id) } : {}),
         chatRef: String(cbChatId),
         chatType: verifiedChatType(cb.message?.chat?.type),
