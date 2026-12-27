@@ -5,7 +5,7 @@ const ruleSchema = z.object({ label: z.string().optional(), match: z.array(z.str
 export const routingSchema = z.object({ auto: z.boolean(), default: modelSchema, fast: modelSchema.optional(), rules: z.array(ruleSchema).max(100) }).strict()
 /** Routing as a note holds it: keys of an older or newer version are not read, and never make the note invalid. */
 export const savedRoutingSchema = z.object({ auto: z.boolean(), default: modelSchema.strip(), fast: modelSchema.strip().optional(), rules: z.array(ruleSchema.strip()).max(100) })
-export const commandSchema = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), description: z.string().optional(), prompt: z.string().trim().min(1) }).strict()
+export const commandSchema = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), description: z.string().optional(), argument: z.string().optional(), prompt: z.string().trim().min(1) }).strict()
 export const includesSchema = z.array(z.string().min(1).max(4096)).max(64).default([])
 export const conversationSettingsSchema = z.object({
   schemaVersion: z.literal(1).default(1),

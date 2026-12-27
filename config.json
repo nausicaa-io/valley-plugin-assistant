@@ -349,6 +349,26 @@
                 },
                 "compacting": {
                   "type": "boolean"
+                },
+                "breakdown": {
+                  "type": "object",
+                  "properties": {
+                    "systemTokens": {
+                      "type": "number"
+                    },
+                    "toolsTokens": {
+                      "type": "number"
+                    },
+                    "messageTokens": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "systemTokens",
+                    "toolsTokens",
+                    "messageTokens"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -505,6 +525,9 @@
             "pattern": "^[a-z0-9][a-z0-9_-]*$"
           },
           "description": {
+            "type": "string"
+          },
+          "argument": {
             "type": "string"
           },
           "prompt": {
@@ -4912,6 +4935,26 @@
                                         },
                                         "compacting": {
                                           "type": "boolean"
+                                        },
+                                        "breakdown": {
+                                          "type": "object",
+                                          "properties": {
+                                            "systemTokens": {
+                                              "type": "number"
+                                            },
+                                            "toolsTokens": {
+                                              "type": "number"
+                                            },
+                                            "messageTokens": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "systemTokens",
+                                            "toolsTokens",
+                                            "messageTokens"
+                                          ],
+                                          "additionalProperties": false
                                         }
                                       },
                                       "required": [
@@ -5416,6 +5459,26 @@
                                     },
                                     "compacting": {
                                       "type": "boolean"
+                                    },
+                                    "breakdown": {
+                                      "type": "object",
+                                      "properties": {
+                                        "systemTokens": {
+                                          "type": "number"
+                                        },
+                                        "toolsTokens": {
+                                          "type": "number"
+                                        },
+                                        "messageTokens": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "systemTokens",
+                                        "toolsTokens",
+                                        "messageTokens"
+                                      ],
+                                      "additionalProperties": false
                                     }
                                   },
                                   "required": [
@@ -5919,6 +5982,26 @@
                                 },
                                 "compacting": {
                                   "type": "boolean"
+                                },
+                                "breakdown": {
+                                  "type": "object",
+                                  "properties": {
+                                    "systemTokens": {
+                                      "type": "number"
+                                    },
+                                    "toolsTokens": {
+                                      "type": "number"
+                                    },
+                                    "messageTokens": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "systemTokens",
+                                    "toolsTokens",
+                                    "messageTokens"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               },
                               "required": [
@@ -6427,6 +6510,26 @@
                             },
                             "compacting": {
                               "type": "boolean"
+                            },
+                            "breakdown": {
+                              "type": "object",
+                              "properties": {
+                                "systemTokens": {
+                                  "type": "number"
+                                },
+                                "toolsTokens": {
+                                  "type": "number"
+                                },
+                                "messageTokens": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "systemTokens",
+                                "toolsTokens",
+                                "messageTokens"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
