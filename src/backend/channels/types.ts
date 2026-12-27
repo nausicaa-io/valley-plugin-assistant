@@ -1,9 +1,7 @@
 /**
- * The pluggable remote-messaging contract. Telegram and WhatsApp implement the
- * same interface and register with the
- * `ChannelManager`. Adapters never touch the agent loop or driver events
- * directly — they push inbound messages through `ctx.onMessage`, and the manager
- * fans those out to the renderer over one channel-agnostic event.
+ * The incoming side of a channel. Telegram and WhatsApp implement the same interface and register with the
+ * `ChannelManager`. Adapters never touch the agent loop: they hand every message to `ctx.ingest`, which stores it
+ * before the provider is told that it arrived. Sending is `adapters/<channel>/index.ts`, through the delivery queue.
  */
 import type { ChannelMediaMetadata, ContactCard } from '../../contracts/channel'
 
@@ -19,6 +17,12 @@ export interface ChannelInboundMessage {
   callbackQueryId?: string
   callbackMessageId?: string
   receivedAt?: number
+  /** Telegram's album: one update per file, joined into one message by the ingestion queue. */
+  albumId?: string
+  /** The message this one answers, as the provider hands it over: who wrote it (`own`: the bot itself) and what it said. */
+  quote?: { from?: string; own?: true; text: string }
+  /** It waited while Valley was closed or could not reach the provider. */
+  late?: boolean
   contacts?: ContactCard[]
   location?: { latitude: number; longitude: number; name?: string; address?: string; livePeriod?: number }
   media?: InboundMediaSpec[]
@@ -28,8 +32,8 @@ export interface ChannelInboundMessage {
   from?: string
   text: string
   /**
-   * Callback payload from a tapped choice button (the `value` of a `sendButtons`
-   * choice). Present instead of meaningful `text` for button clicks.
+   * Callback payload from a tapped choice button (the `value` of its choice).
+   * Present instead of meaningful `text` for button clicks.
    */
   data?: string
   /** Files the user sent, already downloaded into the realm by the adapter. */
@@ -59,6 +63,10 @@ export interface ChannelLifecycleEvent {
   providerEventId: string
   chatRef: string
   providerMessageId: string
+  /** Who edited or reacted; without it neither is taken. */
+  senderId?: string
+  from?: string
+  chatType?: ChannelInboundMessage['chatType']
   state?: 'DELIVERED' | 'READ' | 'FAILED'
   emoji?: string
   text?: string
@@ -66,24 +74,8 @@ export interface ChannelLifecycleEvent {
   location?: ChannelInboundMessage['location']
 }
 
-/** A file the adapter downloaded and hands to the manager to persist in the realm. */
-export interface InboundDownload {
-  bytes: Uint8Array
-  fileName: string
-  chatRef: string
-  mime?: string
-  kind?: InboundAttachmentRef['kind']
-}
-
-/** One tappable choice in a `sendButtons` prompt. */
-export interface ChannelButton {
-  label: string
-  value: string
-}
-
 /** Non-secret adapter config passed to a running channel instance. */
 export interface ChannelRuntimeConfig {
-  attachment?: { fileName: string; mime: string; kind: string }
   type: string
   phoneNumberId?: string
   graphVersion?: string
@@ -100,20 +92,17 @@ export interface MessagingChannelContext {
   secrets?: Record<string, string | null>
   /** Allow-list of chat references; empty means accept none (safe default). */
   allowFrom: string[]
-  onMessage: (msg: ChannelInboundMessage) => void | Promise<void>
+  /** Where Telegram was read up to, kept over a restart. */
+  position?: import('./position').TelegramPosition
+  /** An edit or a reaction: stored like a message, and handled after the messages that came before it. */
+  ingestEvent?: (event: ChannelLifecycleEvent) => Promise<void>
   onLifecycle?: (event: ChannelLifecycleEvent) => void | Promise<void>
-  ingest?: (msg: ChannelInboundMessage) => Promise<void>
+  /** Resolves once the message is stored; a rejection means the provider has to hand it over again. */
+  ingest: (msg: ChannelInboundMessage) => Promise<void>
   /** A message the sender gate refused: only `/pair` and the list "Tried to write" ever see it. It must not throw. */
   onRefused?: (msg: ChannelInboundMessage) => Promise<void>
   onError: (error: string) => void
   onConnectionChange?: () => void
-  /**
-   * Persist a file the adapter downloaded into the realm (the manager owns the
-   * realm root + containment) and return its realm-relative path. Adapters that
-   * receive inbound files call this before `onMessage` so the message can carry
-   * realm paths, not raw bytes.
-   */
-  saveInbound: (download: InboundDownload) => Promise<{ id: string; path: string }>
 }
 
 export interface MessagingChannel {
@@ -131,22 +120,6 @@ export interface MessagingChannel {
   start(ctx: MessagingChannelContext): void
   /** Stop the loop. */
   stop(): void | Promise<void>
-  /** Send an outbound message using an explicit token (manager resolves it). */
-  send(token: string, chatRef: string, text: string, config?: ChannelRuntimeConfig): Promise<void>
-  /**
-   * Send a message with tappable choice buttons. Each button's `value` comes back
-   * as `ChannelInboundMessage.data`. Optional — the manager falls back to `send`
-   * with the choices appended as text for adapters that don't implement it.
-   */
-  sendButtons?(token: string, chatRef: string, text: string, buttons: ChannelButton[], config?: ChannelRuntimeConfig): Promise<void>
-  /**
-   * Send a local file of any type as an attachment with an optional caption.
-   * `absPath` is an absolute on-disk path (the manager resolves the realm-relative
-   * path and guarantees containment); the adapter picks the right transport by file
-   * type (image / audio / video / document). Optional — the manager falls back to
-   * `send` with the file name as text for adapters that don't implement it.
-   */
-  sendAttachment?(token: string, chatRef: string, absPath: string, caption?: string, config?: ChannelRuntimeConfig): Promise<void>
   /**
    * Register the bot's slash-commands with the platform so its native "/"
    * autocomplete menu lists them (e.g. Telegram's `setMyCommands`). Optional and

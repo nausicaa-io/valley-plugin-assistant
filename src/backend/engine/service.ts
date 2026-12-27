@@ -58,6 +58,8 @@ import { callBudget } from './callBudget'
 import { TrajectoryRecorder } from '../trajectory/recorder'
 import { clearTrajectory, trajectorySink, trajectoryStatistics } from '../trajectory/store'
 import { channelConversationId } from '../channels/conversation'
+import { incomingContext } from '../channels/incoming'
+import { LiveReply } from '../channels/liveReply'
 
 // A missing or closed originating window is an explicit unavailable result; no other window is ever chosen.
 // A provider's first output can take well over 10 s on a long context; a stuck host step still stops at its own 10 s.
@@ -98,6 +100,8 @@ export class AssistantRuntime {
   private naming = new Map<string, { runId: string; model: ReturnType<typeof route> }>()
   /** Conversations whose message typed in Valley is on its way to the channel chat. */
   private typed = new Map<string, Promise<void>>()
+  /** The answer each running turn writes into its Telegram chat. */
+  private live = new Map<string, LiveReply>()
   readonly store: ChatStore
   readonly coordinator: SessionCoordinator
   readonly channels: ChannelBus
@@ -134,7 +138,7 @@ export class AssistantRuntime {
         const replies = owner ? this.repliesFor(channelStore(owner), new ChannelBus(channelStore(owner), async () => { throw new Error('Local delivery uses the conversation transcript') }, owner), owner) : this.replies
         // What was typed in Valley reaches the phone before its answer.
         await this.typed.get(session.conversationId)
-        const delivery = await replies.deliver(session)
+        const delivery = await replies.deliver(session, this.live.get(session.conversationId))
         for (const error of delivery.errors) api.rpc.emit('delivery.error', { conversationId: session.conversationId, error })
       },
       publish: (session, event, owner) => (owner ?? this.api).rpc.emit('session.changed', { session, event })
@@ -153,10 +157,10 @@ export class AssistantRuntime {
   }
   async restore() {
     await this.channels.deliveries.recover(); await this.replies.recover(); await this.coordinator.restore()
-    // A manual reply that was accepted by the provider but not yet added to its conversation when the app stopped.
+    // A manual reply that was sent, or waits to be, but was not yet added to its conversation when the app stopped.
     const channels = channelStore()
     for (const channelId of await channels.channels()) for (const delivery of await channels.all<OutboundDelivery>(channelId, 'delivery')) {
-      if (!delivery.id.startsWith('manual:') || !['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state) || delivery.content.type !== 'text') continue
+      if (!delivery.id.startsWith('manual:') || delivery.state === 'FAILED' || delivery.content.type !== 'text') continue
       const id = delivery.destination.conversationId
       if (!await this.store.exists(id) || (await this.store.log(id)).messages.some(message => message.channelDeliveryId === delivery.id)) continue
       const thread = await readChat(REALM_ROOT, id)
@@ -172,7 +176,7 @@ export class AssistantRuntime {
     }, api)
   }
   /**
-   * Adds a delivered manual reply to its conversation. A turn that started while it was on its way holds the conversation:
+   * Adds a manual reply to its conversation. A turn that started while it was on its way holds the conversation:
    * the reply is added once that turn settled, and after a restart by `restore()`. It is never sent again for it.
    */
   private async keepManualReply(conversationId: string, id: string, text: string, api: PluginBackendOperationContext['api']): Promise<void> {
@@ -187,9 +191,9 @@ export class AssistantRuntime {
     }
   }
   /**
-   * Sends the person's text into the channel chat as the bot. Rejects only when the message is not known to have arrived;
-   * the same `id` again never sends a second one: a delivered message is only confirmed, one with an unknown outcome is
-   * refused, and with `again` one the channel certainly did not take is tried once more.
+   * Sends the person's text into the channel chat as the bot. Rejects only when the channel refused it; one that waits, or
+   * that may not have arrived, stands in the conversation with that state. The same `id` again never sends a second one,
+   * and with `again` one the channel certainly did not take is tried once more.
    */
   async sendAsChannel(input: { id: string; conversationId: string; text: string; again?: boolean }, api: PluginBackendOperationContext['api'] = this.api) {
     const channels = new ChannelBus(channelStore(api), async () => { throw new Error('Local delivery uses the conversation transcript') }, api)
@@ -199,8 +203,7 @@ export class AssistantRuntime {
     if (!['IDLE', 'AWAITING_QUESTION', 'INTERRUPTED', 'FAILED'].includes(current.state)) throw new Error('Wait for the current turn before sending a manual reply')
     const id = `manual:${thread.id}:${input.id}`
     const delivery = await channels.send({ id, conversationId: thread.id, destination: { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType }, content: { type: 'text', text: input.text } }, input.again)
-    if (delivery.state === 'UNKNOWN' || delivery.state === 'DISPATCHING') throw new Error(t('assistant.channel.sendUnknown', { error: delivery.error ?? delivery.state.toLowerCase() }))
-    if (!['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state)) throw new Error(delivery.error ?? `Message is ${delivery.state.toLowerCase()}`)
+    if (delivery.state === 'FAILED') throw new Error(delivery.error ?? 'Message was refused')
     await this.keepManualReply(thread.id, id, input.text, api)
     return this.coordinator.snapshot(thread.id)!
   }
@@ -575,6 +578,8 @@ export class AssistantRuntime {
     const imageAccess: ImageAccess = imageModel && connectionSeesImages(config.connections, imageModel) ? { native: true } : { native: false, vision: await visionReader(settings.imageReader, api) }
     if (turn) {
       const blocks: string[] = [], images: AiImageRef[] = []
+      const written = await incomingContext(channelStore(api), thread, turn.id)
+      if (written) blocks.push(written)
       if (turn.questionId) {
         const question: Question | undefined = (await store.log(thread.id)).questions.get(turn.questionId)
         if (!question || question.conversationId !== thread.id || question.state !== 'ANSWERED' || question.answer?.text !== turn.text || question.answer.option !== turn.answerOption) throw new Error('Question answer binding is invalid')
@@ -600,7 +605,7 @@ export class AssistantRuntime {
         } catch (error) { if (isBudgetHold(error)) throw refusedTurn(error); unreadable.add(attachment.path); blocks.push(`[Attachment ${attachment.fileName} preserved; extraction unavailable: ${String(error)}]`) }
         trajectory.context({ source: 'attachment', text: blocks.slice(before).join('\n\n'), startedAt: extractionStarted, failed: unreadable.has(attachment.path) })
       }
-      const userMessage = { id: turn.id, role: 'user' as const, ...answer, ingestionState: 'complete' as const, content: [...blocks, turn.text].filter(Boolean).join('\n\n'), displayContent: display ?? (turn.text || undefined), attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata, warning: unreadable.has(item.path) })), ...(images.length ? { images } : {}), ts: Date.now() }
+      const userMessage = { id: turn.id, role: 'user' as const, ...answer, ingestionState: 'complete' as const, content: [...blocks, turn.text].filter(Boolean).join('\n\n'), displayContent: display ?? (turn.text || (written ? blocks.slice(1).join('\n\n') : undefined)), attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata, warning: unreadable.has(item.path) })), ...(images.length ? { images } : {}), ts: Date.now() }
       await controls.update(value => { const index = value.messages.findIndex(message => message.id === userMessage.id); if (index < 0) throw new Error('User message disappeared during attachment extraction'); value.messages[index] = userMessage })
     }
     const chosen = route({ text: thread.messages.at(-1)?.content ?? '', override: thread.model, connections: config.connections, configured: config.providers.filter(value => value.configured).map(value => value.provider), modelFor: provider => config.providers.find(value => value.provider === provider)?.models[0]?.id }, routing)
@@ -654,7 +659,7 @@ export class AssistantRuntime {
       }
     }
     const controller = new AbortController(), abort = () => controller.abort()
-    let presence: ReturnType<typeof channelPresence> | undefined
+    let presence: ReturnType<typeof channelPresence> | undefined, live: LiveReply | undefined
     controls.signal.addEventListener('abort', abort, { once: true })
     if (controls.signal.aborted) abort()
     const operation: PluginBackendOperationContext = { id: runId, cancellation: valleyCancellationOf(controller), api: api }
@@ -828,7 +833,11 @@ export class AssistantRuntime {
       await controls.state('INFERRING')
       const replyDestination = thread.channelId && thread.chatRef && (thread.source === 'telegram' || thread.source === 'whatsapp') ? { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType } : undefined
       const inbound = replyDestination && turn ? await channels.store.get<InboundReceipt>(replyDestination.channelId, 'receipt', turn.id) : undefined
-      presence = replyDestination ? channelPresence({ runId, destination: replyDestination, messageId: inbound?.providerMessageId, send: value => channels.send(value), signal: content => channelManager.dispatch(replyDestination, content, undefined, api), cancellation: controller.signal }) : undefined
+      if (replyDestination?.kind === 'telegram') {
+        live = new LiveReply({ dispatch: content => channelManager.dispatch(replyDestination, content, undefined, api), waits: () => channels.deliveries.waits(replyDestination), ready: async () => this.typed.get(thread.id) }, replyDestination)
+        this.live.set(thread.id, live)
+      }
+      presence = replyDestination ? channelPresence({ runId, destination: replyDestination, messageId: inbound?.providerMessageId, send: async value => channels.send(value.id.startsWith('opening:') ? { ...value, replaces: await live?.take() } : value), signal: content => channelManager.dispatch(replyDestination, content, undefined, api), cancellation: controller.signal }) : undefined
       await runTurn({ runId, chatId: thread.id, request: { requestId: crypto.randomUUID(), provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model, reasoningEffort: thread.reasoningEffort, conversationId: thread.id, origin: thread.source ? 'channel' : 'ui', messages: [{ role: 'system', content: systemText }, ...history()], tools: registry.descriptors(new Set(), thread.mode === 'plan') } }, operation, {
         progress: event => { if (event.type !== 'tool_call' || !unproductive(event.call)) progress.advance() },
         event: event => {
@@ -840,10 +849,12 @@ export class AssistantRuntime {
             if (message.role === 'assistant') opened = true
             streaming = ''; queuedStream = undefined; events = events.then(() => controls.message(message))
             // A failed opening line never stops the turn; the final answer is still delivered.
-            if (presence && message.role === 'assistant' && message.toolCalls?.length) { const open = presence; events = events.then(() => this.typed.get(thread.id)).then(() => open.open(message.content).catch(() => undefined)) }
+            if (presence && message.role === 'assistant' && message.toolCalls?.length) { const open = presence; events = events.then(() => this.typed.get(thread.id)).then(() => open.open(message.content).catch(() => undefined)).then(() => live?.drop()) }
+            else if (message.role === 'assistant') live?.finish(message.content)
           }
           if (event.type === 'text') {
             streaming = String(event.text)
+            live?.show(streaming)
             if (Date.now() - lastStream > 100) {
               lastStream = Date.now()
               // Each streaming update saves the whole conversation; one still waiting behind a slow save takes the newer text instead of queueing another save.
@@ -907,7 +918,7 @@ export class AssistantRuntime {
       trajectory.close('completed')
       if (settings.automaticChatNaming && thread.titleOrigin === 'fallback') this.naming.set(thread.id, { runId, model: chosen })
       progress.stage('closing the conversation scope')
-    } catch (error) { trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { presence?.stop(); await trajectory.flush(); offScope(); controls.signal.removeEventListener('abort', abort); if (boundScope) await api.agent.close(boundScope).catch(() => undefined); await api.agent.close(scopeId) }
+    } catch (error) { live?.stop(); if (this.live.get(thread.id) === live) this.live.delete(thread.id); trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { presence?.stop(); await trajectory.flush(); offScope(); controls.signal.removeEventListener('abort', abort); if (boundScope) await api.agent.close(boundScope).catch(() => undefined); await api.agent.close(scopeId) }
   }
   /**
    * `compact now`: runs a compaction of the conversation as its own run (queued behind a running turn, Stop cancels it).

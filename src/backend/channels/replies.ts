@@ -3,6 +3,7 @@ import type { DeliveryReceipt, MessageContent, MessageDestination } from '../../
 import type { AiChatThread } from '../../types'
 import type { ChannelStore } from '../persistence/channelStore'
 import { chatStore, type ChatStore } from '../persistence/chatStore'
+import { planDelivery, replyDelivery, typedDelivery } from '../../delivery'
 import { questionCallback, questionShortId } from '../../questions'
 import { runExclusive } from '../fileQueue'
 import { ChannelActions, ChannelChoices } from './actions'
@@ -11,6 +12,7 @@ import { questionContent, valleyQuestion } from './questionForms'
 import { answeredInValleyOnly } from '../questions'
 import { t } from '../runtime'
 import type { ChannelBus } from './bus'
+import type { LiveReply } from './liveReply'
 
 interface ReplyProjection {
   id: string
@@ -18,6 +20,8 @@ interface ReplyProjection {
   destination: MessageDestination
   /** The reply's text, or the question it asks with its buttons (Telegram) or its WhatsApp form. */
   content: MessageContent
+  /** The message the reply was streamed in, which it finishes. */
+  replaces?: string
   state: 'READY'
 }
 interface ReviewProjection {
@@ -57,7 +61,7 @@ export class ChannelReplyService {
     return this.channels.put(value.destination.channelId!, 'reply', value)
   }
   /** Sends one delivery. One the channel refuses (a closed WhatsApp window) is an error of the result, never of the turn. */
-  private async send(result: ReplyDeliveryResult, input: { id: string; destination: MessageDestination; content: MessageContent }): Promise<DeliveryReceipt | undefined> {
+  private async send(result: ReplyDeliveryResult, input: { id: string; destination: MessageDestination; content: MessageContent; replaces?: string }): Promise<DeliveryReceipt | undefined> {
     try {
       const receipt = await this.bus.send({ ...input, conversationId: input.destination.conversationId })
       result.receipts.push(receipt)
@@ -78,11 +82,11 @@ export class ChannelReplyService {
   async typed(thread: AiChatThread, turn: { id: string; text: string; files?: string[] }): Promise<ReplyDeliveryResult> {
     const result: ReplyDeliveryResult = { receipts: [], errors: [] }, destination = channelPlace(thread)
     const text = [turn.text.trim(), ...(turn.files ?? []).map(name => `[${name}]`)].filter(Boolean).join('\n')
-    if (destination && text) await this.send(result, { id: `typed:${thread.id}:${turn.id}`, destination, content: { type: 'text', text: t('assistant.channel.typedInValley', { text }) } })
+    if (destination && text) await this.send(result, { id: typedDelivery(thread.id, turn.id), destination, content: { type: 'text', text: t('assistant.channel.typedInValley', { text }) } })
     return result
   }
 
-  async deliver(session: SessionSnapshot): Promise<ReplyDeliveryResult> {
+  async deliver(session: SessionSnapshot, live?: Pick<LiveReply, 'takeFor'>): Promise<ReplyDeliveryResult> {
     const result: ReplyDeliveryResult = { receipts: [], errors: [] }
     const thread = session.thread, destination = channelPlace(thread)
     if (!thread || !destination) return result
@@ -90,7 +94,7 @@ export class ChannelReplyService {
     const lastIndex = [...thread.messages].reverse().findIndex(message => message.role === 'assistant' && Boolean(message.id && message.content && !message.toolCalls?.length && (!message.error || message.failure)))
     const index = lastIndex < 0 ? -1 : thread.messages.length - 1 - lastIndex
     if (index < 0 || thread.messages.slice(index + 1).some(message => message.role === 'user')) return result
-    const message = thread.messages[index], id = `reply:${thread.id}:${message.id}`
+    const message = thread.messages[index], id = replyDelivery(thread.id, message.id!)
     if (message.channelDeliveryId) return result
     const buttons: OpenButtons['open'] = []
     const sent = await runExclusive(`reply:${id}`, async () => {
@@ -99,17 +103,19 @@ export class ChannelReplyService {
       const asking = message.question && thread.question?.id === message.question.id ? thread.question : undefined, fresh = !reply
       if (!reply) {
         reply = { id, conversationId: thread.id, destination, content: !asking ? { type: 'text', text: message.content } : answeredInValleyOnly(asking, thread) ? valleyQuestion(asking, t) : questionContent(asking, destination.kind as 'telegram' | 'whatsapp', t), state: 'READY' }
+        const replaces = reply.content.type === 'text' ? await live?.takeFor(reply.content.text) : undefined
+        if (replaces) reply.replaces = replaces
         await this.persist(reply)
       }
-      const receipt = await this.send(result, { id, destination: reply.destination, content: reply.content })
+      const receipt = await this.send(result, { id, destination: reply.destination, content: reply.content, ...(reply.replaces ? { replaces: reply.replaces } : {}) })
       if (reached(receipt) && message.question && (asking || fresh) && reply.content.type === 'buttons' && receipt.providerMessageIds[0]) buttons.push({ messageId: receipt.providerMessageIds[0], destination: reply.destination, questionId: message.question.id })
       return receipt
     })
     const plan = thread.plan
     // The last person who wrote in a group did not ask for a plan ordered in Valley: no button there may start it.
-    if (reached(sent) && plan?.status === 'review' && answeredInValleyOnly(plan, thread)) await this.send(result, { id: `plan-review:${thread.id}:${plan.id}:${plan.revision}:valley`, destination, content: { type: 'text', text: t('assistant.plan.reviewInValley') } })
+    if (reached(sent) && plan?.status === 'review' && answeredInValleyOnly(plan, thread)) await this.send(result, { id: `${planDelivery(thread.id, plan.id, plan.revision ?? 0)}:valley`, destination, content: { type: 'text', text: t('assistant.plan.reviewInValley') } })
     else if (reached(sent) && plan?.status === 'review' && plan.revision && plan.artifactHash && plan.instructionSnapshotId && thread.channelSenderId) {
-      const reviewId = `plan-review:${thread.id}:${plan.id}:${plan.revision}`
+      const reviewId = planDelivery(thread.id, plan.id, plan.revision)
       await runExclusive(`reply:${reviewId}`, async () => {
         let review = await this.channels.get<ReviewProjection>(channelId, 'reply', reviewId)
         if (!review) {

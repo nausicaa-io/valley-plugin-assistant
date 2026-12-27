@@ -89,7 +89,6 @@ interface StableState {
 class AssistantStore {
   readonly api: ValleyPluginApi
   private sessions = new Map<string, SessionSnapshot>()
-  private deliveryErrors = new Map<string, string>()
   private conversationErrors = new Map<string, string>()
   private admissions = new Map<string, Set<AbortController>>()
   private offConversations: (() => void) | null = null
@@ -156,7 +155,8 @@ class AssistantStore {
     })
     this.offSessions = api.backend.on('session.changed', value => this.acceptSession((value as { session: SessionSnapshot }).session))
     this.offBackendErrors = [
-      api.backend.on('delivery.error', value => { const event = value as { conversationId: string; error: string }; this.deliveryErrors.set(event.conversationId, event.error); if (this.state.active?.id !== event.conversationId) this.erroredChats.add(event.conversationId); this.notify() }),
+      // The reason stands at the message itself (transcript/DeliveryState.tsx); the chat list marks a chat that is not open.
+      api.backend.on('delivery.error', value => { const { conversationId } = value as { conversationId: string }; if (this.state.active?.id !== conversationId) this.erroredChats.add(conversationId); this.notify() }),
       api.backend.on('configuration.error', value => { const event = value as { path: string; message: string }; this.state.error = `${event.path}: ${event.message}`; this.notify() }),
       api.backend.on('backendError', value => { this.state.error = String(value); this.notify() })
     ]
@@ -201,7 +201,6 @@ class AssistantStore {
     if (session.thread && known && (known.titleRevision ?? 0) > (session.thread.titleRevision ?? 0)) session = { ...session, thread: { ...session.thread, title: known.title, titleOrigin: known.titleOrigin, titleRevision: known.titleRevision } }
     this.sessions.set(session.conversationId, session)
     if (session.thread && this.state.active?.id === session.conversationId) this.state.active = { ...session.thread, pendingMessages: session.queue.map(turn => ({ id: turn.id, text: turn.text, attachments: turn.attachments })) }
-    if (!['IDLE', 'FAILED', 'INTERRUPTED'].includes(session.state)) this.deliveryErrors.delete(session.conversationId)
     if (['IDLE', 'FAILED', 'AWAITING_QUESTION', 'INTERRUPTED'].includes(session.state)) void this.reloadThreads().catch(() => {})
     this.notify()
   }
@@ -289,7 +288,7 @@ class AssistantStore {
       currentTurnId: sessionBusy ? session?.currentTurn?.id : undefined,
       lastModel: this.state.lastModel,
       dangerous: this.state.config?.guard.dangerousMode ?? null,
-      error: session?.error || this.conversationErrors.get(activeId ?? '') || this.deliveryErrors.get(activeId ?? '') || this.state.error || (!this.state.ready ? this.initializationError ?? null : null),
+      error: session?.error || this.conversationErrors.get(activeId ?? '') || this.state.error || (!this.state.ready ? this.initializationError ?? null : null),
       canGoBack: this.chatHistoryIndex > 0,
       canGoForward: this.chatHistoryIndex < this.chatHistory.length - 1
     }
@@ -729,9 +728,9 @@ class AssistantStore {
 
   /**
    * Speak into a Telegram or WhatsApp conversation **as the bot** — no model call.
-   * The text goes out over the channel first, and only a delivered message is
-   * appended here, so a failed send never leaves a phantom line the remote side
-   * never saw; it rejects, and the composer keeps the text. It lands as an
+   * The text goes out over the channel first. One the channel refused rejects, and
+   * the composer keeps the text; one that waits or may not have arrived stands in
+   * the chat with that state and its "Send again". It lands as an
    * `assistant` message because that is what the bot said: it renders on the
    * bot's side and stays in the model's context for the next turn. The same text
    * tried again keeps its identity, so a message that did arrive is never sent twice.

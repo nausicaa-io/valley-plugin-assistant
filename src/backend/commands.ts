@@ -86,7 +86,11 @@ export function assistantCommands({ runtime, accepted, submit }: Ports) {
   }
   // Undo rewrites the exact bytes of a bounded conversation without attachments (threads.ts restoreChat).
   const removal = (operation: 'cleared' | 'deleted'): Operation => async ({ input }, owner) => {
-    const { id } = parse(chat, input), snapshot = runtime.coordinator.snapshot(id) ? null : await captureChat(REALM_ROOT, id, owner)
+    const { id } = parse(chat, input)
+    await existing(id, owner)
+    const snapshot = runtime.coordinator.snapshot(id) ? null : await captureChat(REALM_ROOT, id, owner)
+    // Asked last, or a turn that starts during the reads above would be stopped and removed.
+    if (!settled(id)) throw refused('CONVERSATION_BUSY', t('assistant.error.stopClear'))
     await runtime.coordinator.remove(id, owner)
     await (operation === 'deleted' ? deleteChat : clearChat)(REALM_ROOT, id, owner)
     changed(id, operation)
@@ -105,19 +109,26 @@ export function assistantCommands({ runtime, accepted, submit }: Ports) {
     return readSettingsDocument(REALM_ROOT, owner)
   }
 
+  // A command writes only to a conversation of the app: a Telegram or WhatsApp chat would send the answer to other people.
+  const addressed = async (id: string, owner: Owner): Promise<void> => {
+    const thread = await accepted(() => readChat(REALM_ROOT, id, owner), true).catch((error: unknown) => { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'not-applied' }) })
+    if (!thread) throw missing()
+    if (thread.source) throw refused('REMOTE_CONVERSATION', t('assistant.error.remoteMessage'))
+  }
+
   // A turn waits for its own end, beside the bound of ordinary requests.
   const turns: Record<string, Run> = {
     sessionSubmitCommand: async (input, owner, context) => {
-      const value = parse(z.object({ id: z.string().min(1).max(512), conversationId: z.string().min(1).max(256), text: z.string().min(1).max(500000) }).strict(), input)
+      // `approval:` names the turn an approved plan starts (engine/service.ts); a caller cannot take that name.
+      const value = parse(z.object({ id: z.string().min(1).max(512).refine(id => !id.startsWith('approval:'), 'This turn id is reserved'), conversationId: z.string().min(1).max(256), text: z.string().min(1).max(500000) }).strict(), input)
+      await addressed(value.conversationId, owner)
       await submit(value, context, owner)
       return runtime.coordinator.waitForTurn(value.conversationId, value.id, context.cancellation)
     },
     // Owned by this backend, not by a window: the execution id is the turn id, so a reload neither cancels nor repeats the turn.
     sendMessageCommand: async (input, owner, context) => {
       const { id, text } = parse(message, input), turnId = context.execution.id
-      const thread = await accepted(() => readChat(REALM_ROOT, id, owner), true).catch((error: unknown) => { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'not-applied' }) })
-      if (!thread) throw missing()
-      if (thread.source) throw refused('REMOTE_CONVERSATION', t('assistant.error.remoteMessage'))
+      await addressed(id, owner)
       if (context.cancellation.aborted) throw refused('CANCELLED', 'The message was cancelled before it was sent')
       // A cancelled operation's own API refuses every further call, so after a cancel the history is read through the backend's API.
       const failed = async (error: unknown): Promise<never> => { throw await untouched(id, turnId, context.cancellation.aborted ? undefined : owner) && error && typeof error === 'object' ? Object.assign(error, { outcome: 'not-applied' }) : error }

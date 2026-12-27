@@ -2279,7 +2279,8 @@
           "kind": "backend",
           "handler": "sessionSubmitCommand"
         },
-        "noRevision": "creates"
+        "noRevision": "creates",
+        "requiresHumanApproval": true
       },
       {
         "id": "send-message",
@@ -4046,7 +4047,6 @@
           "handler": "configurationChannelsSetCommand"
         },
         "revisionMethod": "configurationChannelsRevision",
-        "sensitive": true,
         "requiresHumanApproval": true
       },
       {

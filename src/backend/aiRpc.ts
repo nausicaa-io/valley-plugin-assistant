@@ -23,6 +23,8 @@ const aiMessage = z.object({
   ingestionState: z.enum(['pending', 'complete']).optional(),
   stopped: z.boolean().optional(),
   channelDeliveryId: z.string().max(1024).optional(),
+  edited: z.number().optional(),
+  reactions: z.array(z.object({ emoji: z.string().max(16), by: z.string().max(128), name: z.string().max(64).optional() })).optional(),
   id: z.string().optional(),
   continuation: z.object({ provider: z.string().min(1).max(64), model: z.string().min(1).max(512), reasoningContent: z.string().max(4 * 1024 * 1024) }).strict().optional(),
   displayContent: z.string().optional(),

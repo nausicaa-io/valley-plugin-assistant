@@ -35,17 +35,36 @@ describe('backend-owned manual channel replies', () => {
     expect(channelFixture.infer).not.toHaveBeenCalled()
   })
 
-  it('does not replay a send whose provider outcome is unknown', async () => {
+  it('does not replay a send whose provider outcome is unknown; the message stands in the chat with that state', async () => {
     const thread = mirror()
     channelFixture.threads.set(thread.id, thread)
     const { runtime } = createBackendChannelFixture()
     channelFixture.dispatch.mockRejectedValueOnce(new Error('Connection lost after upload'))
     const input = { id: 'uncertain', conversationId: thread.id, text: 'Canopy update' }
-    await expect(runtime.sendAsChannel(input)).rejects.toThrow('Connection lost')
-    await expect(runtime.sendAsChannel(input)).rejects.toThrow('Connection lost')
+    await runtime.sendAsChannel(input)
+    await runtime.sendAsChannel(input)
     expect(channelFixture.dispatch).toHaveBeenCalledOnce()
-    expect(channelFixture.threads.get(thread.id)?.messages).toHaveLength(1)
+    expect(channelFixture.threads.get(thread.id)?.messages.slice(1)).toMatchObject([{ content: 'Canopy update', channelDeliveryId: 'manual:tg-telegram-123:uncertain' }])
     expect((await runtime.channels.store.get<OutboundDelivery>('telegram', 'delivery', 'manual:tg-telegram-123:uncertain'))?.state).toBe('UNKNOWN')
+  })
+
+  it('keeps a message written while offline in the chat; Valley sends it once by itself, also after a restart', async () => {
+    const thread = mirror()
+    channelFixture.threads.set(thread.id, thread)
+    const { runtime, data } = createBackendChannelFixture()
+    channelFixture.dispatch.mockRejectedValue(new Error('getaddrinfo ENOTFOUND api.telegram.org'))
+    const change = vi.spyOn(runtime.coordinator, 'change').mockRejectedValue(new Error('Crash before append'))
+    const input = { id: 'offline', conversationId: thread.id, text: 'On my way', again: true }
+    await runtime.sendAsChannel(input); await runtime.sendAsChannel(input)
+    expect(channelFixture.dispatch).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(change).toHaveBeenCalled())
+    await runtime.close(); runtime.channels.deliveries.close()
+    channelFixture.dispatch.mockReset().mockResolvedValue(['provider-manual'])
+    const restored = createBackendChannelFixture(data).runtime
+    await restored.restore()
+    expect(channelFixture.threads.get(thread.id)?.messages.at(-1)).toMatchObject({ channelDeliveryId: 'manual:tg-telegram-123:offline', content: 'On my way' })
+    await vi.waitFor(async () => expect((await restored.channels.store.get<OutboundDelivery>('telegram', 'delivery', 'manual:tg-telegram-123:offline'))?.state).toBe('ACCEPTED'))
+    expect(channelFixture.dispatch).toHaveBeenCalledOnce()
   })
 
   it('tries a message the channel certainly did not take once more under the same identity, never one it may have taken', async () => {
@@ -60,8 +79,8 @@ describe('backend-owned manual channel replies', () => {
     expect(channelFixture.threads.get(thread.id)?.messages.filter(message => message.content === refused.text)).toHaveLength(1)
     channelFixture.dispatch.mockClear().mockRejectedValueOnce(new Error('Connection lost after upload'))
     const uncertain = { id: 'uncertain', conversationId: thread.id, text: 'Moss update', again: true }
-    await expect(runtime.sendAsChannel(uncertain)).rejects.toThrow('Check the chat on the phone')
-    await expect(runtime.sendAsChannel(uncertain)).rejects.toThrow('Check the chat on the phone')
+    await runtime.sendAsChannel(uncertain)
+    await runtime.sendAsChannel(uncertain)
     expect(channelFixture.dispatch).toHaveBeenCalledOnce()
   })
 

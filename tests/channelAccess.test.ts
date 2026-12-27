@@ -130,7 +130,7 @@ describe('access to a running connection', () => {
   beforeEach(async () => {
     root = await fs.mkdtemp(join(tmpdir(), 'assistant-access-')); starts = 0; context = undefined; menus = []
     channelManager.registerFactory('telegram', (id, name) => {
-      const channel: MessagingChannel = { id, type: 'telegram', displayName: name, running: false, start(next) { context = next; channel.running = true; starts++ }, stop() { channel.running = false }, async send() {}, async registerCommands(_token, menu) { menus.push(menu) } }
+      const channel: MessagingChannel = { id, type: 'telegram', displayName: name, running: false, start(next) { context = next; channel.running = true; starts++ }, stop() { channel.running = false }, async registerCommands(_token, menu) { menus.push(menu) } }
       return channel
     }, ['api.telegram.org'])
   })
@@ -197,14 +197,15 @@ describe('access to a running connection', () => {
 
 describe('the adapters', () => {
   it('Telegram hands a refused message to the connection and nothing of it to a conversation', async () => {
+    const polls = () => fetchMock.mock.calls.filter(call => String(call[0]).includes('/getUpdates')).length
     const fetchMock = vi.fn(async (url: string) => String(url).includes('/getUpdates')
-      ? fetchMock.mock.calls.length === 1 ? { ok: true, json: async () => ({ ok: true, result: [{ update_id: 1, message: { message_id: 1, text: '/pair ABCD2345', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }, { update_id: 2, message: { message_id: 2, text: 'hello', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }] }) } : new Promise<never>(() => {})
+      ? polls() === 1 ?{ ok: true, json: async () => ({ ok: true, result: [{ update_id: 1, message: { message_id: 1, text: '/pair ABCD2345', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }, { update_id: 2, message: { message_id: 2, text: 'hello', chat: { id: 5150, type: 'private' }, from: { id: 5150 } } }] }) } : new Promise<never>(() => {})
       : { ok: true, json: async () => ({ ok: true, result: true }) })
     vi.stubGlobal('fetch', fetchMock)
     const allowFrom: string[] = [], ingest = vi.fn(async () => {}), onRefused = vi.fn(async () => { allowFrom.push('5150') })
     const channel = createTelegramChannel()
-    channel.start({ token: 'TOKEN', allowFrom, ingest, onRefused, onMessage: vi.fn(), onError: vi.fn(), saveInbound: vi.fn() })
-    await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1))
+    channel.start({ token: 'TOKEN', allowFrom, ingest, onRefused, onError: vi.fn() })
+    await vi.waitFor(() => expect(polls()).toBe(2))
     expect(onRefused).toHaveBeenCalledOnce()
     // Paired by the first message, heard with the second.
     expect(ingest.mock.calls).toMatchObject([[{ text: 'hello' }]])
@@ -217,7 +218,7 @@ describe('the adapters', () => {
     initBackend({ credentials: { verify: vi.fn(async ({ comparison, signature }: { comparison?: string; signature?: string }) => Boolean(signature) || comparison === 'verify') }, webhook: { listen: async () => ({ listenerId: 'gate', address: 'http://localhost' }), close: async () => {}, respond, onRequest: (callback: typeof receive) => { receive = callback; return () => {} } } } as unknown as PluginBackendApi)
     try {
       const onConnectionChange = vi.fn(), onRefused = vi.fn(async () => {}), channel = createWhatsAppChannel('gate')
-      channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: [], onRefused, onConnectionChange, onMessage: vi.fn(), onError: vi.fn(), saveInbound: vi.fn() })
+      channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: [], onRefused, onConnectionChange, ingest: vi.fn(async () => {}), onError: vi.fn() })
       await vi.waitFor(() => expect(receive).toBeDefined())
       const check = (token: string) => receive({ listenerId: 'gate', requestId: token, method: 'GET', path: `/?hub.mode=subscribe&hub.verify_token=${token}&hub.challenge=7`, headers: {}, bodyBase64: '' })
       check('guess')

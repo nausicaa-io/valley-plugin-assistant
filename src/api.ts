@@ -1,7 +1,7 @@
 import type { SettingsDocument } from './backend/configuration/settings'
 import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
 import type { DriverResult } from '@valley/plugin-sdk/types'
-import type { ChannelsInfo, AiStreamEvent, ChannelMessage } from './types'
+import type { ChannelsInfo, AiStreamEvent } from './types'
 import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardResult, AiModelsResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelAccessResult, ChannelsResult } from './apiTypes'
 export type ValleyPluginApi = HostApi & {
   assistant: AiDriver
@@ -85,13 +85,7 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         stop: (channelId, expectedRevisions) => driverCall('channels', 'stop', { channelId, expectedRevisions }) as Promise<ChannelsResult>,
         access: (channelId) => driverCall('channels', 'access', { channelId }) as Promise<ChannelAccessResult>,
         pair: (channelId) => driverCall('channels', 'pair', { channelId }) as Promise<ChannelAccessResult>,
-        allow: (channelId, senderId, chatRef) => driverCall('channels', 'allow', { channelId, senderId, chatRef }) as Promise<ChannelAccessResult>,
-        send: (channelId, chatRef, text) => driverCall('channels', 'send', { channelId, chatRef, text }),
-        sendButtons: (channelId, chatRef, text, buttons) =>
-          driverCall('channels', 'sendButtons', { channelId, chatRef, text, buttons }),
-        sendAttachment: (channelId, chatRef, path, caption) =>
-          driverCall('channels', 'sendAttachment', { channelId, chatRef, path, caption }),
-        onMessage: (cb) => api.backend.on('message', (payload) => cb(payload as ChannelMessage))
+        allow: (channelId, senderId, chatRef) => driverCall('channels', 'allow', { channelId, senderId, chatRef }) as Promise<ChannelAccessResult>
       }
   }
   configurations.set(result, { ready: () => refresh ?? (revision === undefined ? reload() : Promise.resolve()), dispose: () => { live = false; offConfiguration(); offRealm(); offFiles(); listeners.clear() } })

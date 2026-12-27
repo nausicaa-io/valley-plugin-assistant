@@ -27,6 +27,7 @@ import { useConversationStats } from './trajectory/client'
 import { Transcript, copyText } from './transcript/Transcript'
 import { buildTranscript, searchableMessages } from './transcript/model'
 import { selectToolStep, useCompactions } from './transcript/hooks'
+import { useDeliveries } from './transcript/DeliveryState'
 import { LiveMessageNavigator, NAVIGATOR_MIN_WIDTH, jumpToMessage, navigatorItems } from './MessageNavigator'
 import { refreshUtilitySummary, setAssistantWorkspaceView, useUtilityState } from './workspaceView'
 import { McpView } from './views/McpView'
@@ -411,6 +412,9 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
   const remoteLabel = source === 'whatsapp' ? 'WhatsApp' : uiText('auto.edbea9ff1a78')
   const remoteIconClass = source === 'whatsapp' ? 'assistant-wa-ico' : 'assistant-tg-ico'
 
+  const deliveryStates = useDeliveries(remote ? conversationId : undefined)
+  const deliveries = React.useMemo(() => remote && conversationId ? { states: deliveryStates, channel: remoteLabel, onResend: async (id: string) => { await api.backend.call('delivery.resend', { conversationId, id }) } } : undefined, [remote, conversationId, deliveryStates, remoteLabel])
+
   const danger = Boolean(snap.dangerous?.enabled)
   const fitInput = React.useCallback((el = inputRef.current): void => {
     if (!el) return
@@ -724,7 +728,7 @@ export const ChatView: FC<{ navigation?: MainWorkspaceViewProps['navigation']; s
             )}
           </div>
         )}
-        <Transcript items={transcript} messages={messages} conversationId={conversationId} stats={stats} busy={snap.activeBusy} phase={snap.phase} retry={snap.retry}
+        <Transcript items={transcript} messages={messages} conversationId={conversationId} deliveries={deliveries} stats={stats} busy={snap.activeBusy} phase={snap.phase} retry={snap.retry}
           showTimestamps={showTimestamps} questionStates={questionStates} questionFocus={questionFocus.current} searchCurrent={searchItem} searchIndex={searchPositions}
           plan={snap.active?.mode === 'plan' && snap.active.plan ? snap.active.plan : undefined} notice={commandNotice || undefined}
           onAnswer={(questionId, option) => { setAttachmentError(''); void store.answerQuestion(questionId, option).catch(error => setAttachmentError(error instanceof Error ? error.message : String(error))) }}

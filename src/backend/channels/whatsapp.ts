@@ -1,10 +1,9 @@
 import { t } from '../runtime'
 import { backendApi } from '../runtime'
-import { whatsappFetch, uploadFile, readBoundedMedia } from './network'
+import { whatsappFetch } from './network'
 import type { PluginWebhookRequest } from '@valley/plugin-sdk/pluginWebhook'
 import path from 'path-browserify'
 import type {
-  ChannelButton,
   ChannelLifecycleEvent,
   InboundMediaSpec,
   ChannelInboundMessage,
@@ -32,8 +31,6 @@ export interface WhatsAppMediaSpec {
   mime?: string
   metadata?: InboundMediaSpec['metadata']
 }
-
-export type ParsedWhatsAppMessage = ChannelInboundMessage & { mediaSpecs?: WhatsAppMediaSpec[] }
 
 export function whatsappWebhookPath(channelId: string): string {
   return `/assistant/whatsapp/${encodeURIComponent(channelId)}`
@@ -120,8 +117,8 @@ function webhookValues(payload: unknown): WhatsAppValue[] {
   const root = payload as { entry?: Array<{ changes?: Array<{ value?: WhatsAppValue }> }> } | null
   return asArray(root?.entry).flatMap(entry => asArray(entry.changes).map(change => change.value).filter((value): value is WhatsAppValue => Boolean(value)))
 }
-export function parseWhatsAppWebhook(payload: unknown): ParsedWhatsAppMessage[] {
-  const messages: ParsedWhatsAppMessage[] = []
+export function parseWhatsAppWebhook(payload: unknown): ChannelInboundMessage[] {
+  const messages: ChannelInboundMessage[] = []
   for (const value of webhookValues(payload)) for (const msg of asArray(value.messages)) {
     if (!msg.from || !msg.id || msg.reaction) continue
     const base: ChannelInboundMessage = { providerEventId: msg.id, providerMessageId: msg.id, senderId: msg.from, chatType: 'private', chatRef: msg.from, from: contactName(value, msg.from) ?? msg.from, text: '', ...(msg.timestamp && Number.isFinite(Number(msg.timestamp)) ? { receivedAt: Number(msg.timestamp) * 1000 } : {}), ...(msg.context?.id ? { replyToMessageId: msg.context.id } : {}) }
@@ -138,7 +135,7 @@ export function parseWhatsAppWebhook(payload: unknown): ParsedWhatsAppMessage[] 
     const fileName = media.filename || `${media.id}${mimeExtension(media.mime_type)}`
     const metadata: InboundMediaSpec['metadata'] = { media: type === 'document' ? 'file' : type === 'audio' ? media.voice ? 'voice' : 'audio' : type as 'image' | 'video' | 'sticker', providerFileId: media.id, animated: media.animated }
     const spec = { mediaId: media.id, kind: mediaKind(type, media.mime_type, fileName), fileName, mime: media.mime_type, metadata }
-    messages.push({ ...base, text: media.caption ?? '', mediaSpecs: [spec], media: [{ ...spec, provider: 'whatsapp' }] })
+    messages.push({ ...base, text: media.caption ?? '', media: [{ ...spec, provider: 'whatsapp' }] })
   }
   return messages
 }
@@ -151,7 +148,7 @@ export function parseWhatsAppLifecycle(payload: unknown): ChannelLifecycleEvent[
     }
     for (const msg of asArray(value.messages)) {
       if (!msg.id || !msg.from) continue
-      if (msg.reaction?.message_id) events.push({ type: 'reaction', providerEventId: msg.id, chatRef: msg.from, providerMessageId: msg.reaction.message_id, emoji: msg.reaction.emoji ?? '' })
+      if (msg.reaction?.message_id) events.push({ type: 'reaction', providerEventId: msg.id, chatRef: msg.from, senderId: msg.from, from: contactName(value, msg.from), chatType: 'private', providerMessageId: msg.reaction.message_id, emoji: msg.reaction.emoji ?? '' })
       else if (msg.type && !['text', 'button', 'interactive', 'image', 'audio', 'document', 'video', 'sticker', 'contacts', 'location'].includes(msg.type)) events.push({ type: 'unsupported', providerEventId: msg.id, chatRef: msg.from, providerMessageId: msg.id, error: `Unsupported WhatsApp message type: ${msg.type}` })
     }
   }
@@ -161,110 +158,6 @@ export function parseWhatsAppLifecycle(payload: unknown): ChannelLifecycleEvent[
 function isAllowed(chatRef: string, allowFrom: string[]): boolean {
   if (!allowFrom.length) return false
   return allowFrom.map((s) => s.trim()).includes(chatRef)
-}
-
-function limitText(text: string, max: number): string {
-  const compact = text.replace(/\s+/g, ' ').trim()
-  return compact.length <= max ? compact : compact.slice(0, Math.max(1, max - 1)).trimEnd()
-}
-
-function baseMessage(to: string): Record<string, unknown> {
-  return { messaging_product: 'whatsapp', recipient_type: 'individual', to }
-}
-
-export function buildTextPayload(chatRef: string, text: string): Record<string, unknown> {
-  return { ...baseMessage(chatRef), type: 'text', text: { preview_url: true, body: text } }
-}
-
-export function buildButtonsPayload(chatRef: string, text: string, buttons: ChannelButton[]): Record<string, unknown> {
-  if (buttons.length <= 3) {
-    return {
-      ...baseMessage(chatRef),
-      type: 'interactive',
-      interactive: {
-        type: 'button',
-        body: { text },
-        action: {
-          buttons: buttons.map((b) => ({ type: 'reply', reply: { id: b.value, title: limitText(b.label, 20) } }))
-        }
-      }
-    }
-  }
-  return {
-    ...baseMessage(chatRef),
-    type: 'interactive',
-    interactive: {
-      type: 'list',
-      body: { text },
-      action: {
-        button: t('assistant.backend.choose'),
-        sections: [
-          {
-            title: t('assistant.question.listSection'),
-            rows: buttons.slice(0, 10).map((b) => ({ id: b.value, title: limitText(b.label, 24) }))
-          }
-        ]
-      }
-    }
-  }
-}
-
-function mimeForPath(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase()
-  const map: Record<string, string> = {
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
-    '.pdf': 'application/pdf',
-    '.mp3': 'audio/mpeg',
-    '.m4a': 'audio/mp4',
-    '.ogg': 'audio/ogg',
-    '.oga': 'audio/ogg',
-    '.wav': 'audio/wav',
-    '.mp4': 'video/mp4',
-    '.mov': 'video/quicktime'
-  }
-  return map[ext] ?? 'application/octet-stream'
-}
-
-function outboundMediaType(mime: string): 'image' | 'audio' | 'video' | 'document' {
-  if (mime.startsWith('image/')) return 'image'
-  if (mime.startsWith('audio/')) return 'audio'
-  if (mime.startsWith('video/')) return 'video'
-  return 'document'
-}
-
-async function postJson(token: string, cfg: WhatsAppConfig, body: Record<string, unknown>): Promise<void> {
-  if (!cfg.phoneNumberId) throw new Error(t('assistant.backend.missingPhone'))
-  const res = await whatsappFetch(`${GRAPH}/${cfg.graphVersion}/${cfg.phoneNumberId}/messages`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify(body)
-  })
-  if (!res.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'WhatsApp', status: res.status }))
-}
-
-async function uploadMedia(token: string, cfg: WhatsAppConfig, absPath: string, mime: string): Promise<string> {
-  if (!cfg.phoneNumberId) throw new Error(t('assistant.backend.missingPhone'))
-  const res = await uploadFile(`${GRAPH}/${cfg.graphVersion}/${cfg.phoneNumberId}/media`, { handle: token, placement: 'header', name: 'Authorization', prefix: 'Bearer ' }, absPath, { messaging_product: 'whatsapp', type: mime }, 'file')
-  if (!res.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'WhatsApp', status: res.status }))
-  const id = ((await res.json()) as { id?: string }).id
-  if (!id) throw new Error(t('assistant.backend.invalidMedia'))
-  return id
-}
-
-async function sendMedia(token: string, cfg: WhatsAppConfig, chatRef: string, absPath: string, caption?: string, attachment?: ChannelRuntimeConfig['attachment']): Promise<void> {
-  const mime = attachment?.mime || mimeForPath(absPath)
-  const type = outboundMediaType(mime)
-  const id = await uploadMedia(token, cfg, absPath, mime)
-  const fileName = attachment?.fileName ?? path.basename(absPath)
-  if (caption && type === 'audio') await postJson(token, cfg, buildTextPayload(chatRef, caption))
-  const media: Record<string, unknown> = { id }
-  if (caption && type !== 'audio') media.caption = caption
-  if (type === 'document') media.filename = fileName
-  await postJson(token, cfg, { ...baseMessage(chatRef), type, [type]: media })
 }
 
 export async function openWhatsAppMedia(token: string, graphVersion: string, spec: WhatsAppMediaSpec, signal?: AbortSignal, refresh = true): Promise<{ response: Response; fileName: string; mime?: string }> {
@@ -281,11 +174,6 @@ export async function openWhatsAppMedia(token: string, graphVersion: string, spe
   const hasExt = Boolean(path.extname(spec.fileName))
   const fileName = hasExt ? spec.fileName : `${spec.fileName}${mimeExtension(mime)}`
   return { response: file, fileName, mime }
-}
-
-export async function downloadMedia(token: string, graphVersion: string, spec: WhatsAppMediaSpec, signal?: AbortSignal): Promise<{ bytes: Uint8Array; fileName: string; mime?: string }> {
-  const media = await openWhatsAppMedia(token, graphVersion, spec, signal)
-  return { bytes: await readBoundedMedia(media.response, 32 * 1024 * 1024, signal), fileName: media.fileName, mime: media.mime }
 }
 
 async function send(request: PluginWebhookRequest, status: number, body: string, api = backendApi()): Promise<void> {
@@ -337,25 +225,17 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
     } catch {
       return reply(400, 'bad json')
     }
-    const graphVersion = normalizeGraphVersion(context.config?.graphVersion)
-    for (const event of parseWhatsAppLifecycle(parsed)) if (isAllowed(event.chatRef, context.allowFrom)) await context.onLifecycle?.(event)
+    const events = parseWhatsAppLifecycle(parsed)
+    for (const event of events) if (event.type !== 'reaction' && isAllowed(event.chatRef, context.allowFrom)) await context.onLifecycle?.(event)
     for (const msg of parseWhatsAppWebhook(parsed)) {
       if (!current()) return reply(503, 'not running')
       if (!acceptsSender(msg, context.allowFrom)) { await context.onRefused?.(msg); continue }
-      if (context.ingest) { await context.ingest(msg); continue }
-      const attachments: InboundAttachmentRef[] = []
-      for (const spec of msg.mediaSpecs ?? []) {
-        try {
-          const media = await downloadMedia(context.token, graphVersion, spec)
-          if (!current()) return reply(503, 'not running')
-          const savedPath = await context.saveInbound({ bytes: media.bytes, fileName: media.fileName, chatRef: msg.chatRef })
-          attachments.push({ kind: spec.kind, id: savedPath.id, path: savedPath.path, fileName: media.fileName, mime: media.mime ?? spec.mime, metadata: spec.metadata })
-        } catch (err) {
-          throw new Error(t('assistant.backend.attachmentFailed', { value: err instanceof Error ? err.message : String(err) }))
-        }
-      }
+      await context.ingest(msg)
+    }
+    for (const event of events) {
+      if (event.type !== 'reaction' || !acceptsSender(event, context.allowFrom)) continue
       if (!current()) return reply(503, 'not running')
-      await context.onMessage({ providerEventId: msg.providerEventId, providerMessageId: msg.providerMessageId, senderId: msg.senderId, chatType: msg.chatType, chatRef: msg.chatRef, from: msg.from, text: msg.text, data: msg.data, ...(attachments.length ? { attachments } : {}) })
+      await context.ingestEvent?.(event)
     }
     reached(context)
     await reply(200, 'OK')
@@ -416,15 +296,6 @@ export function createWhatsAppChannel(id = 'whatsapp', name = 'WhatsApp'): Messa
       const result = await Promise.allSettled([closing, ...pending])
       while (pending.size) await Promise.allSettled([...pending])
       if (result[0].status === 'rejected') throw result[0].reason
-    },
-    async send(token, chatRef, text, config): Promise<void> {
-      await postJson(token, normalizeConfig(config), buildTextPayload(chatRef, text))
-    },
-    async sendButtons(token, chatRef, text, buttons, config): Promise<void> {
-      await postJson(token, normalizeConfig(config), buildButtonsPayload(chatRef, text, buttons))
-    },
-    async sendAttachment(token, chatRef, absPath, caption, config): Promise<void> {
-      await sendMedia(token, normalizeConfig(config), chatRef, absPath, caption, config?.attachment)
     },
     async registerCommands(): Promise<void> {
       return

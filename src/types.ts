@@ -96,6 +96,10 @@ export interface AiAttachment {
 
 export interface AiMessage {
   channelDeliveryId?: string
+  /** When the person last edited this message in Telegram. */
+  edited?: number
+  /** Emoji people put on this message in Telegram or WhatsApp, one per person (`by` is the sender's id). Shown only. */
+  reactions?: Array<{ emoji: string; by: string; name?: string }>
   ingestionState?: 'pending' | 'complete'
   /** Set on a user message whose turn the user stopped (the model is told not to carry it out unasked), and on the partial reply that turn had written, which stays an ordinary reply. */
   stopped?: boolean

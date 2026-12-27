@@ -1,5 +1,5 @@
 import { createMockValleyApi as createHostMock } from '@valley/plugin-testkit'
-import type { AiStreamEvent, ChannelAccessInfo, ChannelMessage, ChannelInfo, AiChatThread, AiPersonality, CustomCommand, AssistantConfig, AiUsageStats, AiModelInfo, AiProviderStatus, AiConnectionStatus } from '../src/types'
+import type { AiStreamEvent, ChannelAccessInfo, ChannelInfo, AiChatThread, AiPersonality, CustomCommand, AssistantConfig, AiUsageStats, AiModelInfo, AiProviderStatus, AiConnectionStatus } from '../src/types'
 import type { ValleyPluginApi } from '../src/api'
 import type { ComponentProps } from 'react'
 import { vi } from 'vitest'
@@ -11,7 +11,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
   const mock = createHostMock({ published: config.ui.published as MockOptions['published'], ...options, manifest: { ...declared, ...options.manifest } })
   const driverCalls = mock.driverCalls
   const aiStreamListeners = new Set<(event: AiStreamEvent) => void>()
-  const channelMessageListeners = new Set<(message: ChannelMessage) => void>()
   const channelsState: ChannelInfo[] = [...(options.channels ?? [])]
   const channelAccess = new Map<string, ChannelAccessInfo>()
   const chatThreads = new Map<string, AiChatThread>()
@@ -229,21 +228,11 @@ export function createMockValleyApi(options: MockOptions = {}) {
           const index = channelsState.findIndex(channel => channel.id === channelId)
           if (index >= 0) channelsState[index] = { ...channelsState[index], allowFrom: [...channelsState[index].allowFrom ?? [], ...new Set([chatRef, senderId])] }
           return { ok: true, data }
-        },
-        send: (channelId, chatRef, text) => recordDriver('channels', 'send', { channelId, chatRef, text }),
-        sendButtons: (channelId, chatRef, text, buttons) =>
-          recordDriver('channels', 'sendButtons', { channelId, chatRef, text, buttons }),
-        sendAttachment: (channelId, chatRef, path, caption) =>
-          recordDriver('channels', 'sendAttachment', { channelId, chatRef, path, caption }),
-        onMessage: (cb) => {
-          channelMessageListeners.add(cb)
-          return () => channelMessageListeners.delete(cb)
         }
       }
   }
   return { ...mock, api, accessControl, channelAccess, chatThreads,
-    emitAiStream: (event: AiStreamEvent) => aiStreamListeners.forEach((listener) => listener(event)),
-    emitChannelMessage: (event: ChannelMessage) => channelMessageListeners.forEach((listener) => listener(event))
+    emitAiStream: (event: AiStreamEvent) => aiStreamListeners.forEach((listener) => listener(event))
   }
 }
 

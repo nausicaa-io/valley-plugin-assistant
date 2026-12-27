@@ -28,7 +28,9 @@ import { relayAiStream, cancelAllRuns } from './engine'
 import { transportValue } from './transport'
 import { admitTurn } from './engine/responsiveness'
 import type { TurnSubmission } from '../contracts/execution'
-import type { OutboundDelivery } from './channels/deliveryQueue'
+import { arrived, held, type OutboundDelivery } from './channels/deliveryQueue'
+import { conversationDeliveries } from './channels/deliveryRpc'
+import { IncomingChanges } from './channels/incoming'
 import { trajectoryHandlers } from './trajectory/store'
 import { usageBudgetHandlers } from './usageBudgets'
 import { channelStore } from './persistence/channelStore'
@@ -39,7 +41,10 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   const workflow = createWorkflowAdapter(api)
   initBackend(api)
   const runtime = new AssistantRuntime(api)
-  channelManager.bindRuntime({ onInbound: (id, message) => runtime.inbound(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onQuestionPress: (id, message) => runtime.questionPress(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onApprovalPress: (id, message) => runtime.approvals.press(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }), onLifecycle: async (id, event) => { if (event.type === 'receipt' && event.state) await runtime.channels.deliveries.providerReceipt(id, event.providerMessageId, event.state, event.error) }, onAction: async (_id, action, actor) => { if (action.kind === 'plan.approve') await runtime.approve(action.conversationId, action, `${actor.channelId}:${actor.chatRef}:${actor.senderId}`); else await runtime.refine(action) } })
+  const deliveries = conversationDeliveries({ bus: runtime.channels, replies: runtime.replies, chat: id => readChat(REALM_ROOT, id), session: id => runtime.coordinator.load(id), emit: view => api.rpc.emit('delivery.changed', view) })
+  const incoming = new IncomingChanges({ channels: () => channelStore(), coordinator: runtime.coordinator, send: input => runtime.channels.send(input), kind: async id => { const type = (await channelManager.list(REALM_ROOT)).find(channel => channel.id === id)?.type; return type === 'telegram' || type === 'whatsapp' ? type : undefined } })
+  // The line about Valley follows the message: WhatsApp takes nothing before the message is on record, and no message waits for the line.
+  channelManager.bindRuntime({ onConnected: id => runtime.channels.deliveries.connected(id), onInbound: (id, message) => runtime.inbound(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => { void incoming.announce(id, message).catch(() => undefined) }), onChange: (id, event) => incoming.change(id, event), onQuestionPress: (id, message) => runtime.questionPress(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onApprovalPress: (id, message) => runtime.approvals.press(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }), onLifecycle: async (id, event) => { if (event.type === 'receipt' && event.state) await runtime.channels.deliveries.providerReceipt(id, event.providerMessageId, event.state, event.error) }, onAction: async (_id, action, actor) => { if (action.kind === 'plan.approve') await runtime.approve(action.conversationId, action, `${actor.channelId}:${actor.chatRef}:${actor.senderId}`); else await runtime.refine(action) } })
   const offAi = api.ai.onStream(event => relayAiStream(api, event))
   let active = true
   let disposal: Promise<void> | undefined
@@ -125,11 +130,15 @@ export function register(api: PluginBackendApi): () => Promise<void> {
         throw Object.assign(error instanceof Error ? error : new Error(String(error)), { code: 'CHANNEL_DELIVERY_FAILED', fatal: true, transient: false, retryable: false, ...(unknown ? { outcome: 'unknown', outcomeUnknown: true } : {}) })
       }
       const delivery = thread.channelId ? await channelStore(context.api).get<OutboundDelivery>(thread.channelId, 'delivery', deliveryId) : null
-      if (!delivery || !['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.state) || !delivery.providerMessageIds.length) throw Object.assign(new Error('Telegram has no confirmed provider receipt'), { code: 'CHANNEL_OUTCOME_UNKNOWN', outcome: 'unknown', outcomeUnknown: true, fatal: true, transient: false, retryable: false })
+      // A waiting message goes out by itself: the block cannot report a receipt, and running it again would send a second one.
+      if (!delivery || !arrived(delivery) || !delivery.providerMessageIds.length) throw Object.assign(new Error(held(delivery) ? 'The message waits for Telegram and is sent by itself; there is no provider receipt yet' : 'Telegram has no confirmed provider receipt'), { code: 'CHANNEL_OUTCOME_UNKNOWN', outcome: 'unknown', outcomeUnknown: true, fatal: true, transient: false, retryable: false })
       return { deliveryId: delivery.id, conversationId: value.conversationId, state: delivery.state, providerMessageIds: delivery.providerMessageIds }
     })),
     ...Object.entries(configurationHandlers(REALM_ROOT)).map(([method, handler]) => api.rpc.handle(method, input => accepted(() => handler(input)))),
     api.rpc.handle('session.channelSend', input => accepted(async () => runtime.sendAsChannel({ ...sessionInput.extend({ id: z.string().uuid(), text: z.string().trim().min(1).max(500000) }).strict().parse(input), again: true }, api))),
+    // The state of a conversation's messages in Telegram or WhatsApp, and "Send again" at one that did not arrive.
+    api.rpc.handle('delivery.list', input => accepted(() => deliveries.list(sessionInput.strict().parse(input).conversationId))),
+    api.rpc.handle('delivery.resend', input => accepted(() => { const value = sessionInput.extend({ id: z.string().min(1).max(1024) }).strict().parse(input); return deliveries.resend(value.conversationId, value.id) })),
     api.rpc.handle('session.snapshot', input => accepted(async () => runtime.coordinator.load(sessionInput.parse(input).conversationId))),
     workflow.operation('session.submit', async (input, context) => { const value = z.object({ id: z.string().min(1).max(512), conversationId: z.string().min(1).max(256), text: z.string().max(500000), questionId: z.string().uuid().optional(), answerOption: z.number().int().min(0).max(QUESTION_LIMITS.options.max - 1).optional(), thread: chatThread.optional(), attachments: z.array(z.object({ id: z.string().uuid(), path: z.string().min(1).max(4096), fileName: z.string().min(1).max(256), kind: z.enum(['image', 'pdf', 'audio', 'file']), mime: z.string().max(128).optional() }).strict()).max(32).optional() }).strict().parse(input); return admitSubmission({ ...value, place: 'valley' }, context, api) }),
     api.rpc.handle('session.stop', input => accepted(() => runtime.coordinator.stop(sessionInput.parse(input).conversationId, api))),
@@ -251,6 +260,7 @@ export function register(api: PluginBackendApi): () => Promise<void> {
     active = false
     workflow.dispose()
     offSessions.forEach(dispose => dispose())
+    deliveries.dispose(); runtime.channels.deliveries.close()
     const sessions = runtime.close()
     closeBackend(api)
     offProjectOperations.forEach(dispose => dispose())

@@ -33,7 +33,7 @@ describe('the sender gate', () => {
     vi.stubGlobal('fetch', fetchMock)
     const ingest = vi.fn(async (_message: ChannelInboundMessage) => {})
     const channel = createTelegramChannel()
-    channel.start({ token: 'TOKEN', allowFrom: ['4242', '-1001'], ingest, onMessage: vi.fn(), onError: vi.fn(), saveInbound: vi.fn() })
+    channel.start({ token: 'TOKEN', allowFrom: ['4242', '-1001'], ingest, onError: vi.fn() })
     await vi.waitFor(() => expect(fetchMock.mock.calls.filter(call => String(call[0]).includes('/getUpdates'))).toHaveLength(2))
     expect(ingest.mock.calls.map(call => [call[0].chatRef, call[0].senderId, call[0].text || call[0].data])).toEqual([['4242', '4242', 'hello'], ['-1001', '4242', 'water the beds'], ['4242', '4242', 'q:0f8fad5bd9cb:1'], ['4242', '4242', 'choice:abc']])
     const acknowledged = fetchMock.mock.calls.filter(call => String(call[0]).includes('answerCallbackQuery')).map(call => JSON.parse(String((call[1] as RequestInit).body)).callback_query_id)
@@ -49,7 +49,7 @@ describe('the sender gate', () => {
     initBackend({ credentials: { verify: vi.fn(async () => true) }, webhook: { listen: async () => ({ listenerId: 'gate', address: 'http://localhost' }), close: async () => {}, respond, onRequest: (callback: typeof receive) => { receive = callback; return () => {} } } } as unknown as PluginBackendApi)
     const ingest = vi.fn(async (_message: ChannelInboundMessage) => {})
     const channel = createWhatsAppChannel('gate')
-    channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: ['15550100001'], ingest, onMessage: vi.fn(), onError: vi.fn(), saveInbound: vi.fn() })
+    channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: ['15550100001'], ingest, onError: vi.fn() })
     await vi.waitFor(() => expect(receive).toBeDefined())
     const body = { entry: [{ changes: [{ value: { messages: [
       { from: '15550100001', id: 'wamid.1', type: 'text', text: { body: 'hello' } },

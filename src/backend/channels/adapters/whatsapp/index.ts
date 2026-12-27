@@ -3,12 +3,22 @@ type OwnerApi = PluginBackendOperationContext['api']
 import { backendApi } from '../../../runtime'
 import type { MessageContent, MessageDestination } from '../../../../contracts/channel'
 import { whatsappFetch, uploadFile } from '../../network'
-import { DeliveryRejected } from '../../deliveryQueue'
+import { DeliveryLimited, DeliveryRejected, neverLeft } from '../../outcome'
 import type { ChannelRuntimeConfig } from '../../types'
 import { normalizeGraphVersion } from '../../whatsapp'
 import { channelCapabilities, resolveMedia, validateContent } from '../../capabilities'
 import { formatInline } from '../../formatting'
 import type { ChannelDispatchAttachment } from '../../mediaProbe'
+
+/** Cloud API error codes that mean "too many": throughput (130429, 80007, 4) and too many messages to one person (131056). None names a time. */
+const LIMITED = new Set([4, 80007, 130429, 131056])
+interface GraphError { message?: string; code?: number }
+/** A refusal of the Cloud API. A server error of the request that sends the message proves nothing: Meta may have taken it. */
+function refusal(status: number, error: GraphError | undefined, sends: boolean): Error {
+  const reason = error?.message ?? `WhatsApp rejected the request (${status})`
+  if (status === 429 || LIMITED.has(error?.code ?? 0)) return new DeliveryLimited(reason)
+  return sends && status >= 500 ? new Error(reason) : new DeliveryRejected(reason)
+}
 
 export async function dispatchWhatsApp(token: string, config: ChannelRuntimeConfig, destination: MessageDestination, content: MessageContent, attachment?: ChannelDispatchAttachment, api: OwnerApi = backendApi()): Promise<string[]> {
   validateContent(destination, content)
@@ -38,22 +48,23 @@ export async function dispatchWhatsApp(token: string, config: ChannelRuntimeConf
     if (reference && reference.channelId === destination.channelId && reference.media === media) {
       let existing: Response
       try { existing = await whatsappFetch(`https://graph.facebook.com/${normalizeGraphVersion(config.graphVersion)}/${encodeURIComponent(reference.id)}`, { headers: { authorization: `Bearer ${token}` } }, api) }
-      catch { throw new DeliveryRejected('Could not verify the original WhatsApp media reference; no message was sent') }
+      catch (error) { if (neverLeft(error)) throw error; throw new DeliveryRejected('Could not verify the original WhatsApp media reference; no message was sent') }
       await existing.body?.cancel()
       if (existing.ok) mediaId = reference.id
       else if (![400, 404, 410].includes(existing.status)) throw new DeliveryRejected(`WhatsApp media verification failed (${existing.status}); no message was sent`)
     }
     if (!mediaId) {
-      const upload = await uploadFile(`${endpoint}/media`, { handle: token, placement: 'header', name: 'Authorization', prefix: 'Bearer ' }, attachment.path, { messaging_product: 'whatsapp', type: attachment.mime }, 'file', { fileName: attachment.fileName, mimeType: attachment.mime, maxBytes: rule.maxBytes }, api)
-      if (!upload.ok) throw new DeliveryRejected(`WhatsApp media upload failed (${upload.status})`)
+      // The file goes up before the message: when that breaks, no message was sent, whatever became of the file.
+      const upload = await uploadFile(`${endpoint}/media`, { handle: token, placement: 'header', name: 'Authorization', prefix: 'Bearer ' }, attachment.path, { messaging_product: 'whatsapp', type: attachment.mime }, 'file', { fileName: attachment.fileName, mimeType: attachment.mime, maxBytes: rule.maxBytes }, api).catch(error => { throw neverLeft(error) || error instanceof DeliveryRejected ? error : new DeliveryRejected(error instanceof Error ? error.message : String(error)) })
+      if (!upload.ok) throw refusal(upload.status, (await upload.json().catch(() => null) as { error?: GraphError } | null)?.error ?? { message: `WhatsApp media upload failed (${upload.status})` }, false)
       mediaId = (await upload.json() as { id?: string }).id
     }
     if (!mediaId) throw new DeliveryRejected('WhatsApp returned no media identifier')
     body = { ...base, type, [type]: { id: mediaId, ...(content.caption ? { caption: content.caption } : {}), ...(type === 'document' ? { filename: attachment.fileName } : {}), ...(media === 'voice' ? { voice: true } : {}) } }
   } else throw new DeliveryRejected(`WhatsApp does not support ${content.type}`)
   const response = await whatsappFetch(`${endpoint}/messages`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }, api)
-  const result = await response.json() as { messages?: Array<{ id: string }>; success?: boolean; error?: { message?: string } }
-  if (!response.ok || result.error) throw new DeliveryRejected(result.error?.message ?? `WhatsApp rejected the request (${response.status})`)
+  const result = await response.json() as { messages?: Array<{ id: string }>; success?: boolean; error?: GraphError }
+  if (!response.ok || result.error) throw refusal(response.status, result.error, true)
   if ((content.type === 'read' || content.type === 'activity') && result.success === true) return []
   if (!result.messages?.length) throw new Error('WhatsApp returned no message receipt; delivery outcome is unknown')
   return result.messages.map(message => message.id)

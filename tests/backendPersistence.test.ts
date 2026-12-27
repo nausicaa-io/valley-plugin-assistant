@@ -1008,14 +1008,13 @@ describe('Assistant package persistence', () => {
     } finally { await dispose() }
   })
 
-  it('offers no chat receipt for attachments, missing chats or a forged snapshot and keeps the private ai rpc unchanged', async () => {
+  it('offers no chat receipt for attachments or a forged snapshot and keeps the private ai rpc unchanged', async () => {
     const dispose = register(api as unknown as PluginBackendApi)
     try {
       await rpc.handle.mock.calls.find(([method]) => method === 'ai.listChats')![1]({})
       const file = await importAttachment({ fileName: 'moss.txt', kind: 'file', bytes: encoder.encode('moss'), chatId: 'with-attachment' })
       await saveChat('/realm', { id: 'with-attachment', title: 'Fern', createdAt: 1, updatedAt: 1, messages: [{ role: 'user', content: 'Moss', attachmentIds: [file.id!] }] })
       expect(await commandOf('clearChatCommand')({ input: { id: 'with-attachment' } })).toEqual({ value: null })
-      expect(await commandOf('deleteChatCommand')({ input: { id: 'missing-chat' } })).toEqual({ value: null })
       await expect(commandOf('chatUndo')({ snapshot: { id: '..', entries: [{ path: '../escape', kind: 'file', base64: '' }] }, execution: { expectedRevision: 'x' } })).rejects.toThrow()
       expect([...files.keys()].some(file => file.includes('escape'))).toBe(false)
       for (const name of ['deleteChat', 'clearChat']) {
@@ -1133,6 +1132,44 @@ describe('Assistant package persistence', () => {
       } finally { run.mockRestore() }
     })
 
+    it('clears and deletes only a conversation that exists and does not run', async () => {
+      await saved('fern')
+      let entered!: () => void
+      const running = new Promise<void>(resolve => { entered = resolve })
+      const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, _turn, controls) => {
+        entered()
+        await new Promise<void>((_resolve, reject) => controls.signal.addEventListener('abort', () => reject(new Error('Execution interrupted')), { once: true }))
+      })
+      try {
+        for (const name of ['clearChatCommand', 'deleteChatCommand']) {
+          await expect(commandOf(name)({ input: { id: 'no-such-chat' } })).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
+          await expect(commandOf(name)({ input: { id: '' } })).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
+        }
+        expect(rpc.emit).not.toHaveBeenCalledWith('conversations.edited', expect.objectContaining({ id: 'no-such-chat' }))
+        const sent = commandOf('sendMessageCommand')({ input: { id: 'fern', text: 'List ferns' } }).catch((error: unknown) => error)
+        await running
+        for (const name of ['clearChatCommand', 'deleteChatCommand']) await expect(commandOf(name)({ input: { id: 'fern' } })).rejects.toMatchObject({ code: 'CONVERSATION_BUSY', outcome: 'not-applied' })
+        // The turn still runs: the refusal did not stop it.
+        expect(await commandOf('sessionSnapshotCommand')({ input: { conversationId: 'fern' } })).toMatchObject({ currentTurn: { text: 'List ferns' } })
+        await commandOf('stopChatCommand')({ input: { id: 'fern' } }); await sent
+        expect(await commandOf('deleteChatCommand')({ input: { id: 'fern' } })).toMatchObject({ value: null })
+        expect(await readChat('/realm', 'fern')).toBeNull()
+      } finally { run.mockRestore() }
+    })
+
+    it('submits no turn to a Telegram or WhatsApp conversation, an unknown one or under the id of a plan approval', async () => {
+      const submit = vi.spyOn(AssistantRuntime.prototype, 'submit')
+      try {
+        await saved('fern')
+        for (const source of ['telegram', 'whatsapp'] as const) await saveChat('/realm', { id: source, title: 'Remote', createdAt: 1, updatedAt: 1, source, channelId: source, chatRef: '123', messages: [] })
+        const send = (conversationId: string, id = 'turn') => commandOf('sessionSubmitCommand')({ input: { id, conversationId, text: 'Hello' } })
+        for (const remote of ['telegram', 'whatsapp']) await expect(send(remote)).rejects.toMatchObject({ code: 'REMOTE_CONVERSATION', outcome: 'not-applied' })
+        await expect(send('no-such-chat')).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND', outcome: 'not-applied' })
+        await expect(send('fern', 'approval:plan')).rejects.toMatchObject({ code: 'INVALID_INPUT', outcome: 'not-applied' })
+        expect(submit).not.toHaveBeenCalled()
+      } finally { submit.mockRestore() }
+    })
+
     it('keeps a pin set between two turns of the same conversation', async () => {
       await saved('fern')
       const run = vi.spyOn(AssistantRuntime.prototype as unknown as { run: CoordinatorPorts['run'] }, 'run').mockImplementation(async (_session, turn, controls) => {
@@ -1187,6 +1224,9 @@ describe('Assistant package persistence', () => {
       const result = assertCommandOutput('providers-reload', await commandOf('providersReloadCommand')({ input: {} }))
       expect(await commandOf('providersReloadText')({ value: result })).toMatch(/0/)
       expect(await commandOf('providersReloadText')({ value: { providers: [{ configured: true }, { configured: false }] } })).toMatch(/1/)
+      // A provider list that cannot be read is an error, never "0 providers".
+      const connections = vi.spyOn(api.ai, 'connections').mockRejectedValue(new Error('Provider module unavailable'))
+      try { await expect(commandOf('providersReloadCommand')({ input: {} })).rejects.toThrow('Provider module unavailable') } finally { connections.mockRestore() }
     })
 
     it('answers each revision the write that follows compares, and null for what is not there', async () => {

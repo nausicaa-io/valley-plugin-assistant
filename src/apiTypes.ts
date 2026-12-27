@@ -1,5 +1,5 @@
 import type { DriverResult } from '@valley/plugin-sdk/types'
-import type { AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelAccessInfo, ChannelMessage, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
+import type { AiChatRequest, AiChatSummary, AiChatThread, AiPersonality, AiModelInfo, AiOllamaStatus, AiProviderBalanceResult, AiConnectionStatus, AiProviderId, AiProvidersStatus, AiStreamEvent, AiUsageStats, AssistantConfig, ChannelAccessInfo, ChannelsInfo, CustomCommand, RoutingConfig } from './types'
 import type { GuardPolicy, GuardOverrides } from '@valley/plugin-sdk/guard/types'
 export interface AiProvidersResult extends DriverResult {
   data?: AiProvidersStatus
@@ -147,9 +147,8 @@ export interface ChannelAccessResult extends DriverResult {
 }
 
 /**
- * Pluggable remote-messaging capability (Telegram and official WhatsApp Cloud API).
- * Channel-agnostic: every adapter is reachable through the same methods, and
- * inbound messages arrive on one `onMessage` stream tagged with `channelId`.
+ * The connections to Telegram and the official WhatsApp Cloud API. Messages never pass
+ * here: they belong to the backend's conversations.
  * Tokens are write-only (stored encrypted in main, never returned).
  */
 export interface ChannelDriver {
@@ -198,32 +197,4 @@ export interface ChannelDriver {
   pair(channelId: string): Promise<ChannelAccessResult>
   /** Adds somebody who tried to write to the allow-list. */
   allow(channelId: string, senderId: string, chatRef: string): Promise<ChannelAccessResult>
-  /** Send an outbound message through a channel. */
-  send(channelId: string, chatRef: string, text: string): Promise<DriverResult>
-  /**
-   * Send a message with tappable choice buttons (e.g. Telegram inline keyboard or WhatsApp interactive replies).
-   * Each button's `value` comes back as a `ChannelMessage.data` callback when
-   * tapped. Adapters without button support fall back to appending the choices
-   * as text, so callers can always rely on a typed reply too.
-   */
-  sendButtons(channelId: string, chatRef: string, text: string, buttons: ChannelButton[]): Promise<DriverResult>
-  /**
-   * Send a realm file of any type (a realm-relative path) as an attachment through
-   * a channel, with an optional caption. The adapter type-routes by file extension
-   * (image / audio / video / document, e.g. Telegram sendPhoto/sendDocument or
-   * WhatsApp Cloud API media messages). Adapters without attachment support fall back to a
-   * text message naming the file. Returns `{ ok: false }` when the file is missing
-   * or outside the realm.
-   */
-  sendAttachment(channelId: string, chatRef: string, path: string, caption?: string): Promise<DriverResult>
-  /** Subscribe to inbound messages from every running channel; returns unsubscribe. */
-  onMessage(cb: (message: ChannelMessage) => void): () => void
-}
-
-/** One tappable choice in a `sendButtons` prompt. */
-export interface ChannelButton {
-  /** Text shown on the button. */
-  label: string
-  /** Opaque value delivered back as `ChannelMessage.data` when tapped. */
-  value: string
 }

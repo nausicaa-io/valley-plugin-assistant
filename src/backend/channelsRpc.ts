@@ -5,10 +5,9 @@ import { channelKey, channelSecretKey, setSecret } from './exports'
 import { defineDriver, defineDriverMethod } from './contract'
 
 /**
- * Channel-agnostic remote-messaging capability (Telegram and official WhatsApp
- * Cloud API). Tokens are write-only (encrypted via safeStorage). Inbound messages
- * arrive on the `channels`/`message` driver event; the renderer plugin runs the
- * agent loop and replies via `channels.send`.
+ * The connections of the remote-messaging channels (Telegram and official WhatsApp
+ * Cloud API). Tokens are write-only (encrypted via safeStorage). Messages do not
+ * pass here: they come in through the ingestion queue and go out through the channel bus.
  */
 const channelId = z.string().min(1)
 const expectedRevisions = z.record(z.number().int().nonnegative())
@@ -116,22 +115,5 @@ export const channelsDriver = defineDriver({
       if (!channelManager.access.info(id).refused.some(person => person.senderId === senderId && person.chatRef === chatRef)) throw new Error(t('assistant.access.notListed'))
       await channelManager.access.allow(id, senderId, chatRef)
       return channelManager.access.info(id)
-    }),
-  send: defineDriverMethod(z.object({ channelId, chatRef: z.string(), text: z.string() }), async (root, payload) => {
-      const { channelId: id, chatRef, text } = payload
-      await channelManager.send(root, id, chatRef, text)
-    }),
-  sendButtons: defineDriverMethod(z.object({
-      channelId,
-      chatRef: z.string(),
-      text: z.string(),
-      buttons: z.array(z.object({ label: z.string(), value: z.string() }))
-    }), async (root, payload) => {
-      const { channelId: id, chatRef, text, buttons } = payload
-      await channelManager.sendButtons(root, id, chatRef, text, buttons)
-    }),
-  sendAttachment: defineDriverMethod(z.object({ channelId, chatRef: z.string(), path: z.string(), caption: z.string().optional() }), async (root, payload) => {
-      const { channelId: id, chatRef, path: filePath, caption } = payload
-      await channelManager.sendAttachment(root, id, chatRef, filePath, caption)
     })
 })

@@ -68,7 +68,11 @@ describe('backend channel interactions', () => {
       const listed = JSON.parse(await hooks.tool({ id: 'list-document', name: 'attachment_list', arguments: {} }))
       expect(listed.value).toContainEqual({ id: document.id, fileName: document.fileName, mime: 'application/pdf', kind: 'pdf', bytes: 1024 })
       const sent = JSON.parse(await hooks.tool({ id: 'send-document', name: 'channel_send', arguments: { deliveryKey: 'generated-report', content: { type: 'attachment', attachmentId: document.id, media: 'file' } } }))
-      expect(sent).toMatchObject({ success: true, value: { state: 'ACCEPTED' } })
+      expect(sent).toMatchObject({ success: true, value: { state: 'ACCEPTED', file: { path: document.path, fileName: document.fileName, mime: 'application/pdf', kind: 'pdf' } } })
+      // The file left: a failed look at it afterwards never reads as a failed send, which would invite a second one.
+      vi.mocked(conversationAttachmentMetadata).mockResolvedValueOnce({ attachment: document, bytes: 1024 }).mockRejectedValueOnce(new Error('Attachment file is unavailable'))
+      const again = JSON.parse(await hooks.tool({ id: 'send-again', name: 'channel_send', arguments: { deliveryKey: 'generated-report', content: { type: 'attachment', attachmentId: document.id, media: 'file' } } }))
+      expect(again).toMatchObject({ success: true, value: { state: 'ACCEPTED' } })
     })
     const first = await runtime.inbound('telegram', inbound('Send my generated PDF', 'generated-report'))
     await vi.waitFor(() => expect(runtime.coordinator.snapshot(first.conversationId)?.state).toBe('IDLE'))

@@ -53,13 +53,11 @@ describe('telegram adapter (pure)', () => {
 describe('channel manager (multi-instance, pluggable)', () => {
   let root: string
   const revisions = async () => channelConfigurationRevisions(await readChannelConfigurations(root, {}))
-  const sent: { token: string; chatRef: string; text: string }[] = []
 
   // A second adapter *type* registers cleanly beside Telegram; the manager
   // instantiates one channel per configured connection.
   beforeEach(async () => {
     root = await fs.mkdtemp(join(tmpdir(), 'assistant-chan-'))
-    sent.length = 0
     channelManager.registerFactory('fake', (id, name) => {
       const ch: MessagingChannel = {
         id,
@@ -71,9 +69,6 @@ describe('channel manager (multi-instance, pluggable)', () => {
         },
         stop() {
           ch.running = false
-        },
-        async send(token, chatRef, text) {
-          sent.push({ token, chatRef, text })
         }
       }
       return ch
@@ -162,7 +157,7 @@ describe('channel manager (multi-instance, pluggable)', () => {
     expect(counts).toHaveLength(before)
   })
 
-  it('adds, names, starts/stops, routes sends, and removes an instance', async () => {
+  it('adds, names, starts/stops and removes an instance', async () => {
     const id = await channelManager.add(root, 'fake', 'My Fake', await revisions())
     let info = (await channelManager.list(root)).find((c) => c.id === id)
     expect(info?.name).toBe('My Fake')
@@ -176,9 +171,6 @@ describe('channel manager (multi-instance, pluggable)', () => {
     expect(info?.running).toBe(true)
     expect(info?.name).toBe('Renamed')
 
-    await channelManager.send(root, id, 'chat1', 'hello')
-    expect(sent).toContainEqual({ token: `opaque:${channelKey(id)}`, chatRef: 'chat1', text: 'hello' })
-
     await channelManager.stop(root, id, await revisions())
     expect((await channelManager.list(root)).find((c) => c.id === id)?.running).toBe(false)
 
@@ -186,48 +178,24 @@ describe('channel manager (multi-instance, pluggable)', () => {
     expect((await channelManager.list(root)).find((c) => c.id === id)).toBeUndefined()
   })
 
-  it('sendButtons uses the adapter when supported, else falls back to a text prompt', async () => {
-    const buttoned: { chatRef: string; text: string; buttons: { label: string; value: string }[] }[] = []
-    channelManager.registerFactory('fakebtn', (id, name) => {
-      const ch: MessagingChannel = {
-        id,
-        type: 'fakebtn',
-        displayName: name,
-        running: false,
-        start() {
-          ch.running = true
-        },
-        stop() {
-          ch.running = false
-        },
-        async send(token, chatRef, text) {
-          sent.push({ token, chatRef, text })
-        },
-        async sendButtons(_token, chatRef, text, buttons) {
-          buttoned.push({ chatRef, text, buttons })
-        }
-      }
-      return ch
-    }, ['api.telegram.org'])
-
-    // Button-capable adapter: gets the structured buttons.
-    const withBtn = await channelManager.add(root, 'fakebtn', 'WithButtons', await revisions())
-    await setSecret(root, channelKey(withBtn), 'TOK', [{ host: 'api.telegram.org', port: 443, security: 'tls' }])
-    await channelManager.sendButtons(root, withBtn, 'chatA', 'Confirm?', [
-      { label: '✅ Allow', value: 'yes' },
-      { label: '✋ Skip', value: 'no' }
-    ])
-    expect(buttoned).toHaveLength(1)
-    expect(buttoned[0].buttons.map((b) => b.value)).toEqual(['yes', 'no'])
-
-    // Adapter without sendButtons: falls back to a plain message listing choices.
-    const noBtn = await channelManager.add(root, 'fake', 'NoButtons', await revisions())
-    await setSecret(root, channelKey(noBtn), 'TOK', [{ host: 'api.telegram.org', port: 443, security: 'tls' }])
-    await channelManager.sendButtons(root, noBtn, 'chatB', 'Confirm?', [
-      { label: '✅ Allow', value: 'yes' },
-      { label: '✋ Skip', value: 'no' }
-    ])
-    expect(sent.find((s) => s.chatRef === 'chatB')?.text).toContain('"yes"')
+  it('sends text and buttons with the connection\'s credential, and nothing to anybody who is not listed or through a connection that is off', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true, result: { message_id: 3 } })))
+    vi.stubGlobal('fetch', fetchMock)
+    const config = { bot: { type: 'telegram', name: 'Field bot', allowFrom: ['123'], enabled: false } }
+    const read = vi.spyOn(channelManager as unknown as { readConfig(): Promise<typeof config> }, 'readConfig').mockImplementation(async () => config)
+    const credential = vi.spyOn(channelManager, 'credential').mockImplementation(async (_root, id) => `opaque:${channelKey(id)}`)
+    try {
+      const destination = { kind: 'telegram' as const, conversationId: 'chat', channelId: 'bot', chatRef: '123' }
+      await expect(channelManager.dispatch(destination, { type: 'text', text: 'hello' })).rejects.toThrow('not explicitly allowed')
+      config.bot.enabled = true
+      await expect(channelManager.dispatch({ ...destination, chatRef: '999' }, { type: 'text', text: 'hello' })).rejects.toThrow('not explicitly allowed')
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(await channelManager.dispatch(destination, { type: 'text', text: 'hello' })).toEqual(['3'])
+      expect(await channelManager.dispatch(destination, { type: 'buttons', text: 'Confirm?', choices: [{ label: 'Allow', value: 'yes' }, { label: 'Skip', value: 'no' }] })).toEqual(['3'])
+      expect(fetchMock.mock.calls[0][0]).toBe(`https://api.telegram.org/botopaque:${channelKey('bot')}/sendMessage`)
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]!.body))).toMatchObject({ chat_id: '123', text: 'hello' })
+      expect(JSON.parse(String(fetchMock.mock.calls[1][1]!.body)).reply_markup.inline_keyboard.flat().map((button: { callback_data: string }) => button.callback_data)).toEqual(['yes', 'no'])
+    } finally { read.mockRestore(); credential.mockRestore(); vi.unstubAllGlobals() }
   })
 
   it('supports multiple named connections of the same type', async () => {
@@ -285,10 +253,10 @@ describe('telegram poll loop (resilience)', () => {
     vi.stubGlobal('fetch', fetchMock)
     const channel = createTelegramChannel()
     const oldMessage = vi.fn(), newMessage = vi.fn()
-    const context = { token: 'opaque', allowFrom: ['1'], onError: vi.fn(), saveInbound: async () => ({ id: 'fixture-id', path: 'fixture.txt' }) }
-    channel.start({ ...context, onMessage: oldMessage })
+    const context = { token: 'opaque', allowFrom: ['1'], onError: vi.fn() }
+    channel.start({ ...context, ingest: oldMessage })
     channel.stop()
-    channel.start({ ...context, onMessage: newMessage })
+    channel.start({ ...context, ingest: newMessage })
     finishOld({ ok: true, json: async () => ({ result: [{ update_id: 1, message: { text: 'stale', chat: { id: 1 } } }] }) })
     await vi.advanceTimersByTimeAsync(0)
     expect(fetchMock).toHaveBeenCalledTimes(2)
@@ -310,7 +278,7 @@ describe('telegram poll loop (resilience)', () => {
     vi.stubGlobal('fetch', fetchMock)
     const channel = createTelegramChannel()
     const onError = vi.fn()
-    channel.start({ token: 'TOK', allowFrom: [], onMessage: vi.fn(), onError, saveInbound: async () => ({ id: 'fixture-id', path: 'fixture.txt' }) })
+    channel.start({ token: 'TOK', allowFrom: [], ingest: vi.fn(), onError })
 
     // First poll fails immediately → logged once.
     await vi.advanceTimersByTimeAsync(0)
@@ -342,7 +310,7 @@ describe('telegram poll loop (resilience)', () => {
     vi.stubGlobal('fetch', fetchMock)
     const channel = createTelegramChannel()
     const onError = vi.fn()
-    channel.start({ token: 'TOK', allowFrom: [], onMessage: vi.fn(), onError, saveInbound: async () => ({ id: 'fixture-id', path: 'fixture.txt' }) })
+    channel.start({ token: 'TOK', allowFrom: [], ingest: vi.fn(), onError })
 
     await vi.advanceTimersByTimeAsync(0) // err A → log #1
     expect(onError).toHaveBeenLastCalledWith('err A')
@@ -359,6 +327,7 @@ describe('telegram poll loop (resilience)', () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new Error('fetch failed'))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, result: { id: 777, username: 'valley_bot' } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, result: [] }) })
       // A real getUpdates long-polls ~25s; park the loop after recovery so the
       // instant-resolving mock can't spin a tight infinite loop under fake timers.
@@ -366,7 +335,7 @@ describe('telegram poll loop (resilience)', () => {
     vi.stubGlobal('fetch', fetchMock)
     const channel = createTelegramChannel()
     const onError = vi.fn(), onConnectionChange = vi.fn()
-    channel.start({ token: 'TOK', allowFrom: [], onMessage: vi.fn(), onError, onConnectionChange, saveInbound: async () => ({ id: 'fixture-id', path: 'fixture.txt' }) })
+    channel.start({ token: 'TOK', allowFrom: [], ingest: vi.fn(), onError, onConnectionChange })
 
     await vi.advanceTimersByTimeAsync(0) // fail → lastError set
     expect(channel.lastError).toBe('fetch failed')

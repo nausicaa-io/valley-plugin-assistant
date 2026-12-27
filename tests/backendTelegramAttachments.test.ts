@@ -1,17 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { parseAttachment, parseUpdates, pickTelegramMethod, toTelegramHtml } from '../src/backend/channels/telegram'
+import { parseAttachment, parseUpdates } from '../src/backend/channels/telegram'
+import { formatTextParts } from '../src/backend/channels/formatting'
 
-describe('pickTelegramMethod', () => {
-  it('routes by file type', () => {
-    expect(pickTelegramMethod('a/b.png')).toEqual({ method: 'sendPhoto', field: 'photo' })
-    expect(pickTelegramMethod('song.mp3')).toEqual({ method: 'sendAudio', field: 'audio' })
-    expect(pickTelegramMethod('clip.mp4')).toEqual({ method: 'sendVideo', field: 'video' })
-    expect(pickTelegramMethod('field-guide.pdf')).toEqual({ method: 'sendDocument', field: 'document' })
-    expect(pickTelegramMethod('notes.txt')).toEqual({ method: 'sendDocument', field: 'document' })
-  })
-})
+const toTelegramHtml = (text: string) => formatTextParts(text, 'telegram').map(part => part.text).join('\n')
 
-describe('toTelegramHtml', () => {
+describe('the text of a Telegram message', () => {
   it('renders bold, italic and inline code as Telegram HTML', () => {
     expect(toTelegramHtml('**bold** and *italic* and `x`')).toBe('<b>bold</b> and <i>italic</i> and <code>x</code>')
   })
@@ -66,6 +59,6 @@ describe('parseUpdates with attachments', () => {
     })
     expect(messages).toHaveLength(1)
     expect(messages[0].text).toBe('look')
-    expect(messages[0].attachmentSpecs?.[0]).toMatchObject({ fileId: 'p1', kind: 'image' })
+    expect(messages[0].media).toMatchObject([{ provider: 'telegram', mediaId: 'p1', kind: 'image' }])
   })
 })
