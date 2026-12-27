@@ -3,6 +3,7 @@ import { initBackend } from '../../src/backend/runtime'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { dispatchTelegram } from '../../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../../src/backend/channels/adapters/whatsapp'
+import { DeliveryLimited, DeliveryRejected, FormattingRejected } from '../../src/backend/channels/outcome'
 
 const transport = vi.hoisted(() => ({ telegram: vi.fn(), whatsapp: vi.fn(), upload: vi.fn() }))
 vi.mock('../../src/backend/channels/network', () => ({ telegramFetch: transport.telegram, whatsappFetch: transport.whatsapp, uploadFile: transport.upload }))
@@ -14,6 +15,44 @@ beforeEach(() => {
 })
 const telegram = { kind: 'telegram' as const, channelId: 'bot', conversationId: 'fern', chatRef: '123', chatType: 'private' as const }
 const whatsapp = { ...telegram, kind: 'whatsapp' as const }
+
+describe('what an answer of the provider means', () => {
+  const refused = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status })
+  const text = { type: 'text' as const, text: 'hello' }
+  const caught = (run: Promise<unknown>) => run.then(() => { throw new Error('Expected a refusal') }, (error: unknown) => error as Error & { retryAfterMs?: number })
+  it('reads Telegram: a limit with its time, refused formatting, a refusal, and a server error that proves nothing', async () => {
+    transport.telegram.mockImplementationOnce(refused(429, { ok: false, error_code: 429, description: 'Too Many Requests: retry after 7', parameters: { retry_after: 7 } }))
+    const limited = await caught(dispatchTelegram('opaque', telegram, text))
+    expect(limited).toBeInstanceOf(DeliveryLimited); expect(limited.retryAfterMs).toBe(7000)
+    transport.telegram.mockImplementationOnce(refused(400, { ok: false, error_code: 400, description: "Bad Request: can't parse entities: Unsupported start tag \"x\" at byte offset 3" }))
+    expect(await caught(dispatchTelegram('opaque', telegram, text))).toBeInstanceOf(FormattingRejected)
+    transport.telegram.mockImplementationOnce(refused(400, { ok: false, error_code: 400, description: 'Bad Request: chat not found' }))
+    const gone = await caught(dispatchTelegram('opaque', telegram, text))
+    expect(gone).toBeInstanceOf(DeliveryRejected); expect(gone).not.toBeInstanceOf(FormattingRejected)
+    transport.telegram.mockImplementationOnce(refused(502, { ok: false, error_code: 502, description: 'Bad Gateway' }))
+    expect(await caught(dispatchTelegram('opaque', telegram, text))).not.toBeInstanceOf(DeliveryRejected)
+  })
+  it('sends plain content to Telegram without a parse mode', async () => {
+    await dispatchTelegram('opaque', telegram, { type: 'buttons', text: 'a < b', choices: [{ label: 'Yes', value: 'yes' }], format: 'plain' })
+    const body = JSON.parse(transport.telegram.mock.calls[0][1].body)
+    expect(body.text).toBe('a < b'); expect(body).not.toHaveProperty('parse_mode')
+  })
+  it('reads WhatsApp the same way; its limit names no time', async () => {
+    const config = { type: 'whatsapp' as const, phoneNumberId: 'number' }
+    transport.whatsapp.mockImplementationOnce(refused(429, { error: { message: '(#130429) Rate limit hit', type: 'OAuthException', code: 130429 } }))
+    const limited = await caught(dispatchWhatsApp('opaque', config, whatsapp, text))
+    expect(limited).toBeInstanceOf(DeliveryLimited); expect(limited.retryAfterMs).toBeUndefined()
+    transport.whatsapp.mockImplementationOnce(refused(400, { error: { message: 'Re-engagement message', code: 131047 } }))
+    const closed = await caught(dispatchWhatsApp('opaque', config, whatsapp, text))
+    expect(closed).toBeInstanceOf(DeliveryRejected); expect(closed).not.toBeInstanceOf(DeliveryLimited)
+    // A file that did not go up whole: no message was sent, so it is a refusal and not a doubt.
+    transport.upload.mockRejectedValueOnce(new Error('socket hang up'))
+    const file = await caught(dispatchWhatsApp('opaque', config, whatsapp, { type: 'attachment', media: 'image', attachmentId: 'fern' }, { path: '/realm/fern', fileName: 'fern.png', mime: 'image/png' }))
+    expect(file).toBeInstanceOf(DeliveryRejected); expect(transport.whatsapp).toHaveBeenCalledTimes(2)
+    transport.whatsapp.mockImplementationOnce(refused(503,{ error: { message: 'Service temporarily unavailable', code: 2 } }))
+    expect(await caught(dispatchWhatsApp('opaque', config, whatsapp, text))).not.toBeInstanceOf(DeliveryRejected)
+  })
+})
 
 describe('typed channel adapter dispatch', () => {
   it('sends a sticker as a sticker and a circular video through its own endpoint', async () => {

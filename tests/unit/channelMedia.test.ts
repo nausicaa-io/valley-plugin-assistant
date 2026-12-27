@@ -110,7 +110,7 @@ describe('durable delivery parts and action handles', () => {
     const first = vi.fn().mockResolvedValueOnce(['a']).mockRejectedValueOnce(new DeliveryRejected('rejected'))
     expect((await queue.sendParts(input, parts, first)).state).toBe('FAILED')
     const retry = vi.fn(async () => ['b'])
-    const result = await queue.sendParts(input, [{ type: 'text', text: 'changed formatter output' }], retry, true)
+    const result = await queue.sendParts(input, [{ type: 'text', text: 'changed formatter output' }], retry, 'refused')
     expect(retry).toHaveBeenCalledOnce(); expect(retry).toHaveBeenCalledWith(parts[1])
     expect(result.providerMessageIds).toEqual(['a', 'b'])
   })
@@ -119,7 +119,7 @@ describe('durable delivery parts and action handles', () => {
     const input = { id: 'reply', destination: { kind: 'whatsapp' as const, conversationId: 'moss', channelId: 'bot' }, content: { type: 'text' as const, text: 'fern' } }
     await queue.send(input, async () => { throw new Error('connection lost') })
     const retry = vi.fn(async () => ['b'])
-    expect((await queue.sendParts(input, [input.content], retry, true)).state).toBe('UNKNOWN')
+    expect((await queue.sendParts(input, [input.content], retry, 'refused')).state).toBe('UNKNOWN')
     expect(retry).not.toHaveBeenCalled()
     await queue.send({ ...input, id: 'read' }, async () => ['c'])
     await queue.providerReceipt('bot', 'c', 'READ'); await queue.providerReceipt('bot', 'c', 'DELIVERED')
