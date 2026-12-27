@@ -5,13 +5,22 @@ import { createMockValleyApi } from './mock'
 import { initRuntime } from '../src/runtime'
 import { getStore, disposeStore } from '../src/store'
 import { Settings } from '../src/Settings'
+import type { ValleyPluginApi } from '../src/api'
+import en from '../locales/en.json'
+import de from '../locales/de.json'
+import es from '../locales/es.json'
+import fr from '../locales/fr.json'
+import zh from '../locales/zh-CN.json'
+
+const catalogs = { en, de, es, fr, 'zh-CN': zh }
 
 afterEach(() => { cleanup(); disposeStore() })
 
 const connection = (patch: Partial<ChannelInfo> = {}): ChannelInfo => ({ id: 'garden', type: 'telegram', displayName: 'Field bot', configured: true, running: true, connected: true, allowFrom: ['4242'], commands: [], ...patch } as ChannelInfo)
 const refused: ChannelAccessInfo['refused'] = [{ senderId: '5150', chatRef: '5150', name: 'Moss', count: 2, lastAt: 1 }, { senderId: '6160', chatRef: '-1001', name: 'Fern', count: 1, lastAt: 0 }]
-const open = async (channel: ChannelInfo, access?: ChannelAccessInfo) => {
+const open = async (channel: ChannelInfo, access?: ChannelAccessInfo, translate?: ValleyPluginApi['ui']['t']) => {
   const mock = createMockValleyApi({ channels: [channel] })
+  if (translate) mock.api.ui.t = translate
   if (access) mock.channelAccess.set(channel.id, access)
   initRuntime(mock.api)
   getStore(mock.api)
@@ -53,6 +62,29 @@ it('says why somebody who writes anonymously or as a channel cannot be allowed',
   expect(container.textContent).toContain('Moss news')
   expect(container.textContent).toContain('Anonymous or as a channel in group -1001. Several people can write under this name, so it cannot be allowed. Write there under your own name.')
   expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull()
+})
+
+describe('no state of a connection\'s page shows the name of a text instead of the text', () => {
+  const each = <T,>(name: keyof ChannelInfo, values: T[]) => (patches: Partial<ChannelInfo>[]) => patches.flatMap(patch => values.map(value => ({ ...patch, [name]: value })))
+  const states = [each('connected', [true, false]), each('running', [true, false]), each('configured', [true, false]), each('error', [undefined, 'Port in use'])].reduce((patches, add) => add(patches), [{}] as Partial<ChannelInfo>[])
+  const pages: Array<[string, Partial<ChannelInfo>[]]> = [
+    ['telegram', states.map(state => ({ ...state, allowFrom: ['4242', '-1001'] }))],
+    ['whatsapp', each('publicCallbackUrl', [undefined, 'https://garden.example.com', 'no address'])(states).map(state => ({ ...state, type: 'whatsapp', webhookLocalUrl: 'http://127.0.0.1:8788/whatsapp/garden' }))]
+  ]
+  const access: ChannelAccessInfo[] = [{ pairing: null, refused: [] }, { pairing: { code: 'FERN2345', expiresAt: Date.now() + 600_000 }, refused, shared: [{ chatRef: '-1001', name: 'Moss news', count: 2 }], problem: 'Port in use' }]
+  /** Everything a person or a screen reader gets, one entry per text. */
+  const shown = (container: HTMLElement) => [container, ...container.querySelectorAll('*')].flatMap(node => [...[...node.childNodes].filter(child => child.nodeType === 3).map(child => child.textContent!), ...['title', 'aria-label', 'placeholder'].map(name => node.getAttribute(name) ?? '')]).filter(Boolean)
+
+  it.each(pages.flatMap(([type, patches]) => Object.keys(catalogs).map(language => [type, language, patches] as const)))('%s in %s', async (_type, language, patches) => {
+    const catalog = catalogs[language as keyof typeof catalogs] as Record<string, string>, asked = new Set<string>()
+    for (const patch of patches) for (const info of access) {
+      const { container } = await open(connection(patch), info, (key, params) => { asked.add(key); return catalog[key]?.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(params?.[name] ?? '')) ?? key })
+      await waitFor(() => expect(container.querySelector('.assistant-pairing-code') !== null).toBe(info.pairing !== null))
+      expect(shown(container).filter(text => /\b(?:assistant|auto|connectionProviders)\.\w/.test(text)), JSON.stringify(patch)).toEqual([])
+      cleanup(); disposeStore()
+    }
+    expect([...asked].filter(key => !(key in catalog))).toEqual([])
+  }, 60_000)
 })
 
 describe('setting up WhatsApp', () => {

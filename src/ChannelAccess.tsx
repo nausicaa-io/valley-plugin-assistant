@@ -78,13 +78,13 @@ export const ChannelSetup: FC<{ channel: ChannelInfo }> = ({ channel }) => {
   if (channel.connected || channel.running && channel.error) return null
   if (channel.type !== 'whatsapp') return channel.configured ? null : <Section title={text('setup')} description={text('telegramSetup')}>{null}</Section>
   const callback = callbackUrl(channel)
-  const steps: Array<{ key: string; done?: boolean; params?: Record<string, string> }> = [
+  const steps: Array<{ key: 'metaApp' | 'metaKeys' | 'metaAddress' | 'metaWebhook'; help?: 'metaWebhookLater'; done?: boolean; params?: Record<string, string> }> = [
     { key: 'metaApp' },
     { key: 'metaKeys', done: channel.configured },
     { key: 'metaAddress', done: Boolean(callback), params: { local: channel.webhookLocalUrl ?? '' } },
-    { key: callback ? 'metaWebhook' : 'metaWebhookLater', done: false, params: { callback: callback ?? '' } }
+    { key: 'metaWebhook', help: callback ? undefined : 'metaWebhookLater', done: false, params: { callback: callback ?? '' } }
   ]
   return <Section title={text('setup')} description={text('whatsappSetup')}>
-    {steps.map((step, index) => <SettingsRow key={step.key} title={`${index + 1}. ${text(`${step.key}Title`)}`} description={text(step.key, step.params)}>{step.done === undefined ? null : <Value>{text(step.done ? 'done' : 'todo')}</Value>}</SettingsRow>)}
+    {steps.map((step, index) => <SettingsRow key={step.key} title={`${index + 1}. ${text(`${step.key}Title`)}`} description={text(step.help ?? step.key, step.params)}>{step.done === undefined ? null : <Value>{text(step.done ? 'done' : 'todo')}</Value>}</SettingsRow>)}
   </Section>
 }
