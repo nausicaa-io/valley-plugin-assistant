@@ -72,7 +72,8 @@ Assistant needs an AI connection, which is kept by Valley, not by the plugin. AP
 1. Open Settings → **Artificial Intelligence** → **Providers**.
 2. Pick a provider, paste your own API key and choose **Save API key**, then **Test connection**. For Ollama, point the base URL at your Ollama server; it needs no key.
 3. Open Assistant from the Icon Rail and start a chat; the model label under the composer reads **Auto** until you pick a model.
-4. Optional: to reach Assistant from your phone, open Settings → **Assistant** → **Telegram** and enter a **Bot token**, or → **WhatsApp** and enter the phone number ID, verify token, app secret and access token from Meta's WhatsApp Cloud API. WhatsApp needs a public HTTPS address that forwards to the **Webhook port**; Valley does not set up that tunnel.
+4. If the realm was used with Assistant 2, move its data to the new plugin id first (see Coming from Assistant 2). Until then Valley keeps this version switched off there; the old data stays as it is.
+5. Optional: to reach Assistant from your phone, open Settings → **Assistant** → **Telegram** and enter a **Bot token**, or → **WhatsApp** and enter the phone number ID, verify token, app secret and access token from Meta's WhatsApp Cloud API. WhatsApp needs a public HTTPS address that forwards to the **Webhook port**; Valley does not set up that tunnel.
 
 Keys are stored encrypted by Valley. Usage, budgets and Guards are under Settings → **Artificial Intelligence** as well and work with Assistant turned off.
 
@@ -172,7 +173,14 @@ A conversation is read only when it is used: the chat list comes from the `chat.
 
 The first start after Assistant 2.1 or 2.2 copies its chats, attachments, waiting messages, settings, rules, personalities, projects and connections into the files above (`src/backend/persistence/import21.ts`), before anything else runs. The import only adds files: it changes and removes no file and no database row of Assistant 2, so going back is installing the older version again (what you change here afterwards can matter to it in two places, deleted chats and custom commands, see below). The settings of this version are therefore a file of their own, `settings.v2.md`, beside the old `settings.md`.
 
-- The importer reads only this plugin's own folder, `.valley/plugins/data/nausicaa.assistant/`. Assistant 2 kept its data under `assistant`; Valley moves that folder and the old tables to the new id (`replaces` in `manifest.json`) before the first start, and an include or attachment that still names the old folder is read as the new one. Without that move there is nothing to import, and the old folder stays as it is.
+- The importer reads only this plugin's own folder, `.valley/plugins/data/nausicaa.assistant/`. Assistant 2 kept its data under `assistant`, and an include or attachment that still names that folder is read as the new one.
+- The data gets there in one way: with Valley closed, `tooling/realm/move-plugin-ids.mjs` of the Valley app moves the folder, the old tables, the channel tokens and every setting that names the plugin from `assistant` to `nausicaa.assistant`. `manifest.json` declares `replaces: ["assistant"]`, but Valley does not follow that for a package from a local folder or the Community, and a GitHub installation cannot reach it yet: it switches this version off in a realm that holds data of Assistant 2, and changes nothing. Try the move first with `--dry-run`:
+
+  ```sh
+  node tooling/realm/move-plugin-ids.mjs --realm <realm> --user-data <app data folder> --ids assistant --packages <this package> --backup <new folder> --dry-run
+  ```
+
+  Keep the backup folder: `--back --from <backup>` moves everything back.
 - Deleting an imported chat here is your own act and removes that chat's folder `chats/<id>/`. A chat of the app has its Assistant 2 files in the same folder (`settings.json`, `settings.md`, `thread.jsonl`), so they go with it, unless they belong to an old chat this one was not imported from: then only this version's files go. The files of any other chat, the old folder of a Telegram or WhatsApp chat (`channels/<connection>/<chat>/`), attachments outside the folder and the database of Assistant 2 stay.
 - A Telegram or WhatsApp chat gets the id its next message looks for, so the conversation continues in it. When that id is taken, or an app chat's own is, the chat is imported beside the other one under a new id; the log names it.
 - Where the file and the database of a chat differ, the file is taken; the database is taken for a damaged or missing file, and for one that only lacks its last messages. Every difference is in the log of `state/import-2x.json`.
