@@ -41,6 +41,17 @@ describe('the state of a message in a channel conversation', () => {
     expect(within(manual).getByRole('button', { name: 'Send again' })).toBeTruthy()
   })
 
+  it('shows an edit made on the phone and the emoji people put on a message', () => {
+    const { container } = mount([], [
+      { id: 'u1', role: 'user', content: '[Written by "moss".]\n\nMeet at six', displayContent: 'Meet at six', edited: 5, ts: 1 },
+      { id: 'a1', role: 'assistant', content: 'Quiet.', ts: 2, reactions: [{ emoji: '👍', by: '7', name: 'moss' }, { emoji: '👀', by: '8' }] }
+    ])
+    expect(row(container, 'Meet at six').querySelector('.assistant-msg-meta')?.textContent).toContain('Edited')
+    expect(container.textContent).not.toContain('Written by')
+    expect([...row(container, 'Quiet.').querySelectorAll<HTMLElement>('.assistant-reactions > span')].map(element => [element.textContent, element.title])).toEqual([['👍', 'moss'], ['👀', '8']])
+    expect(row(container, 'Meet at six').querySelector('.assistant-reactions')).toBeNull()
+  })
+
   it('sends that message again once per press and says when that failed', async () => {
     const { container, onResend } = mount([{ id: 'reply:fern:a1', state: 'FAILED', error: 'chat not found' }])
     let refuse!: (error: Error) => void

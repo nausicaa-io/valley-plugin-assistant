@@ -24,6 +24,10 @@ export interface InboundMediaJob {
   captions?: Record<string, string>
   /** On the other parts: the job that carries the whole album. */
   mergedInto?: string
+  /** The event of the edit `message.text` comes from. */
+  editedBy?: string
+  /** What `message.text` was before its edits. */
+  earlier?: string[]
 }
 export interface IngestionDependencies {
   download(channelId: string, media: InboundMediaSpec, signal: AbortSignal): Promise<{ response: Response; fileName: string; mime?: string; maxBytes: number }>

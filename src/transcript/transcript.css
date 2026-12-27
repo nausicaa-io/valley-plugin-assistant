@@ -128,6 +128,9 @@
 .assistant-delivery > button:hover:not(:disabled) { background:var(--hover-bg); }
 .assistant-delivery > button:disabled { opacity:0.5; cursor:default; }
 .assistant-msg.mine > .assistant-delivery { justify-content:flex-end; }
+.assistant-reactions { display:flex; flex-wrap:wrap; gap:4px; }
+.assistant-reactions > span { padding:0 6px; border:1px solid var(--border-medium); border-radius:4px; font-size:var(--smaller-font-size); line-height:18px; }
+.assistant-msg.mine > .assistant-reactions { justify-content:flex-end; }
 
 /* Compaction marker between turns. */
 .assistant-compaction { margin:2px 0; }

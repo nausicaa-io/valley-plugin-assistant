@@ -141,6 +141,12 @@ function SendTime({ ts }: { ts?: number }): ReactElement | null {
 /** A sent message of plain lines (no block or inline Markdown that renders wider than its source), whose bubble can hug its text. */
 export const plainLines = (content: string): boolean => !/[`$|<]|!\[|\[\[|^\s*(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|-{3,}\s*$|={3,}\s*$)|^( {4}|\t)/m.test(content)
 
+/** The emoji people put on a message in Telegram or WhatsApp. */
+function Reactions({ message }: { message: AiMessage }): ReactElement | null {
+  if (!message.reactions?.length) return null
+  return <div className="assistant-reactions">{message.reactions.map(reaction => <span key={reaction.by} title={reaction.name ?? reaction.by}>{reaction.emoji}</span>)}</div>
+}
+
 /** The user's message: attachments above, the borderless bubble hugging plain text, copy and time on hover. */
 function UserRow({ message, navIndex }: { message: AiMessage; navIndex?: number }): ReactElement {
   const { searchIndex, searchCurrent, showTimestamps, deliveries } = useTranscript()
@@ -151,8 +157,9 @@ function UserRow({ message, navIndex }: { message: AiMessage; navIndex?: number 
   return <div className={`assistant-msg mine${index !== undefined && index === searchCurrent ? ' is-search-current' : ''}`} data-nav-turn={navIndex} data-search-index={index}>
     <MessageAttachments files={message.attachmentFiles} />
     {content && <div className={`assistant-bubble${fit ? ' is-fit' : ''}`}>{fit && <span className="assistant-bubble-sizer" aria-hidden="true">{content}</span>}<div className="assistant-bubble-md"><MessageMarkdown value={content} className="assistant-message-markdown" /></div></div>}
+    <Reactions message={message} />
     <DeliveryNote view={delivery} deliveries={deliveries} />
-    {content && <div className="assistant-msg-meta"><CopyButton text={content} />{showTimestamps && <SendTime ts={message.ts} />}<DeliveryMark view={delivery} /></div>}
+    {content && <div className="assistant-msg-meta"><CopyButton text={content} />{showTimestamps && <SendTime ts={message.ts} />}{message.edited && <span className="assistant-delivery-mark">{uiText('assistant.message.edited')}</span>}<DeliveryMark view={delivery} /></div>}
   </div>
 }
 
@@ -169,6 +176,7 @@ function ReplyRow({ block }: { block: ReplyData }): ReactElement {
     <MessageAttachments files={message.attachmentFiles} />
     {content && <div className="assistant-bubble"><div className="assistant-bubble-md"><MessageMarkdown value={content} className="assistant-message-markdown" live={block.live} /></div></div>}
     {question && state && <QuestionCard question={question} state={state} readOnly={busy} focus={questionFocus} onAnswer={option => onAnswer(question.id, option)} />}
+    <Reactions message={message} />
     <DeliveryNote view={delivery} deliveries={deliveries} />
   </div>
 }

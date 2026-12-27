@@ -30,6 +30,7 @@ import { admitTurn } from './engine/responsiveness'
 import type { TurnSubmission } from '../contracts/execution'
 import { arrived, held, type OutboundDelivery } from './channels/deliveryQueue'
 import { conversationDeliveries } from './channels/deliveryRpc'
+import { IncomingChanges } from './channels/incoming'
 import { trajectoryHandlers } from './trajectory/store'
 import { usageBudgetHandlers } from './usageBudgets'
 import { channelStore } from './persistence/channelStore'
@@ -41,7 +42,9 @@ export function register(api: PluginBackendApi): () => Promise<void> {
   initBackend(api)
   const runtime = new AssistantRuntime(api)
   const deliveries = conversationDeliveries({ bus: runtime.channels, replies: runtime.replies, chat: id => readChat(REALM_ROOT, id), session: id => runtime.coordinator.load(id), emit: view => api.rpc.emit('delivery.changed', view) })
-  channelManager.bindRuntime({ onConnected: id => runtime.channels.deliveries.connected(id), onInbound: (id, message) => runtime.inbound(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onQuestionPress: (id, message) => runtime.questionPress(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onLifecycle: async (id, event) => { if (event.type === 'receipt' && event.state) await runtime.channels.deliveries.providerReceipt(id, event.providerMessageId, event.state, event.error) }, onAction: async (_id, action, actor) => { if (action.kind === 'plan.approve') await runtime.approve(action.conversationId, action, `${actor.channelId}:${actor.chatRef}:${actor.senderId}`); else await runtime.refine(action) } })
+  const incoming = new IncomingChanges({ channels: () => channelStore(), coordinator: runtime.coordinator, send: input => runtime.channels.send(input), kind: async id => { const type = (await channelManager.list(REALM_ROOT)).find(channel => channel.id === id)?.type; return type === 'telegram' || type === 'whatsapp' ? type : undefined } })
+  // The line about Valley follows the message: WhatsApp takes nothing before the message is on record, and no message waits for the line.
+  channelManager.bindRuntime({ onConnected: id => runtime.channels.deliveries.connected(id), onInbound: (id, message) => runtime.inbound(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => { void incoming.announce(id, message).catch(() => undefined) }), onChange: (id, event) => incoming.change(id, event), onQuestionPress: (id, message) => runtime.questionPress(id, { ...message, channelId: id, ts: message.receivedAt ?? Date.now() }).then(() => {}), onLifecycle: async (id, event) => { if (event.type === 'receipt' && event.state) await runtime.channels.deliveries.providerReceipt(id, event.providerMessageId, event.state, event.error) }, onAction: async (_id, action, actor) => { if (action.kind === 'plan.approve') await runtime.approve(action.conversationId, action, `${actor.channelId}:${actor.chatRef}:${actor.senderId}`); else await runtime.refine(action) } })
   const offAi = api.ai.onStream(event => relayAiStream(api, event))
   let active = true
   let disposal: Promise<void> | undefined

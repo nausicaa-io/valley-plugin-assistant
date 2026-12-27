@@ -57,6 +57,7 @@ import { callBudget } from './callBudget'
 import { TrajectoryRecorder } from '../trajectory/recorder'
 import { clearTrajectory, trajectorySink, trajectoryStatistics } from '../trajectory/store'
 import { channelConversationId } from '../channels/conversation'
+import { incomingContext } from '../channels/incoming'
 
 // A missing or closed originating window is an explicit unavailable result; no other window is ever chosen.
 // A provider's first output can take well over 10 s on a long context; a stuck host step still stops at its own 10 s.
@@ -554,6 +555,8 @@ export class AssistantRuntime {
     const imageAccess: ImageAccess = imageModel && connectionSeesImages(config.connections, imageModel) ? { native: true } : { native: false, vision: await visionReader(settings.imageReader, api) }
     if (turn) {
       const blocks: string[] = [], images: AiImageRef[] = []
+      const written = await incomingContext(channelStore(api), thread, turn.id)
+      if (written) blocks.push(written)
       if (turn.questionId) {
         const question: Question | undefined = (await store.log(thread.id)).questions.get(turn.questionId)
         if (!question || question.conversationId !== thread.id || question.state !== 'ANSWERED' || question.answer?.text !== turn.text || question.answer.option !== turn.answerOption) throw new Error('Question answer binding is invalid')
@@ -579,7 +582,7 @@ export class AssistantRuntime {
         } catch (error) { if (isBudgetHold(error)) throw refusedTurn(error); unreadable.add(attachment.path); blocks.push(`[Attachment ${attachment.fileName} preserved; extraction unavailable: ${String(error)}]`) }
         trajectory.context({ source: 'attachment', text: blocks.slice(before).join('\n\n'), startedAt: extractionStarted, failed: unreadable.has(attachment.path) })
       }
-      const userMessage = { id: turn.id, role: 'user' as const, ...answer, ingestionState: 'complete' as const, content: [...blocks, turn.text].filter(Boolean).join('\n\n'), displayContent: display ?? (turn.text || undefined), attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata, warning: unreadable.has(item.path) })), ...(images.length ? { images } : {}), ts: Date.now() }
+      const userMessage = { id: turn.id, role: 'user' as const, ...answer, ingestionState: 'complete' as const, content: [...blocks, turn.text].filter(Boolean).join('\n\n'), displayContent: display ?? (turn.text || (written ? blocks.slice(1).join('\n\n') : undefined)), attachmentIds: turn.attachments?.flatMap(item => item.id ? [item.id] : []), attachmentFiles: turn.attachments?.map(item => ({ fileName: item.fileName, path: item.path, kind: item.kind, mime: item.mime, metadata: item.metadata, warning: unreadable.has(item.path) })), ...(images.length ? { images } : {}), ts: Date.now() }
       await controls.update(value => { const index = value.messages.findIndex(message => message.id === userMessage.id); if (index < 0) throw new Error('User message disappeared during attachment extraction'); value.messages[index] = userMessage })
     }
     const chosen = route({ text: thread.messages.at(-1)?.content ?? '', override: thread.model, connections: config.connections, configured: config.providers.filter(value => value.configured).map(value => value.provider), modelFor: provider => config.providers.find(value => value.provider === provider)?.models[0]?.id }, routing)
