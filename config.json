@@ -4046,7 +4046,6 @@
           "handler": "configurationChannelsSetCommand"
         },
         "revisionMethod": "configurationChannelsRevision",
-        "sensitive": true,
         "requiresHumanApproval": true
       },
       {

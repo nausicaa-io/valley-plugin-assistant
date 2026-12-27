@@ -75,8 +75,10 @@ describe('what plugin format 6 declares', () => {
     }
   })
 
-  it('keeps every change of the configuration behind the person\'s approval', () => {
+  it('keeps every change of the configuration behind the person\'s approval, with the input shown', () => {
     const asks = commands.filter(command => command.requiresHumanApproval).map(command => command.id)
+    // Valley hides the input of a `sensitive` command on the approval card. No input here holds a secret, and nobody approves one unseen.
+    expect(commands.filter(command => 'sensitive' in command).map(command => command.id)).toEqual([])
     expect(asks).toEqual(['configuration.policy.patch', 'configuration.note.set', 'configuration.link', 'configuration.conversation.set', 'configuration.project.set', 'configuration.profile.save', 'configuration.profile.delete', 'configuration.commands.set', 'configuration.channels.set', 'configuration.rule.set'])
     expect(commands.filter(command => command.id.startsWith('configuration.') && command.sideEffect !== 'read' && !command.requiresHumanApproval).map(command => command.id)).toEqual(['configuration.patch'])
     // The model gets reads and the one way to write to a conversation; a tool never changes a setting.
