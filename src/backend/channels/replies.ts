@@ -12,6 +12,7 @@ import { questionContent, valleyQuestion } from './questionForms'
 import { answeredInValleyOnly } from '../questions'
 import { t } from '../runtime'
 import type { ChannelBus } from './bus'
+import type { LiveReply } from './liveReply'
 
 interface ReplyProjection {
   id: string
@@ -19,6 +20,8 @@ interface ReplyProjection {
   destination: MessageDestination
   /** The reply's text, or the question it asks with its buttons (Telegram) or its WhatsApp form. */
   content: MessageContent
+  /** The message the reply was streamed in, which it finishes. */
+  replaces?: string
   state: 'READY'
 }
 interface ReviewProjection {
@@ -58,7 +61,7 @@ export class ChannelReplyService {
     return this.channels.put(value.destination.channelId!, 'reply', value)
   }
   /** Sends one delivery. One the channel refuses (a closed WhatsApp window) is an error of the result, never of the turn. */
-  private async send(result: ReplyDeliveryResult, input: { id: string; destination: MessageDestination; content: MessageContent }): Promise<DeliveryReceipt | undefined> {
+  private async send(result: ReplyDeliveryResult, input: { id: string; destination: MessageDestination; content: MessageContent; replaces?: string }): Promise<DeliveryReceipt | undefined> {
     try {
       const receipt = await this.bus.send({ ...input, conversationId: input.destination.conversationId })
       result.receipts.push(receipt)
@@ -83,7 +86,7 @@ export class ChannelReplyService {
     return result
   }
 
-  async deliver(session: SessionSnapshot): Promise<ReplyDeliveryResult> {
+  async deliver(session: SessionSnapshot, live?: Pick<LiveReply, 'takeFor'>): Promise<ReplyDeliveryResult> {
     const result: ReplyDeliveryResult = { receipts: [], errors: [] }
     const thread = session.thread, destination = channelPlace(thread)
     if (!thread || !destination) return result
@@ -100,9 +103,11 @@ export class ChannelReplyService {
       const asking = message.question && thread.question?.id === message.question.id ? thread.question : undefined, fresh = !reply
       if (!reply) {
         reply = { id, conversationId: thread.id, destination, content: !asking ? { type: 'text', text: message.content } : answeredInValleyOnly(asking, thread) ? valleyQuestion(asking, t) : questionContent(asking, destination.kind as 'telegram' | 'whatsapp', t), state: 'READY' }
+        const replaces = reply.content.type === 'text' ? await live?.takeFor(reply.content.text) : undefined
+        if (replaces) reply.replaces = replaces
         await this.persist(reply)
       }
-      const receipt = await this.send(result, { id, destination: reply.destination, content: reply.content })
+      const receipt = await this.send(result, { id, destination: reply.destination, content: reply.content, ...(reply.replaces ? { replaces: reply.replaces } : {}) })
       if (reached(receipt) && message.question && (asking || fresh) && reply.content.type === 'buttons' && receipt.providerMessageIds[0]) buttons.push({ messageId: receipt.providerMessageIds[0], destination: reply.destination, questionId: message.question.id })
       return receipt
     })

@@ -5,7 +5,7 @@ import type { MessageContent, MessageDestination } from '../../contracts/channel
 import { conversationAttachmentMetadata } from '../attachments'
 import type { ChannelStore, InboundReceipt } from '../persistence/channelStore'
 import { DeliveryQueue, channelOf, type OutboundDelivery, type Resend } from './deliveryQueue'
-import { DeliveryRejected } from './outcome'
+import { DeliveryLimited, DeliveryRejected, FormattingRejected } from './outcome'
 import { validateContent, resolveMedia } from './capabilities'
 import { formatChannelParts } from './formatting'
 import { channelManager } from './manager'
@@ -18,9 +18,9 @@ interface Prepared { content: MessageContent; parts: MessageContent[]; dispatch(
 export class ChannelBus {
   readonly deliveries: DeliveryQueue
   constructor(readonly store: ChannelStore, private local: (destination: MessageDestination, content: MessageContent) => Promise<string[]>, private api: OwnerApi = backendApi()) {
-    this.deliveries = new DeliveryQueue(store, async delivery => (await this.prepare(delivery.destination, delivery.requestContent ?? delivery.content)).dispatch)
+    this.deliveries = new DeliveryQueue(store, async delivery => finishing((await this.prepare(delivery.destination, delivery.requestContent ?? delivery.content)).dispatch, delivery))
   }
-  async send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; triggeringCallId?: string; hold?: false }, resend?: Resend | boolean) {
+  async send(input: { id: string; conversationId: string; destination: MessageDestination; content: MessageContent; triggeringCallId?: string; hold?: false; replaces?: string }, resend?: Resend | boolean) {
     const { destination } = input, again = resend === true ? 'refused' : resend || undefined
     if (destination.conversationId !== input.conversationId) throw new DeliveryRejected('Messaging is limited to the current conversation')
     const previous = await this.deliveries.get(channelOf(destination), input.id)
@@ -36,7 +36,7 @@ export class ChannelBus {
       throw error
     }
     // A record keeps the content it was first sent with: the same request is formatted the same way.
-    return this.deliveries.sendParts({ ...input, content: previous?.content ?? prepared.content, requestContent: input.content }, prepared.parts, prepared.dispatch, again)
+    return this.deliveries.sendParts({ ...input, content: previous?.content ?? prepared.content, requestContent: input.content }, prepared.parts, finishing(prepared.dispatch, previous ?? input), again)
   }
 
   /** Everything that decides whether a message may go out and how it looks, before anything is sent. */
@@ -76,6 +76,22 @@ export class ChannelBus {
     if (delivery.hold === false) throw new DeliveryRejected('This message only counted when it was sent')
     if (delivery.state !== 'FAILED' &&!(delivery.state === 'UNKNOWN' && again === 'unknown')) throw new DeliveryRejected('Only a confirmed failed delivery may be retried; unknown outcomes require reconciliation')
     return this.send({ id, conversationId, destination: delivery.destination, content: delivery.requestContent ?? delivery.content, triggeringCallId: delivery.triggeringCallId }, again)
+  }
+}
+
+/** Puts the first part into the message the answer was streamed in; one that cannot be changed any more gets a new message. */
+function finishing(dispatch: Prepared['dispatch'], delivery: Pick<OutboundDelivery, 'replaces' | 'parts'>): Prepared['dispatch'] {
+  let messageId = ['ACCEPTED', 'DELIVERED', 'READ'].includes(delivery.parts?.[0]?.state ?? '') ? undefined : delivery.replaces
+  return async part => {
+    const id = messageId
+    if (!id || part.type !== 'text') return dispatch(part)
+    try { await dispatch({ type: 'edit', messageId: id, text: part.text, ...(part.format ? { format: part.format } : {}) }) } catch (error) {
+      if (!(error instanceof DeliveryRejected) || error instanceof DeliveryLimited || error instanceof FormattingRejected) throw error
+      messageId = undefined
+      return dispatch(part)
+    }
+    messageId = undefined
+    return [id]
   }
 }
 

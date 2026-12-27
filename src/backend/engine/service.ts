@@ -58,6 +58,7 @@ import { TrajectoryRecorder } from '../trajectory/recorder'
 import { clearTrajectory, trajectorySink, trajectoryStatistics } from '../trajectory/store'
 import { channelConversationId } from '../channels/conversation'
 import { incomingContext } from '../channels/incoming'
+import { LiveReply } from '../channels/liveReply'
 
 // A missing or closed originating window is an explicit unavailable result; no other window is ever chosen.
 // A provider's first output can take well over 10 s on a long context; a stuck host step still stops at its own 10 s.
@@ -98,6 +99,8 @@ export class AssistantRuntime {
   private naming = new Map<string, { runId: string; model: ReturnType<typeof route> }>()
   /** Conversations whose message typed in Valley is on its way to the channel chat. */
   private typed = new Map<string, Promise<void>>()
+  /** The answer each running turn writes into its Telegram chat. */
+  private live = new Map<string, LiveReply>()
   readonly store: ChatStore
   readonly coordinator: SessionCoordinator
   readonly channels: ChannelBus
@@ -127,7 +130,7 @@ export class AssistantRuntime {
         const replies = owner ? this.repliesFor(channelStore(owner), new ChannelBus(channelStore(owner), async () => { throw new Error('Local delivery uses the conversation transcript') }, owner), owner) : this.replies
         // What was typed in Valley reaches the phone before its answer.
         await this.typed.get(session.conversationId)
-        const delivery = await replies.deliver(session)
+        const delivery = await replies.deliver(session, this.live.get(session.conversationId))
         for (const error of delivery.errors) api.rpc.emit('delivery.error', { conversationId: session.conversationId, error })
       },
       publish: (session, event, owner) => (owner ?? this.api).rpc.emit('session.changed', { session, event })
@@ -635,7 +638,7 @@ export class AssistantRuntime {
       }
     }
     const controller = new AbortController(), abort = () => controller.abort()
-    let presence: ReturnType<typeof channelPresence> | undefined
+    let presence: ReturnType<typeof channelPresence> | undefined, live: LiveReply | undefined
     controls.signal.addEventListener('abort', abort, { once: true })
     if (controls.signal.aborted) abort()
     const operation: PluginBackendOperationContext = { id: runId, cancellation: valleyCancellationOf(controller), api: api }
@@ -809,7 +812,11 @@ export class AssistantRuntime {
       await controls.state('INFERRING')
       const replyDestination = thread.channelId && thread.chatRef && (thread.source === 'telegram' || thread.source === 'whatsapp') ? { kind: thread.source, conversationId: thread.id, channelId: thread.channelId, chatRef: thread.chatRef, topicId: thread.channelTopicId, chatType: thread.channelChatType } : undefined
       const inbound = replyDestination && turn ? await channels.store.get<InboundReceipt>(replyDestination.channelId, 'receipt', turn.id) : undefined
-      presence = replyDestination ? channelPresence({ runId, destination: replyDestination, messageId: inbound?.providerMessageId, send: value => channels.send(value), signal: content => channelManager.dispatch(replyDestination, content, undefined, api), cancellation: controller.signal }) : undefined
+      if (replyDestination?.kind === 'telegram') {
+        live = new LiveReply({ dispatch: content => channelManager.dispatch(replyDestination, content, undefined, api), waits: () => channels.deliveries.waits(replyDestination), ready: async () => this.typed.get(thread.id) }, replyDestination)
+        this.live.set(thread.id, live)
+      }
+      presence = replyDestination ? channelPresence({ runId, destination: replyDestination, messageId: inbound?.providerMessageId, send: async value => channels.send(value.id.startsWith('opening:') ? { ...value, replaces: await live?.take() } : value), signal: content => channelManager.dispatch(replyDestination, content, undefined, api), cancellation: controller.signal }) : undefined
       await runTurn({ runId, chatId: thread.id, request: { requestId: crypto.randomUUID(), provider: chosen.provider, connectionId: chosen.connectionId, model: chosen.model, reasoningEffort: thread.reasoningEffort, conversationId: thread.id, origin: thread.source ? 'channel' : 'ui', messages: [{ role: 'system', content: systemText }, ...history()], tools: registry.descriptors(new Set(), thread.mode === 'plan') } }, operation, {
         progress: event => { if (event.type !== 'tool_call' || !unproductive(event.call)) progress.advance() },
         event: event => {
@@ -821,10 +828,12 @@ export class AssistantRuntime {
             if (message.role === 'assistant') opened = true
             streaming = ''; queuedStream = undefined; events = events.then(() => controls.message(message))
             // A failed opening line never stops the turn; the final answer is still delivered.
-            if (presence && message.role === 'assistant' && message.toolCalls?.length) { const open = presence; events = events.then(() => this.typed.get(thread.id)).then(() => open.open(message.content).catch(() => undefined)) }
+            if (presence && message.role === 'assistant' && message.toolCalls?.length) { const open = presence; events = events.then(() => this.typed.get(thread.id)).then(() => open.open(message.content).catch(() => undefined)).then(() => live?.drop()) }
+            else if (message.role === 'assistant') live?.finish(message.content)
           }
           if (event.type === 'text') {
             streaming = String(event.text)
+            live?.show(streaming)
             if (Date.now() - lastStream > 100) {
               lastStream = Date.now()
               // Each streaming update saves the whole conversation; one still waiting behind a slow save takes the newer text instead of queueing another save.
@@ -888,7 +897,7 @@ export class AssistantRuntime {
       trajectory.close('completed')
       if (settings.automaticChatNaming && thread.titleOrigin === 'fallback') this.naming.set(thread.id, { runId, model: chosen })
       progress.stage('closing the conversation scope')
-    } catch (error) { trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { presence?.stop(); await trajectory.flush(); offScope(); controls.signal.removeEventListener('abort', abort); if (boundScope) await api.agent.close(boundScope).catch(() => undefined); await api.agent.close(scopeId) }
+    } catch (error) { live?.stop(); if (this.live.get(thread.id) === live) this.live.delete(thread.id); trajectory.close(controls.signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed'); throw error } finally { presence?.stop(); await trajectory.flush(); offScope(); controls.signal.removeEventListener('abort', abort); if (boundScope) await api.agent.close(boundScope).catch(() => undefined); await api.agent.close(scopeId) }
   }
   /**
    * `compact now`: runs a compaction of the conversation as its own run (queued behind a running turn, Stop cancels it).

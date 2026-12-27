@@ -13,6 +13,8 @@ async function receipt(response: Response): Promise<string[]> {
   if (!response.ok || body.ok === false) {
     const reason = body.description ?? `Telegram rejected the request (${response.status})`
     if (response.status === 429) throw new DeliveryLimited(reason, body.parameters?.retry_after ? body.parameters.retry_after * 1000 : undefined)
+    // An edit to what already stands there: the message is as it should be.
+    if (response.status === 400 && /message is not modified/i.test(reason)) return []
     if (response.status === 400 && /can't parse|can't find end|unsupported start tag|unclosed|entit(?:y|ies)/i.test(reason)) throw new FormattingRejected(reason)
     // A server error is no refusal: Telegram may have taken the message before it failed.
     if (response.status >= 500) throw new Error(reason)
@@ -41,7 +43,7 @@ export async function dispatchTelegram(token: string, destination: MessageDestin
   else if (content.type === 'location') { method = content.name && content.address ? 'sendVenue' : 'sendLocation'; body = { ...base, latitude: content.latitude, longitude: content.longitude, ...(method === 'sendVenue' ? { title: content.name, address: content.address } : { live_period: content.livePeriod }) } }
   else if (content.type === 'poll') { method = 'sendPoll'; body = { ...base, question: content.question, options: content.options.map(text => ({ text })), allows_multiple_answers: content.multiple ?? false } }
   else if (content.type === 'reaction') { method = 'setMessageReaction'; body = { ...base, message_id: Number(content.messageId), reaction: [{ type: 'emoji', emoji: content.emoji }] } }
-  else if (content.type === 'edit') { method = 'editMessageText'; body = { ...base, message_id: Number(content.messageId), text: content.text } }
+  else if (content.type === 'edit') { method = 'editMessageText'; body = { ...base, message_id: Number(content.messageId), text: content.text, ...(content.format === 'telegramHtml' ? { parse_mode: 'HTML' } : {}) } }
   else if (content.type === 'delete') { method = 'deleteMessage'; body = { ...base, message_id: Number(content.messageId) } }
   else if (content.type === 'pin') { method = content.unpin ? 'unpinChatMessage' : 'pinChatMessage'; body = { chat_id: destination.chatRef, message_id: Number(content.messageId), disable_notification: content.silent ?? true } }
   else if (content.type === 'activity') { method = 'sendChatAction'; body = { ...base, action: content.action } }

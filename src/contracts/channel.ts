@@ -48,7 +48,7 @@ export type MessageContent =
   | { type: 'keyboard'; text: string; rows: ChannelKeyboardButton[][]; mode?: 'inline' | 'reply'; persistent?: boolean; remove?: boolean; format?: 'plain' }
   | { type: 'cta'; text: string; label: string; url: string }
   | { type: 'reaction'; messageId: string; emoji: string }
-  | { type: 'edit'; messageId: string; text: string }
+  | { type: 'edit'; messageId: string; text: string; format?: 'telegramHtml' | 'whatsapp' | 'plain' }
   | { type: 'delete'; messageId: string }
   | { type: 'pin'; messageId: string; silent?: boolean; unpin?: boolean }
   | { type: 'read'; messageId: string }

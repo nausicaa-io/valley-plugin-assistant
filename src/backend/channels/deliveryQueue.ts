@@ -12,10 +12,14 @@ export interface OutboundDelivery extends DeliveryReceipt {
   triggeringCallId?: string
   createdAt?: number
   hold?: false
+  replaces?: string
   parts?: Array<DeliveryReceipt & { content: MessageContent }>
 }
-/** `hold: false` is for a message that only counts now, such as an approval's buttons: it goes out at once or not at all, and nobody can send it again. */
-export interface DeliveryInput { id: string; destination: MessageDestination; content: MessageContent; requestContent?: MessageContent; triggeringCallId?: string; hold?: false }
+/**
+ * `hold: false` is for a message that only counts now, such as an approval's buttons: it goes out at once or not at all, and nobody can send it again.
+ * `replaces` is the streamed message this text finishes: its first part becomes that message instead of a new one.
+ */
+export interface DeliveryInput { id: string; destination: MessageDestination; content: MessageContent; requestContent?: MessageContent; triggeringCallId?: string; hold?: false; replaces?: string }
 type Dispatch = (content: MessageContent) => Promise<string[]>
 /** What a person allows to be sent again: a message that was refused, or also one that may have arrived. */
 export type Resend = 'refused' | 'unknown'
@@ -87,6 +91,9 @@ export class DeliveryQueue {
     this.shared.lanes.clear()
     waiting.delete(this.channels.cache)
   }
+
+  /** Whether messages of this chat are waiting to be sent. */
+  waits(destination: MessageDestination): boolean { return this.shared.lanes.has(laneOf(destination)) }
 
   get(channelId: string, id: string): Promise<OutboundDelivery | null> { return this.channels.get<OutboundDelivery>(channelId, 'delivery', id) }
 
