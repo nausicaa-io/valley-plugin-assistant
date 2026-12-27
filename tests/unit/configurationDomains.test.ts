@@ -9,6 +9,8 @@ import { configurationDomainHandlers, configurationDomainSchemas } from '../../s
 import { channelManager } from '../../src/backend/channels/manager'
 import { ensureScaffold, DEFAULT_ROUTING, listPersonalities, readCommandsSnapshot, readPersonality, saveCommands, savePersonality, deletePersonality } from '../../src/backend/store'
 import { channelConfigurationRevisions, readChannelConfigurations, writeChannelConfigurations } from '../../src/backend/configuration/channels'
+import { configurationHandlers } from '../../src/backend/configuration'
+import { saveChat } from '../../src/backend/threads'
 import { readDocument } from '../../src/backend/configuration/documents'
 import { configurationPath } from '../../src/backend/configuration/markdown'
 import type { MessagingChannel } from '../../src/backend/channels/types'
@@ -48,6 +50,29 @@ describe('reviewed Assistant configuration domains', () => {
       expect(scoped.storage.readDocument).toHaveBeenCalled(); expect(scoped.storage.writeDocuments).toHaveBeenCalled(); expect(scoped.storage.writeDocument).toHaveBeenCalled()
       expect(ambientRead).not.toHaveBeenCalled(); expect(ambientWrite).not.toHaveBeenCalled(); expect(ambientSingle).not.toHaveBeenCalled()
     } finally { ambientRead.mockRestore(); ambientWrite.mockRestore(); ambientSingle.mockRestore() }
+  })
+
+  it('reads and saves a custom command with the hint of its argument, in the list, a chat and a connection', async () => {
+    const api = backendApi(), handlers = { ...configurationHandlers(root, api), ...configurationDomainHandlers(root, api) } as Record<string, (input: unknown) => Promise<unknown>>
+    const call = async (method: string, input: unknown = {}) => {
+      const contract = commandContracts.find(entry => entry.command.id === method)!
+      expect(contract.input(input), JSON.stringify(contract.input.errors)).toBe(true)
+      return assertCommandOutput(method, await handlers[method](input)) as any
+    }
+    const command = { name: 'water', description: 'Water a bed', argument: '<bed>', prompt: 'Water the bed.' }
+    await fs.mkdir(configurationPath(root, 'commands'), { recursive: true })
+    await fs.writeFile(configurationPath(root, 'commands/water.md'), '---\nname: water\ndescription: Water a bed\narguments: <bed>\n---\n\nWater the bed.\n')
+    const read = await call('configuration.commands')
+    expect(read.commands).toEqual([command])
+    const saved = await call('configuration.commands.set', { commands: read.commands.map((value: typeof command) => ({ ...value, prompt: 'Water it well.' })), expectedRevisions: read.configurationRevisions })
+    expect(saved.commands).toEqual([{ ...command, prompt: 'Water it well.' }])
+    await saveChat(root, { id: 'fern', title: 'Fern', createdAt: 1, updatedAt: 2, messages: [], commands: [command] })
+    const chat = await call('configuration.conversation', { id: 'fern' })
+    expect(chat.values.commands).toEqual([command])
+    expect((await call('configuration.conversation.set', { id: 'fern', expectedRevision: chat.revision, patch: { profileId: 'coach' } })).values.commands).toEqual([command])
+    const { configurationRevisions } = await call('configuration.channels')
+    await call('configuration.channels.set', { connections: { bot: { type: 'telegram', name: 'Bot', allowFrom: [], enabled: false, commands: [command] } }, expectedRevisions: configurationRevisions })
+    expect((await call('configuration.channels')).connections.bot.commands).toEqual([command])
   })
 
   it('admits one of ten stale command-list and channel saves without partial writes', async () => {

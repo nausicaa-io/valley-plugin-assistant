@@ -3,6 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import { backendApi } from '../../../runtime'
 import type { MessageContent, MessageDestination } from '../../../../contracts/channel'
 import { whatsappFetch, uploadFile } from '../../network'
+import { UNATTENDED_MS } from '../../brokerFetch'
 import { AccessRefused, DeliveryLimited, DeliveryRejected, neverLeft, withoutToken } from '../../outcome'
 import type { ChannelRuntimeConfig } from '../../types'
 import { normalizeGraphVersion } from '../../whatsapp'
@@ -50,7 +51,6 @@ export async function dispatchWhatsApp(token: string, config: ChannelRuntimeConf
       let existing: Response
       try { existing = await whatsappFetch(`https://graph.facebook.com/${normalizeGraphVersion(config.graphVersion)}/${encodeURIComponent(reference.id)}`, { headers: { authorization: `Bearer ${token}` } }, api) }
       catch (error) { if (neverLeft(error)) throw error; throw new DeliveryRejected('Could not verify the original WhatsApp media reference; no message was sent') }
-      await existing.body?.cancel()
       if (existing.ok) mediaId = reference.id
       else if (![400, 404, 410].includes(existing.status)) throw new DeliveryRejected(`WhatsApp media verification failed (${existing.status}); no message was sent`)
     }
@@ -63,7 +63,7 @@ export async function dispatchWhatsApp(token: string, config: ChannelRuntimeConf
     if (!mediaId) throw new DeliveryRejected('WhatsApp returned no media identifier')
     body = { ...base, type, [type]: { id: mediaId, ...(content.caption ? { caption: content.caption } : {}), ...(type === 'document' ? { filename: attachment.fileName } : {}), ...(media === 'voice' ? { voice: true } : {}) } }
   } else throw new DeliveryRejected(`WhatsApp does not support ${content.type}`)
-  const response = await whatsappFetch(`${endpoint}/messages`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }, api)
+  const response = await whatsappFetch(`${endpoint}/messages`, { method: 'POST', ...(content.type === 'read' || content.type === 'activity' ? { timeoutMs: UNATTENDED_MS } : {}), headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }, api)
   const result = await response.json() as { messages?: Array<{ id: string }>; success?: boolean; error?: GraphError }
   if (!response.ok || result.error) throw refusal(response.status, result.error, true)
   if ((content.type === 'read' || content.type === 'activity') && result.success === true) return []

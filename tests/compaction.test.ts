@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
+import { assertCommandOutput } from './commandContracts'
 import { protectedMessage } from '../src/backend/engine/service'
 import { SUMMARY_OPEN_TAG } from '../src/backend/context/compaction'
 import { compactionThreshold } from '../src/backend/context/limits'
@@ -60,6 +61,9 @@ describe('compaction through the turn service', () => {
     // The chip shows the measured context once the provider reported it; it is saved with the anchor for the next turn.
     const log = await runtime.store.log(chat.id)
     expect(log.context).toMatchObject({ inputTokens: 9000, estimated: false, capacity: WINDOW })
+    // The snapshot of a chat that has run is what the command declares, with the parts of its context.
+    const snapshot = assertCommandOutput('session.snapshot', await runtime.coordinator.load(chat.id))
+    expect(snapshot?.context?.breakdown).toEqual({ systemTokens: expect.any(Number), toolsTokens: expect.any(Number), messageTokens: expect.any(Number) })
     expect(log.contextAnchor).toMatchObject({ inputTokens: 9000 })
     expect(log.compaction.records).toEqual([expect.objectContaining({ reason: 'threshold', outcome: 'completed' })])
     expect(log.compaction.records[0].contextAfter!).toBeLessThan(compactionThreshold(WINDOW))

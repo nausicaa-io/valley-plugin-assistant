@@ -4,6 +4,7 @@ import type { RuntimeHooks } from '../src/backend/runtimes'
 import { channelFixture, createBackendChannelFixture } from './backendChannelFixture'
 import { channelConversationId } from '../src/backend/channels/conversation'
 import { DeliveryRejected, type OutboundDelivery } from '../src/backend/channels/deliveryQueue'
+import { networkError } from '../src/backend/channels/outcome'
 import { createMockValleyApi } from './mock'
 import { getStore, disposeStore } from '../src/store'
 
@@ -52,7 +53,7 @@ describe('backend-owned manual channel replies', () => {
     const thread = mirror()
     channelFixture.threads.set(thread.id, thread)
     const { runtime, data } = createBackendChannelFixture()
-    channelFixture.dispatch.mockRejectedValue(new Error('getaddrinfo ENOTFOUND api.telegram.org'))
+    channelFixture.dispatch.mockRejectedValue(networkError(new Error('getaddrinfo ENOTFOUND api.telegram.org')))
     const change = vi.spyOn(runtime.coordinator, 'change').mockRejectedValue(new Error('Crash before append'))
     const input = { id: 'offline', conversationId: thread.id, text: 'On my way', again: true }
     await runtime.sendAsChannel(input); await runtime.sendAsChannel(input)

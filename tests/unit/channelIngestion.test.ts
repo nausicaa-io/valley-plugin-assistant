@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import { initBackend } from '../../src/backend/runtime'
-import { InboundMediaQueue, type InboundMediaJob } from '../../src/backend/channels/ingestionQueue'
+import { InboundMediaQueue, type InboundMediaJob, type IngestionDependencies } from '../../src/backend/channels/ingestionQueue'
 import { memoryChannels } from '../memoryFiles'
 import type { ChannelInboundMessage, ChannelLifecycleEvent } from '../../src/backend/channels/types'
 
@@ -25,6 +25,7 @@ beforeEach(() => {
 })
 const message = (id: string): ChannelInboundMessage => ({ providerEventId: id, providerMessageId: id, chatRef: 'fern', senderId: 'fern', text: '', media: [{ provider: 'telegram', mediaId: 'sticker', kind: 'image', fileName: 'fern.webp', mime: 'image/webp', metadata: { media: 'sticker' } }] })
 const downloaded = () => ({ response: new Response(new Uint8Array(200000).fill(1)), fileName: 'fern.webp', mime: 'image/webp', maxBytes: 500000 })
+const handing = (load: (channelId: string, media: unknown, signal: AbortSignal) => Promise<ReturnType<typeof downloaded>>): IngestionDependencies['download'] => async (channelId, media, signal, read) => read(await load(channelId, media, signal))
 
 describe('durable eager channel ingestion', () => {
   it('commits before slow download and deduplicates the event, with bounded spool writes', async () => {
@@ -32,7 +33,7 @@ describe('durable eager channel ingestion', () => {
     let release!: (value: ReturnType<typeof downloaded>) => void
     const download = vi.fn(() => new Promise<ReturnType<typeof downloaded>>(resolve => { release = resolve }))
     const receive = vi.fn(async (_channelId: string, _message: ChannelInboundMessage) => {}), error = vi.fn()
-    const queue = new InboundMediaQueue(repository, { download, receive, error })
+    const queue = new InboundMediaQueue(repository, { download: handing(download), receive, error })
     await queue.accept('bot', message('1')); await queue.accept('bot', message('1'))
     await vi.waitFor(() => expect(download).toHaveBeenCalledOnce())
     expect(await repository.all('bot', 'media')).toHaveLength(1)
@@ -49,7 +50,7 @@ describe('durable eager channel ingestion', () => {
     const repository = memoryChannels()
     const download = vi.fn().mockRejectedValueOnce(new Error('expired media')).mockImplementationOnce(async () => downloaded())
     const receive = vi.fn(async () => {}), error = vi.fn()
-    const queue = new InboundMediaQueue(repository, { download, receive, error })
+    const queue = new InboundMediaQueue(repository, { download: handing(download), receive, error })
     await queue.accept('bot', message('1'))
     await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
     expect(receive).not.toHaveBeenCalled()
@@ -61,12 +62,12 @@ describe('durable eager channel ingestion', () => {
   it('reports a failed message to its sender once per attempt, and not when the queue stops', async () => {
     const repository = memoryChannels()
     const receive = vi.fn(async () => { throw new Error('Assistant is stopping') }), error = vi.fn(), failed = vi.fn(async () => {})
-    const queue = new InboundMediaQueue(repository, { download: async () => downloaded(), receive, error, failed })
+    const queue = new InboundMediaQueue(repository, { download: handing(async () => downloaded()), receive, error, failed })
     await queue.accept('bot', message('1'))
     await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
     expect(failed).toHaveBeenCalledWith('bot', expect.objectContaining({ providerEventId: '1', chatRef: 'fern' }), 'Assistant is stopping')
     const stalledDownload = vi.fn((_id: string, _media: unknown, signal: AbortSignal) => new Promise<ReturnType<typeof downloaded>>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason))))
-    const stalled = new InboundMediaQueue(repository, { download: stalledDownload, receive, error, failed })
+    const stalled = new InboundMediaQueue(repository, { download: handing(stalledDownload), receive, error, failed })
     await stalled.accept('bot', message('2'))
     await vi.waitFor(() => expect(stalledDownload).toHaveBeenCalledOnce())
     await stalled.stop()
@@ -78,14 +79,14 @@ describe('durable eager channel ingestion', () => {
     const job: InboundMediaJob = { id, channelId: 'bot', message: { ...message('1'), attachments: [{ id: 'attachment', path: 'attachment/fern', fileName: 'fern.webp', kind: 'image', metadata: { media: 'sticker' } }] }, state: 'DISPATCHING', attempts: 1, spool: {} }
     await repository.put('bot', 'media', job)
     const download = vi.fn(async () => downloaded()), receive = vi.fn(async () => {})
-    const queue = new InboundMediaQueue(repository, { download, receive, error: vi.fn() })
+    const queue = new InboundMediaQueue(repository, { download: handing(download), receive, error: vi.fn() })
     await queue.recover(); await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce())
     expect(download).not.toHaveBeenCalled(); expect(imported).not.toHaveBeenCalled()
     await queue.stop()
   })
   it('rejects oversized streams before attachment promotion', async () => {
     const repository = memoryChannels(), receive = vi.fn(async () => {}), error = vi.fn()
-    const queue = new InboundMediaQueue(repository, { download: async () => ({ ...downloaded(), maxBytes: 10 }), receive, error })
+    const queue = new InboundMediaQueue(repository, { download: handing(async () => ({ ...downloaded(), maxBytes: 10 })), receive, error })
     await queue.accept('bot', message('large'))
     await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
     expect(receive).not.toHaveBeenCalled(); expect(imported).not.toHaveBeenCalled(); expect(files.size).toBe(0)
@@ -101,7 +102,7 @@ describe('the order of what comes in', () => {
     const download = vi.fn((_channelId: string, _media: unknown, _signal: AbortSignal) => new Promise<ReturnType<typeof downloaded>>(resolve => waiting.push(() => resolve(downloaded()))))
     const receive = vi.fn(async (_channelId: string, value: ChannelInboundMessage) => { received.push(value); seen.push(value.text || value.providerEventId!) })
     const event = vi.fn(async (_channelId: string, value: ChannelLifecycleEvent) => { seen.push(`${value.type}:${value.providerMessageId}`) })
-    const queue = new InboundMediaQueue(repository, { download, receive, event, error: vi.fn() }, quietMs)
+    const queue = new InboundMediaQueue(repository, { download: handing(download), receive, event, error: vi.fn() }, quietMs)
     return { queue, repository, download, receive, event, seen, received, arrive: () => waiting.splice(0).forEach(release => release()) }
   }
 

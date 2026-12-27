@@ -315,7 +315,7 @@ reason so the model asks again, never cut. The recommended option is shown first
   conversations show the same cards: a question is answered in either place, and the other closes its buttons (WhatsApp
   cannot: there a late press is told "Already answered").
 - **Telegram:** one message with an inline keyboard, one option per row (`callback_data` `q:<question id>:<option>`);
-  every press is acknowledged; an accepted one turns the keyboard into "✓ <choice>", a repeated or stale one is told
+  every press of a person on the allow-list is acknowledged, one of anybody else gets nothing; an accepted one turns the keyboard into "✓ <choice>", a repeated or stale one is told
   "Already answered", a press by anyone but the question's recipient is refused. The recommended option carries
   "(recommended)".
 - **WhatsApp:** up to three options as reply buttons, up to ten as a list message, else numbered text ("Reply 1-n"); a

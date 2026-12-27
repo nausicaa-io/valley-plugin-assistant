@@ -1,6 +1,6 @@
 import { t } from '../runtime'
 import { backendApi } from '../runtime'
-import { whatsappFetch } from './network'
+import { whatsappDownload, whatsappFetch } from './network'
 import type { PluginWebhookRequest } from '@valley/plugin-sdk/pluginWebhook'
 import path from 'path-browserify'
 import type {
@@ -164,20 +164,23 @@ function isAllowed(chatRef: string, allowFrom: string[]): boolean {
   return allowFrom.map((s) => s.trim()).includes(chatRef)
 }
 
-export async function openWhatsAppMedia(token: string, graphVersion: string, spec: WhatsAppMediaSpec, signal?: AbortSignal, refresh = true): Promise<{ response: Response; fileName: string; mime?: string }> {
+/** `read` gets the open file, which is closed after it. */
+export async function openWhatsAppMedia<T>(token: string, graphVersion: string, spec: WhatsAppMediaSpec, read: (file: { response: Response; fileName: string; mime?: string }) => Promise<T>, signal?: AbortSignal, refresh = true): Promise<T> {
   const meta = await whatsappFetch(`${GRAPH}/${graphVersion}/${spec.mediaId}`, {
     headers: { authorization: `Bearer ${token}` }, signal
   })
   if (!meta.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'WhatsApp', status: meta.status }))
   const info = (await meta.json()) as { url?: string; mime_type?: string }
   if (!info.url) throw new Error(t('assistant.backend.invalidMedia'))
-  const file = await whatsappFetch(info.url, { headers: { authorization: `Bearer ${token}` }, signal })
-  if (refresh && (file.status === 401 || file.status === 403)) { await file.body?.cancel(); return openWhatsAppMedia(token, graphVersion, spec, signal, false) }
-  if (!file.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'WhatsApp', status: file.status }))
-  const mime = info.mime_type ?? spec.mime
-  const hasExt = Boolean(path.extname(spec.fileName))
-  const fileName = hasExt ? spec.fileName : `${spec.fileName}${mimeExtension(mime)}`
-  return { response: file, fileName, mime }
+  const loaded = await whatsappDownload(info.url, { headers: { authorization: `Bearer ${token}` }, signal }, async response => {
+    if (refresh && (response.status === 401 || response.status === 403)) return
+    if (!response.ok) throw new Error(t('assistant.backend.operationFailed', { operation: 'WhatsApp', status: response.status }))
+    const mime = info.mime_type ?? spec.mime
+    const hasExt = Boolean(path.extname(spec.fileName))
+    const fileName = hasExt ? spec.fileName : `${spec.fileName}${mimeExtension(mime)}`
+    return { value: await read({ response, fileName, mime }) }
+  })
+  return loaded ? loaded.value : openWhatsAppMedia(token, graphVersion, spec, read, signal, false)
 }
 
 async function send(request: PluginWebhookRequest, status: number, body: string, api = backendApi()): Promise<void> {

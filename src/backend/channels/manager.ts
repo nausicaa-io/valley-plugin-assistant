@@ -192,14 +192,14 @@ class ChannelManager {
     this.runtime = runtime
     this.actions = new ChannelActions(channelStore())
     this.mediaQueue = new InboundMediaQueue(channelStore(), {
-      download: async (id, media, signal) => {
+      download: async (id, media, signal, read) => {
         const config = (await this.readConfig('/realm'))[id]
         if (!config?.enabled) throw new Error('Channel is disabled')
         const token = await this.credential('/realm', id)
         if (!token) throw new Error('Channel credential is unavailable')
         const maxBytes = Math.min((await effectiveSettings('/realm')).importMaxBytes, media.provider === 'telegram' ? 20 * 1024 * 1024 : channelCapabilities.whatsapp.media?.[media.metadata.media]?.maxBytes ?? 16 * 1024 * 1024)
-        if (media.provider === 'telegram' && config.type === 'telegram') return { response: await openTelegramFile(token, media.mediaId, signal), fileName: media.fileName, mime: media.mime, maxBytes }
-        if (media.provider === 'whatsapp' && config.type === 'whatsapp') return { ...await openWhatsAppMedia(token, config.graphVersion ?? DEFAULT_WHATSAPP_GRAPH_VERSION, media, signal), maxBytes }
+        if (media.provider === 'telegram' && config.type === 'telegram') return openTelegramFile(token, media.mediaId, response => read({ response, fileName: media.fileName, mime: media.mime, maxBytes }), signal)
+        if (media.provider === 'whatsapp' && config.type === 'whatsapp') return openWhatsAppMedia(token, config.graphVersion ?? DEFAULT_WHATSAPP_GRAPH_VERSION, media, file => read({ ...file, maxBytes }), signal)
         throw new Error('Media provider does not match the connection')
       },
       receive: async (id, message) => {

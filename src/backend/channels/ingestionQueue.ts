@@ -32,7 +32,8 @@ export interface InboundMediaJob {
   stopped?: string[]
 }
 export interface IngestionDependencies {
-  download(channelId: string, media: InboundMediaSpec, signal: AbortSignal): Promise<{ response: Response; fileName: string; mime?: string; maxBytes: number }>
+  /** Hands the open file to `read`, and closes it when `read` is done. */
+  download(channelId: string, media: InboundMediaSpec, signal: AbortSignal, read: (file: { response: Response; fileName: string; mime?: string; maxBytes: number }) => Promise<void>): Promise<void>
   receive(channelId: string, message: ChannelInboundMessage): Promise<void>
   /**
    * An edit or a reaction, after the messages that came before it. What it returns still has to happen (the conversation
@@ -278,13 +279,14 @@ export class InboundMediaQueue {
           let spool = job.spool[index]
           const complete = spool ? await backendApi().storage.stat(await fs.storageLocation(spool, 'read')) : null
           if (!complete) {
-            const downloaded = await this.dependencies.download(job.channelId, media, signal)
-            signal.throwIfAborted(); fileName = downloaded.fileName; mime = downloaded.mime ?? mime
-            const suffix = path.extname(fileName).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12) || '.bin'
-            spool ||= `${REALM_ROOT}/${ASSISTANT_DATA}/cache/uploads/inbound-${crypto.randomUUID()}${suffix}`
-            job.spool[index] = spool; media.fileName = fileName; media.mime = mime
-            await this.persist(job)
-            await this.writeSpool(spool, downloaded.response, downloaded.maxBytes, signal)
+            await this.dependencies.download(job.channelId, media, signal, async downloaded => {
+              signal.throwIfAborted(); fileName = downloaded.fileName; mime = downloaded.mime ?? mime
+              const suffix = path.extname(fileName).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12) || '.bin'
+              spool ||= `${REALM_ROOT}/${ASSISTANT_DATA}/cache/uploads/inbound-${crypto.randomUUID()}${suffix}`
+              job.spool[index] = spool; media.fileName = fileName; media.mime = mime
+              await this.persist(job)
+              await this.writeSpool(spool, downloaded.response, downloaded.maxBytes, signal)
+            })
           }
           signal.throwIfAborted()
           const exported = await backendApi().storage.exportFile(await fs.storageLocation(spool, 'read'))

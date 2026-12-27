@@ -28,7 +28,7 @@ describe('an error of the network never shows a token', () => {
       failing(`request to ${address} failed, reason: socket hang up`)
       const errors = await Promise.all([
         messageOf(telegramFetch(`https://api.telegram.org/bot${HANDLE}/sendMessage`)),
-        messageOf(openTelegramFile(HANDLE, 'leaf')),
+        messageOf(openTelegramFile(HANDLE, 'leaf', async () => {})),
         messageOf(uploadFile('https://api.telegram.org/:token/sendPhoto', { handle: HANDLE, placement: 'path', name: 'token', prefix: 'bot' }, '/realm/fern.png', {}, 'photo'))
       ])
       for (const { message } of errors) { expect(message).not.toContain(token); expect(message).toContain('socket hang up') }

@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginBackendApi } from '@valley/plugin-sdk'
 import type { MessageContent } from '../../src/contracts/channel'
 import { DeliveryQueue, DeliveryRejected, type OutboundDelivery } from '../../src/backend/channels/deliveryQueue'
-import { DeliveryLimited, FormattingRejected, neverLeft } from '../../src/backend/channels/outcome'
+import { DeliveryLimited, FormattingRejected, networkError, neverLeft } from '../../src/backend/channels/outcome'
 import { initBackend } from '../../src/backend/runtime'
 import { memoryChannels } from '../memoryFiles'
 
-const offline = () => Object.assign(new Error('getaddrinfo ENOTFOUND api.telegram.org'), { code: 'ENOTFOUND' })
+const offline = () => networkError(Object.assign(new Error('getaddrinfo ENOTFOUND api.telegram.org'), { code: 'ENOTFOUND' })) as Error
 const message = (id: string, text = id, chatRef = '1') => ({ id, destination: { kind: 'telegram' as const, conversationId: `chat-${chatRef}`, channelId: 'bot', chatRef }, content: { type: 'text' as const, text } })
 const textOf = (content: MessageContent) => (content as { text: string }).text
 const queues: DeliveryQueue[] = []
@@ -21,9 +21,13 @@ afterEach(() => { for (const queue of queues.splice(0)) queue.close(); vi.useRea
 
 describe('what a failed send proves', () => {
   it('knows a request that never left from one whose answer is missing', () => {
-    for (const text of ['getaddrinfo EAI_AGAIN api.telegram.org', 'connect ECONNREFUSED 127.0.0.1:443', 'connect ETIMEDOUT 149.154.167.220:443', 'Client network socket disconnected before secure TLS connection was established']) expect(neverLeft(new Error(text)), text).toBe(true)
-    for (const text of ['HTTP request timed out', 'socket hang up', 'read ECONNRESET', 'write EPIPE', 'Telegram returned an unrecognized response']) expect(neverLeft(new Error(text)), text).toBe(false)
-    expect(neverLeft(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }))).toBe(false)
+    for (const text of ['getaddrinfo EAI_AGAIN api.telegram.org', 'connect ECONNREFUSED 127.0.0.1:443', 'connect ETIMEDOUT 149.154.167.220:443', 'Client network socket disconnected before secure TLS connection was established', 'Network connection limit exceeded']) {
+      expect(neverLeft(networkError(new Error(text))), text).toBe(true)
+      // The same words from anywhere but Valley's network prove nothing.
+      expect(neverLeft(new Error(text)), text).toBe(false)
+    }
+    for (const text of ['HTTP request timed out', 'socket hang up', 'read ECONNRESET', 'write EPIPE', 'Telegram returned an unrecognized response']) expect(neverLeft(networkError(new Error(text))), text).toBe(false)
+    for (const [text, code] of [['socket hang up', 'ECONNRESET'], ['read EHOSTUNREACH', 'EHOSTUNREACH'], ['write ENETDOWN', 'ENETDOWN']]) expect(neverLeft(networkError(Object.assign(new Error(text), { code }))), text).toBe(false)
   })
 })
 
