@@ -3,7 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import type { AiChatThread, AiMessage } from '../../types'
 import type { ContextAnchor, ContextUsage } from '../../contracts/context'
 import type { QueuedTurn, RetryNotice, SessionEvent, SessionSnapshot, SessionState, TurnSubmission } from '../../contracts/execution'
-import { chatFileOf, threadOf, type ChatEvent, type ChatRun, type ChatStore } from '../persistence/chatStore'
+import { CHAT_SETTING_KEYS, chatFileOf, threadOf, type ChatEvent, type ChatFile, type ChatRun, type ChatStore } from '../persistence/chatStore'
 import { assertTransition } from './stateMachine'
 import { transportValue } from '../transport'
 import { markChatStopping } from '../processScopes'
@@ -28,6 +28,13 @@ type EventBody = ChatEvent extends infer E ? E extends ChatEvent ? Omit<E, 'at'>
 export type CommitEvents = EventBody[]
 const turnEvent = (turn: QueuedTurn | TurnSubmission, state: 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'REMOVED'): EventBody => { const { thread: _thread, ...value } = turn as TurnSubmission; return { type: 'turn', record: { turn: structuredClone(value), state } } }
 const runOf = (session: SessionSnapshot): ChatRun => ({ revision: session.revision, state: session.state, runId: session.runId, queue: session.queue, currentTurn: session.currentTurn, paused: session.paused, error: session.error, ...(session.thread?.question ? { question: session.thread.question } : {}) })
+
+/** What of a saved chat changes past the engine (the model picker, a new title, a deleted project), and never through it. */
+const SAVED_ELSEWHERE = [...CHAT_SETTING_KEYS, 'configurationHash', 'configurationRevision', 'projectId', 'title', 'titleOrigin', 'titleRevision'] as const
+/** Takes over what was saved while `thread` was loaded: an older copy is refused when it is saved, or brings back what is gone. */
+export function takeSaved(thread: AiChatThread, saved: Partial<ChatFile> | AiChatThread | null): void {
+  if (saved) for (const key of SAVED_ELSEWHERE) Object.assign(thread, { [key]: structuredClone(saved[key]) })
+}
 
 export interface CoordinatorPorts {
   run(session: SessionSnapshot, turn: QueuedTurn | undefined, controls: RunControls): Promise<void>
@@ -131,11 +138,15 @@ export class SessionCoordinator {
     delete session.thread; this.unloaded.add(id); this.loaded.delete(id)
   }
 
-  // A conversation known without its messages reads them from its folder before any use or write.
+  // A conversation known without its messages reads them from its folder before any use or write; a loaded one takes over
+  // what was saved past the engine since. A running turn keeps the settings it started with until its end (see `project`).
   private async hydrate(session: SessionSnapshot, api?: OwnerApi): Promise<void> {
     const id = session.conversationId
     this.retain(id)
-    if (!this.unloaded.has(id)) return
+    if (!this.unloaded.has(id)) {
+      if (session.thread && !this.active.has(id)) takeSaved(session.thread, await this.scoped(api).meta(id).catch(() => null))
+      return
+    }
     const read = async (store: ChatStore) => { const meta = await store.meta(id); return meta ? threadOf(meta, (await store.log(id)).messages.slice(), await store.run(id)) : null }
     const thread = await read(this.scoped(api)).catch(() => read(this.store))
     if (!this.unloaded.has(id)) { session.thread ??= structuredClone(this.sessions.get(id)?.thread); return }

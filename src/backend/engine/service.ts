@@ -12,7 +12,7 @@ import type { SessionSnapshot, TurnSubmission } from '../../contracts/execution'
 import { route, resolveRouting } from '../../router'
 import { chatStore, type ChatStore } from '../persistence/chatStore'
 import { channelStore, type InboundReceipt } from '../persistence/channelStore'
-import { SessionCoordinator, type CommitEvents, type RunControls } from './coordinator'
+import { SessionCoordinator, takeSaved, type CommitEvents, type RunControls } from './coordinator'
 import { ToolRegistry } from '../tools/registry'
 import { ToolExecutor } from '../tools/executor'
 import { commandResult } from '../tools/commandResult'
@@ -123,7 +123,7 @@ export class AssistantRuntime {
         // Every change is already saved with its commit; at restore only a channel conversation has work left (its reply).
         const channel = ['telegram', 'whatsapp'].includes(session.thread.source ?? '')
         if (restoring && !channel) return
-        if (!restoring) { session.thread.updatedAt = Date.now(); await saveChat(REALM_ROOT, session.thread, api) }
+        if (!restoring) { takeSaved(session.thread, await this.store.as(api).meta(session.conversationId)); session.thread.updatedAt = Date.now(); await saveChat(REALM_ROOT, session.thread, api) }
         const naming = this.naming.get(session.conversationId)
         if (naming?.runId === session.runId) {
           this.naming.delete(session.conversationId)
@@ -510,7 +510,8 @@ export class AssistantRuntime {
     const thread = session.thread!, runId = session.runId!, root = REALM_ROOT
     const latest = await readChat(root, thread.id, api)
     controls.signal.throwIfAborted()
-    if (latest) for (const key of ['model', 'reasoningEffort', 'profileId', 'commands', 'instructionsPath', 'configurationHash', 'configurationRevision', 'projectId', 'title', 'titleOrigin', 'titleRevision'] as const) Object.assign(thread, { [key]: latest[key] })
+    takeSaved(thread, latest)
+    if (latest) thread.instructionsPath = latest.instructionsPath
     turn ??= session.currentTurn && (!thread.messages.some(message => message.id === session.currentTurn!.id) || thread.messages.find(message => message.id === session.currentTurn!.id)?.ingestionState === 'pending') && !session.currentTurn.text.trim().startsWith('/') && !session.currentTurn.callbackData ? session.currentTurn : undefined
     // A compaction run (`compact now`) adds no user message and asks no answer of the model.
     let compacting = Boolean(turn?.compact), compactFocus = turn?.compactFocus, compactReply: string | undefined
