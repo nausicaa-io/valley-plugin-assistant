@@ -590,6 +590,7 @@
   "assistant.channel.caughtUp": "Valley war geschlossen oder offline. Was inzwischen geschrieben wurde, wird jetzt der Reihe nach beantwortet.",
   "assistant.channel.whileRunning": "Valley antwortet hier nur, solange es auf dem Computer läuft.",
   "assistant.channel.waitedTooLong": "Sie hat länger als 24 Stunden gewartet, deshalb sendet Valley sie nicht mehr von selbst.",
+  "assistant.channel.tokenRefused": "{{channel}} nimmt das Token dieser Verbindung nicht an. Trage in ihren Einstellungen ein gültiges ein, speichere es und verbinde erneut.",
   "assistant.channel.windowClosed": "Das Antwortfenster von WhatsApp ist zu: WhatsApp nimmt Antworten nur innerhalb von 24 Stunden nach der letzten Nachricht der Person an. Sende dies erneut, sobald sie geschrieben hat, oder nutze eine genehmigte Vorlage.",
   "assistant.message.edited": "Bearbeitet",
   "assistant.plan.label": "Plan",

@@ -3,7 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import { backendApi } from '../../../runtime'
 import type { MessageContent, MessageDestination } from '../../../../contracts/channel'
 import { whatsappFetch, uploadFile } from '../../network'
-import { AccessRefused, DeliveryLimited, DeliveryRejected, neverLeft } from '../../outcome'
+import { AccessRefused, DeliveryLimited, DeliveryRejected, neverLeft, withoutToken } from '../../outcome'
 import type { ChannelRuntimeConfig } from '../../types'
 import { normalizeGraphVersion } from '../../whatsapp'
 import { channelCapabilities, resolveMedia, validateContent } from '../../capabilities'
@@ -15,9 +15,9 @@ const LIMITED = new Set([4, 80007, 130429, 131056])
 interface GraphError { message?: string; code?: number }
 /** A refusal of the Cloud API. A server error of the request that sends the message proves nothing: Meta may have taken it. */
 function refusal(status: number, error: GraphError | undefined, sends: boolean): Error {
-  const reason = error?.message ?? `WhatsApp rejected the request (${status})`
+  const reason = withoutToken(error?.message ?? `WhatsApp rejected the request (${status})`)
   if (status === 429 || LIMITED.has(error?.code ?? 0)) return new DeliveryLimited(reason)
-  if (status === 401 || error?.code === 190) return new AccessRefused(reason)
+  if (status === 401 || error?.code === 190) return new AccessRefused('WhatsApp')
   return sends && status >= 500 ? new Error(reason) : new DeliveryRejected(reason)
 }
 

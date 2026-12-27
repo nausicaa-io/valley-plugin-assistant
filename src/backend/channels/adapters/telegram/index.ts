@@ -3,7 +3,7 @@ type OwnerApi = PluginBackendOperationContext['api']
 import { backendApi } from '../../../runtime'
 import type { MessageContent, MessageDestination } from '../../../../contracts/channel'
 import { telegramFetch, uploadFile } from '../../network'
-import { DeliveryLimited, DeliveryRejected, FormattingRejected } from '../../outcome'
+import { AccessRefused, DeliveryLimited, DeliveryRejected, FormattingRejected, withoutToken } from '../../outcome'
 import { resolveMedia, validateContent, channelCapabilities } from '../../capabilities'
 import { formatInline } from '../../formatting'
 import type { ChannelDispatchAttachment } from '../../mediaProbe'
@@ -11,7 +11,9 @@ import type { ChannelDispatchAttachment } from '../../mediaProbe'
 async function receipt(response: Response): Promise<string[]> {
   const body = await response.json() as { ok?: boolean; description?: string; parameters?: { retry_after?: number }; result?: { message_id?: number } | boolean }
   if (!response.ok || body.ok === false) {
-    const reason = body.description ?? `Telegram rejected the request (${response.status})`
+    const reason = withoutToken(body.description ?? `Telegram rejected the request (${response.status})`)
+    // 404 is a token that cannot be one: it is part of the address.
+    if (response.status === 401 || response.status === 404) throw new AccessRefused('Telegram')
     if (response.status === 429) throw new DeliveryLimited(reason, body.parameters?.retry_after ? body.parameters.retry_after * 1000 : undefined)
     // An edit to what already stands there: the message is as it should be.
     if (response.status === 400 && /message is not modified/i.test(reason)) return []

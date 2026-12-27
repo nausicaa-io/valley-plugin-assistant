@@ -590,6 +590,7 @@
   "assistant.channel.caughtUp": "Valley 之前已关闭或离线。期间收到的消息现在会按顺序回复。",
   "assistant.channel.whileRunning": "只有 Valley 在电脑上运行时，才会在这里回复。",
   "assistant.channel.waitedTooLong": "它等待了超过 24 小时，Valley 不会再自动发送。",
+  "assistant.channel.tokenRefused": "{{channel}} 不接受此连接的令牌。请在其设置中输入有效的令牌，保存后重新连接。",
   "assistant.channel.windowClosed": "WhatsApp 的回复窗口已关闭：WhatsApp 只在对方最后一条消息后的 24 小时内接受回复。请在对方再次来信后重新发送，或使用已批准的模板。",
   "assistant.message.edited": "已编辑",
   "assistant.plan.label": "计划",

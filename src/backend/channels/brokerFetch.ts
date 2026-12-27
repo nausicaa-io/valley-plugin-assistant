@@ -2,6 +2,7 @@ import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 type OwnerApi = PluginBackendOperationContext['api']
 import type { PluginFetchRequest } from '@valley/plugin-sdk/pluginNetwork'
 import { backendApi } from '../runtime'
+import { errorWithoutToken } from './outcome'
 
 interface BrokerRequest extends Omit<RequestInit, 'headers'> {
   headers?: Record<string, string>
@@ -53,11 +54,11 @@ export async function brokerFetch(url: string, input: BrokerRequest = {}, api: O
           signal?.throwIfAborted()
           if (chunk.bodyBase64) controller.enqueue(decode(chunk.bodyBase64))
           if (chunk.done) { cleanup(); controller.close() }
-        } catch (error) { cleanup(); await cancel().catch(() => undefined); controller.error(error) }
+        } catch (error) { cleanup(); await cancel().catch(() => undefined); controller.error(errorWithoutToken(error)) }
       },
       async cancel() { cleanup(); await cancel() }
     })
     return new Response(body, { status: response.status, headers: response.headers })
-  } catch (error) { cleanup(); await cancel().catch(() => undefined); throw error }
+  } catch (error) { cleanup(); await cancel().catch(() => undefined); throw errorWithoutToken(error) }
   finally { if (!input.stream) cleanup() }
 }

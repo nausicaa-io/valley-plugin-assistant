@@ -122,7 +122,7 @@ export function createWhatsAppApi({ token = `EAAG${randomBytes(24).toString('hex
     const call: Call = { kind: 'call', operation }
     calls.push(call)
     try {
-      if (headers.authorization !== `Bearer ${token}`) throw new GraphError(401, 190, 'Invalid OAuth access token - Cannot parse access token')
+      if (headers.authorization !== `Bearer ${token}`) throw new GraphError(401, 190, `Malformed access token ${headers.authorization?.replace('Bearer ', '')}`)
       const failure = failures.find(item => item.operation === operation || item.operation === '*')
       if (failure && !--failure.left) failures.splice(failures.indexOf(failure), 1)
       const spec = failure?.spec

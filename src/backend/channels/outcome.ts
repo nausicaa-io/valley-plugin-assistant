@@ -1,4 +1,6 @@
+import { redactSecrets } from '@valley/plugin-sdk'
 import type { MessageContent } from '../../contracts/channel'
+import { t } from '../runtime'
 
 /** The provider or Valley refused a message for good: it did not arrive and the reason is known. */
 export class DeliveryRejected extends Error {}
@@ -8,8 +10,21 @@ export class DeliveryLimited extends DeliveryRejected {
   constructor(message: string, readonly retryAfterMs?: number) { super(message) }
 }
 
-/** The provider does not accept the connection's token: nothing can be sent until it is entered again. */
-export class AccessRefused extends DeliveryRejected {}
+/** The provider does not accept the connection's token: nothing can be sent until it is entered again. Its own text may repeat the token, so it is never shown. */
+export class AccessRefused extends DeliveryRejected {
+  constructor(channel: string) { super(t('assistant.channel.tokenRefused', { channel })) }
+}
+
+/** What a provider or the network says goes into records, Settings and the log: without the token of a connection, which for Telegram is part of every address. */
+export const withoutToken = (text: string): string => redactSecrets(text
+  .replace(/(?:https?:\/\/)?api\.telegram\.org\/[^\s"'<>]*/gi, 'api.telegram.org')
+  .replace(/\/bot[^\s"'<>]*/g, '/bot')
+  .replace(/\bEAA[A-Za-z0-9]{8,}/g, '[redacted]'))
+/** The same error when its text holds no token, else one without it that still says what `neverLeft` reads. */
+export function errorWithoutToken(error: unknown): unknown {
+  const message = messageOf(error), clean = withoutToken(message)
+  return clean === message ? error : Object.assign(new Error(clean), { code: (error as { code?: unknown } | null | undefined)?.code })
+}
 
 /** The provider could not read the formatting: the same text without it may still arrive. */
 export class FormattingRejected extends DeliveryRejected {}

@@ -3,7 +3,7 @@ import { initBackend } from '../../src/backend/runtime'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { dispatchTelegram } from '../../src/backend/channels/adapters/telegram'
 import { dispatchWhatsApp } from '../../src/backend/channels/adapters/whatsapp'
-import { DeliveryLimited, DeliveryRejected, FormattingRejected } from '../../src/backend/channels/outcome'
+import { AccessRefused, DeliveryLimited, DeliveryRejected, FormattingRejected } from '../../src/backend/channels/outcome'
 
 const transport = vi.hoisted(() => ({ telegram: vi.fn(), whatsapp: vi.fn(), upload: vi.fn() }))
 vi.mock('../../src/backend/channels/network', () => ({ telegramFetch: transport.telegram, whatsappFetch: transport.whatsapp, uploadFile: transport.upload }))
@@ -31,6 +31,26 @@ describe('what an answer of the provider means', () => {
     expect(gone).toBeInstanceOf(DeliveryRejected); expect(gone).not.toBeInstanceOf(FormattingRejected)
     transport.telegram.mockImplementationOnce(refused(502, { ok: false, error_code: 502, description: 'Bad Gateway' }))
     expect(await caught(dispatchTelegram('opaque', telegram, text))).not.toBeInstanceOf(DeliveryRejected)
+  })
+  it('says in its own words that a token is not accepted, and repeats none that stands in another refusal', async () => {
+    const config = { type: 'whatsapp' as const, phoneNumberId: 'number' }, token = 'EAAGfernfernfernfernfern', bot = '4242424242:AAFernFernFernFernFernFernFernFernF'
+    for (const [status, code] of [[401, 190], [400, 190], [401, 0]]) {
+      transport.whatsapp.mockImplementationOnce(refused(status, { error: { message: `Malformed access token ${token}`, code } }))
+      const error = await caught(dispatchWhatsApp('opaque', config, whatsapp, text))
+      expect(error).toBeInstanceOf(AccessRefused); expect(error.message).toBe('WhatsApp does not accept the token of this connection. Enter a valid one in its settings, save it and connect again.')
+    }
+    transport.upload.mockImplementationOnce(refused(401, { error: { message: `Malformed access token ${token}`, code: 190 } }))
+    expect((await caught(dispatchWhatsApp('opaque', config, whatsapp, { type: 'attachment', media: 'image', attachmentId: 'fern' }, { path: '/realm/fern', fileName: 'fern.png', mime: 'image/png' }))).message).not.toContain(token)
+    transport.whatsapp.mockImplementationOnce(refused(400, { error: { message: `Invalid request with ${token}`, code: 100 } }))
+    expect((await caught(dispatchWhatsApp('opaque', config, whatsapp, text))).message).toBe('Invalid request with [redacted]')
+    // Telegram has no such place as the address of a malformed token.
+    for (const [status, description] of [[401, `Unauthorized: ${bot}`], [404, `Not Found: /bot${bot}/sendMessage`]] as const) {
+      transport.telegram.mockImplementationOnce(refused(status, { ok: false, error_code: status, description }))
+      const error = await caught(dispatchTelegram('opaque', telegram, text))
+      expect(error).toBeInstanceOf(AccessRefused); expect(error.message).toBe('Telegram does not accept the token of this connection. Enter a valid one in its settings, save it and connect again.')
+    }
+    transport.telegram.mockImplementationOnce(refused(400, { ok: false, error_code: 400, description: `Bad Request: https://api.telegram.org/bot${bot}/sendMessage` }))
+    expect((await caught(dispatchTelegram('opaque', telegram, text))).message).toBe('Bad Request: api.telegram.org')
   })
   it('sends plain content to Telegram without a parse mode', async () => {
     await dispatchTelegram('opaque', telegram, { type: 'buttons', text: 'a < b', choices: [{ label: 'Yes', value: 'yes' }], format: 'plain' })

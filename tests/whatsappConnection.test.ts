@@ -48,11 +48,14 @@ describe('the state of a WhatsApp connection', () => {
 
   it('is not connected while Meta refuses the token, however often Meta calls', async () => {
     const test = await started(), key = 'channel:whatsapp-1', token = test.secrets[key]
-    logs('Invalid OAuth access token')
+    // Meta's own text repeats the token; the message, Settings and the log do not.
+    const refused = 'WhatsApp does not accept the token of this connection. Enter a valid one in its settings, save it and connect again.'
+    logs(refused)
     test.secrets[key] = 'EAAGexpired'
     await write(test, 'fern')
-    await shows(test, { state: 'FAILED', error: 'Invalid OAuth access token - Cannot parse access token' })
-    expect(await test.connection()).toMatchObject({ running: true, connected: false, error: 'Invalid OAuth access token - Cannot parse access token' })
+    await shows(test, { state: 'FAILED', error: refused })
+    expect(await test.connection()).toMatchObject({ running: true, connected: false, error: refused })
+    expect(JSON.stringify([await test.runtime.channels.store.all('whatsapp-1', 'delivery'), vi.mocked(console.error).mock.calls])).not.toContain('EAAGexpired')
     await test.idle()
     await write(test, 'bark')
     await vi.waitFor(() => expect(test.turns().at(-1)).toEqual(['assistant', 'Answer to bark']))
