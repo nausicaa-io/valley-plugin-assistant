@@ -589,6 +589,7 @@
   "assistant.channel.typedInValley": "In Valley geschrieben:\n{{text}}",
   "assistant.channel.caughtUp": "Valley war geschlossen oder offline. Was inzwischen geschrieben wurde, wird jetzt der Reihe nach beantwortet.",
   "assistant.channel.whileRunning": "Valley antwortet hier nur, solange es auf dem Computer läuft.",
+  "assistant.channel.windowClosed": "Das Antwortfenster von WhatsApp ist zu: WhatsApp nimmt Antworten nur innerhalb von 24 Stunden nach der letzten Nachricht der Person an. Sende dies erneut, sobald sie geschrieben hat, oder nutze eine genehmigte Vorlage.",
   "assistant.message.edited": "Bearbeitet",
   "assistant.plan.label": "Plan",
   "assistant.plan.description": "Einen Plan erarbeiten und vor der Umsetzung prüfen",

@@ -11,7 +11,7 @@ import { formatChannelParts } from './formatting'
 import { channelManager } from './manager'
 import { APPROVAL_MESSAGE, isApprovalMessage } from './approvalRoute'
 import type { ApprovalMark } from '../../delivery'
-import { REALM_ROOT, backendApi } from '../runtime'
+import { REALM_ROOT, backendApi, t } from '../runtime'
 import { effectiveSettings } from '../configuration/settings'
 import { probeLocalSticker, trustedProviderReference, type ChannelDispatchAttachment } from './mediaProbe'
 
@@ -47,7 +47,7 @@ export class ChannelBus {
     let content = request
     if ((content.type === 'edit' || content.type === 'delete') && await isApprovalMessage(this.store, destination, content.messageId)) throw new DeliveryRejected(APPROVAL_MESSAGE)
     if (destination.kind === 'whatsapp' && !['template', 'read'].includes(content.type)) {
-      if (!await replyWindowOpen(this.store, destination)) throw new DeliveryRejected('The WhatsApp reply window is closed. Use an approved template.')
+      if (!await replyWindowOpen(this.store, destination)) throw new DeliveryRejected(t('assistant.channel.windowClosed'))
     }
     let attachment: ChannelDispatchAttachment | undefined
     if (content.type === 'attachment') {

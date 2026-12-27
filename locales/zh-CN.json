@@ -589,6 +589,7 @@
   "assistant.channel.typedInValley": "在 Valley 中写道：\n{{text}}",
   "assistant.channel.caughtUp": "Valley 之前已关闭或离线。期间收到的消息现在会按顺序回复。",
   "assistant.channel.whileRunning": "只有 Valley 在电脑上运行时，才会在这里回复。",
+  "assistant.channel.windowClosed": "WhatsApp 的回复窗口已关闭：WhatsApp 只在对方最后一条消息后的 24 小时内接受回复。请在对方再次来信后重新发送，或使用已批准的模板。",
   "assistant.message.edited": "已编辑",
   "assistant.plan.label": "计划",
   "assistant.plan.description": "先研究并审阅计划，再实施",

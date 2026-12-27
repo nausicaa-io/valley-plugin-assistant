@@ -589,6 +589,7 @@
   "assistant.channel.typedInValley": "Written in Valley:\n{{text}}",
   "assistant.channel.caughtUp": "Valley was closed or offline. What you wrote meanwhile is answered now, in order.",
   "assistant.channel.whileRunning": "Valley answers here only while it is running on your computer.",
+  "assistant.channel.windowClosed": "The WhatsApp reply window is closed: WhatsApp takes replies only within 24 hours of the person's last message. Send this again once they have written, or use an approved template.",
   "assistant.message.edited": "Edited",
   "assistant.plan.label": "Plan",
   "assistant.plan.description": "Research and review a plan before implementation",
