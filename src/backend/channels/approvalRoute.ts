@@ -68,6 +68,8 @@ const approvalText = (request: ApprovalRequest): string => [
 export class ApprovalRoute {
   private offs: Array<() => void> = []
   private listening = false
+  /** The connection the host answers to: a new object for each one, with when it began. */
+  private connection = { since: 0 }
   /** What the host handed over and has not ended, by conversation: whether each one has its buttons in the chat. */
   private open = new Map<string, Map<string, Promise<boolean>>>()
   private waiting = new Set<() => void>()
@@ -87,6 +89,7 @@ export class ApprovalRoute {
 
   private async listen(): Promise<void> {
     await this.api.approvals.listen()
+    this.connection = { since: Date.now() }
     this.listening = this.offs.length > 0
     if (!this.listening) await this.api.approvals.close()
   }
@@ -146,8 +149,12 @@ export class ApprovalRoute {
     if (card?.state !== 'OPEN' || !fromItsMessage || !message.senderId || (action !== 'allow' && action !== 'disallow')) return t('assistant.approval.over')
     // Just started: the host takes no answer yet and would call a request that still waits over.
     if (!this.listening) return t('assistant.approval.failed')
+    const { connection } = this
     const reply = await this.api.approvals.answer({ requestId, decision: action, sender: message.senderId, conversationId: card.conversationId })
     if (!reply.taken && reply.reason === 'sender') return t('assistant.approval.notYou')
+    // The host also says "unavailable" of a request that still waits and that it has not handed to this connection. Nothing was allowed: the buttons stay.
+    const handed = this.open.get(card.conversationId)?.has(requestId) || Date.now() - connection.since >= HANDOVER_MS
+    if (!reply.taken && !(this.listening && this.connection === connection && handed)) return t('assistant.approval.failed')
     const outcome = t(action === 'allow' ? 'assistant.approval.allowed' : 'assistant.approval.disallowed')
     if (reply.taken) await this.settle(card, action === 'allow' ? `✓ ${outcome}` : outcome, action === 'allow' ? 'ALLOWED' : 'DISALLOWED')
     else await this.settle(card)

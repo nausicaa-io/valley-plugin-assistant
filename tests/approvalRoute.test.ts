@@ -186,6 +186,56 @@ describe('an approval in the Telegram chat that caused it', () => {
     expect(valley.approvals.answer).toHaveBeenCalledOnce()
   })
 
+  it.each([['is still connecting', false], ['has connected again', true]])('keeps the buttons when the host answers a press that it no longer waits while the route %s', async (_name, connected) => {
+    const { card, press, sent, valley, runtime } = await conversation()
+    const { message, request } = await card()
+    let reply!: (value: Awaited<ReturnType<Approvals['answer']>>) => void, listening!: () => void
+    valley.approvals.answer.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+    valley.approvals.listen.mockImplementationOnce(() => new Promise(resolve => { listening = resolve }))
+    const pressed = press(message.choices[0].value)
+    await vi.waitFor(() => expect(reply).toBeTypeOf('function'))
+    // Another chat waits for an approval it never gets: the route connects again.
+    const other = runtime.approvals.carries('another-chat')
+    await vi.waitFor(() => expect(listening).toBeTypeOf('function'), { timeout: 4000 })
+    if (connected) { listening(); await other }
+    reply({ taken: false, reason: 'unavailable' })
+    await pressed
+    expect(sent('callback').at(-1)!.text).toBe('Your answer did not get through. Press again or answer in Valley.')
+    expect(sent('markup')).toEqual([])
+    if (!connected) { listening(); await other }
+    valley.ask(request)
+    // Two fast presses: one of them counts, and once.
+    await Promise.all([press(message.choices[0].value), press(message.choices[0].value)])
+    expect(valley.approvals.answer).toHaveBeenCalledTimes(2)
+    expect(sent('markup').map(content => content.choices[0].label)).toEqual(['✓ Allowed once'])
+    expect(sent('buttons')).toHaveLength(1)
+  }, 15_000)
+
+  it('gives a new connection the time to hand a request over again before a press calls it over', async () => {
+    const { card, press, sent, valley, runtime } = await conversation()
+    const { message } = await card(), now = vi.spyOn(Date, 'now')
+    runtime.approvals.close(); await runtime.approvals.start()
+    valley.approvals.answer.mockResolvedValue({ taken: false, reason: 'unavailable' })
+    await press(message.choices[0].value)
+    expect(sent('callback').at(-1)!.text).toContain('did not get through')
+    expect(sent('markup')).toEqual([])
+    const later = performance.timeOrigin + performance.now() + 5000
+    now.mockImplementation(() => later)
+    await press(message.choices[0].value)
+    now.mockRestore()
+    expect(sent('callback').at(-1)!.text).toBe('This no longer waits for an answer.')
+    expect(sent('markup').map(content => content.choices[0].label)).toEqual(['Closed'])
+  })
+
+  it('closes the buttons at once when the host that handed the request over says that it is over', async () => {
+    const { card, press, sent, valley } = await conversation()
+    const { message } = await card()
+    valley.approvals.answer.mockResolvedValueOnce({ taken: false, reason: 'unavailable' })
+    await press(message.choices[0].value)
+    expect(sent('callback').at(-1)!.text).toBe('This no longer waits for an answer.')
+    expect(sent('markup').map(content => content.choices[0].label)).toEqual(['Closed'])
+  })
+
   it('does not take an answered request for the next one the chat waits for', async () => {
     const { card, press, runtime, conversationId } = await conversation()
     const { message } = await card()
