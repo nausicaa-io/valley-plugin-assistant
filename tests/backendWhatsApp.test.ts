@@ -12,9 +12,10 @@ beforeEach(() => {
 })
 import { createHmac } from 'node:crypto'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { dispatchWhatsApp } from '../src/backend/channels/adapters/whatsapp'
+import type { ChannelDispatchAttachment } from '../src/backend/channels/mediaProbe'
+import type { MessageContent } from '../src/contracts/channel'
 import {
-  buildButtonsPayload,
-  buildTextPayload,
   createWhatsAppChannel,
   DEFAULT_WHATSAPP_GRAPH_VERSION,
   normalizeGraphVersion,
@@ -76,74 +77,33 @@ describe('whatsapp adapter (official Cloud API)', () => {
     expect(parsed[0]).toMatchObject({ chatRef: '15550100001', from: 'Fern', text: 'hi' })
     expect(parsed[1]).toMatchObject({ chatRef: '15550100001', text: 'Allow once', data: 'allow:r1' })
     expect(parsed[2]).toMatchObject({ chatRef: '15550100001', text: 'GPT-5.5', data: 'model:openai:gpt-5.5' })
-    expect(parsed[3]).toMatchObject({ text: 'look', mediaSpecs: [{ mediaId: 'img-1', kind: 'image', fileName: 'img-1.jpg', mime: 'image/jpeg' }] })
-    expect(parsed[4]).toMatchObject({ text: '', mediaSpecs: [{ mediaId: 'aud-1', kind: 'audio', fileName: 'aud-1.ogg', mime: 'audio/ogg' }] })
-    expect(parsed[5]).toMatchObject({ text: 'habitat', mediaSpecs: [{ mediaId: 'doc-1', kind: 'pdf', fileName: 'field-guide.pdf', mime: 'application/pdf' }] })
+    expect(parsed[3]).toMatchObject({ text: 'look', media: [{ mediaId: 'img-1', kind: 'image', fileName: 'img-1.jpg', mime: 'image/jpeg' }] })
+    expect(parsed[4]).toMatchObject({ text: '', media: [{ mediaId: 'aud-1', kind: 'audio', fileName: 'aud-1.ogg', mime: 'audio/ogg' }] })
+    expect(parsed[5]).toMatchObject({ text: 'habitat', media: [{ mediaId: 'doc-1', kind: 'pdf', fileName: 'field-guide.pdf', mime: 'application/pdf' }] })
   })
 
-  it('builds official text, reply-button, and list-message payloads', () => {
-    expect(buildTextPayload('15550100001', 'hello')).toEqual({
-      messaging_product: 'whatsapp',
-      recipient_type: 'individual',
-      to: '15550100001',
-      type: 'text',
-      text: { preview_url: true, body: 'hello' }
-    })
-
-    const buttonPayload = buildButtonsPayload('15550100001', 'Confirm?', [
-      { label: 'Allow once', value: 'allow:r1' },
-      { label: 'Skip', value: 'skip:r1' }
-    ])
-    expect(buttonPayload).toMatchObject({
-      type: 'interactive',
-      interactive: {
-        type: 'button'
-      }
-    })
-    expect(((buttonPayload.interactive as { action: { buttons: { reply: { id: string; title: string } }[] } }).action.buttons).map((b) => b.reply)).toEqual([
-      { id: 'allow:r1', title: 'Allow once' },
-      { id: 'skip:r1', title: 'Skip' }
-    ])
-
-    const listPayload = buildButtonsPayload('15550100001', 'Pick one:', [
-      { label: 'A', value: 'a' },
-      { label: 'B', value: 'b' },
-      { label: 'C', value: 'c' },
-      { label: 'D', value: 'd' }
-    ])
-    expect(listPayload).toMatchObject({
-      type: 'interactive',
-      interactive: {
-        type: 'list',
-        action: { button: 'Choose' }
-      }
-    })
-    expect(((listPayload.interactive as { action: { sections: { rows: { id: string; title: string }[] }[] } }).action.sections[0].rows).map((r) => r.id)).toEqual(['a', 'b', 'c', 'd'])
-  })
-
-  it('sends text, buttons, and uploaded media through the official Graph endpoints', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'media-1' }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+  it('sends text, buttons, a list and uploaded media through the official Graph endpoints', async () => {
+    const accepted = () => ({ ok: true, json: async () => ({ messages: [{ id: 'wamid.out' }] }) })
+    const fetchMock = vi.fn().mockResolvedValueOnce(accepted()).mockResolvedValueOnce(accepted()).mockResolvedValueOnce(accepted())
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'media-1' }) }).mockResolvedValueOnce(accepted())
     vi.stubGlobal('fetch', fetchMock)
-
-    const file = '/realm/field-guide.pdf'
-
-    const channel = createWhatsAppChannel('whatsapp-1')
     const config = { type: 'whatsapp', phoneNumberId: 'PNID', graphVersion: DEFAULT_WHATSAPP_GRAPH_VERSION }
-    await channel.send('TOKEN', '15550100001', 'hello', config)
-    await channel.sendButtons?.('TOKEN', '15550100001', 'Confirm?', [{ label: 'Allow', value: 'allow:r1' }], config)
-    await channel.sendAttachment?.('TOKEN', '15550100001', file, 'caption', config)
+    const destination = { kind: 'whatsapp' as const, channelId: 'whatsapp-1', conversationId: 'fern', chatRef: '15550100001' }
+    const send = (content: MessageContent, attachment?: ChannelDispatchAttachment) => dispatchWhatsApp('TOKEN', config, destination, content, attachment)
+    expect(await send({ type: 'text', text: 'hello' })).toEqual(['wamid.out'])
+    await send({ type: 'buttons', text: 'Confirm?', choices: [{ label: 'Allow once', value: 'allow:r1' }, { label: 'Skip', value: 'skip:r1' }] })
+    await send({ type: 'list', text: 'Pick one:', button: 'Choose', sections: [{ title: 'Options', rows: ['a', 'b', 'c', 'd'].map(id => ({ id, title: id.toUpperCase() })) }] })
+    await send({ type: 'attachment', attachmentId: 'guide', caption: 'caption' }, { path: '/realm/field-guide.pdf', fileName: 'field-guide.pdf', mime: 'application/pdf' })
 
+    const body = (call: number) => JSON.parse(fetchMock.mock.calls[call][1].body)
     expect(fetchMock.mock.calls[0][0]).toBe('https://graph.facebook.com/v25.0/PNID/messages')
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ type: 'text', text: { body: 'hello' } })
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ type: 'interactive', interactive: { type: 'button' } })
-    expect(fetchMock.mock.calls[2][0]).toBe('https://graph.facebook.com/v25.0/PNID/media')
-    expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toMatchObject({ type: 'document', document: { id: 'media-1', caption: 'caption', filename: 'field-guide.pdf' } })
-
+    expect(body(0)).toMatchObject({ messaging_product: 'whatsapp', recipient_type: 'individual', to: '15550100001', type: 'text', text: { body: 'hello' } })
+    expect(body(1)).toMatchObject({ type: 'interactive', interactive: { type: 'button' } })
+    expect(body(1).interactive.action.buttons.map((button: { reply: unknown }) => button.reply)).toEqual([{ id: 'allow:r1', title: 'Allow once' }, { id: 'skip:r1', title: 'Skip' }])
+    expect(body(2)).toMatchObject({ type: 'interactive', interactive: { type: 'list', action: { button: 'Choose' } } })
+    expect(body(2).interactive.action.sections[0].rows.map((row: { id: string }) => row.id)).toEqual(['a', 'b', 'c', 'd'])
+    expect(fetchMock.mock.calls[3][0]).toBe('https://graph.facebook.com/v25.0/PNID/media')
+    expect(body(4)).toMatchObject({ type: 'document', document: { id: 'media-1', caption: 'caption', filename: 'field-guide.pdf' } })
   })
 
   it('normalizes Graph versions and exposes the local callback path', () => {
@@ -160,7 +120,7 @@ it('closes a late webhook listener through its captured API and joins it on stop
   const original = { webhook: { listen: vi.fn(() => new Promise<{ listenerId: string; address: string }>(resolve => { finish = resolve })), close: vi.fn(async () => {}), onRequest: vi.fn(() => () => {}) } }
   initBackend(original as unknown as PluginBackendApi)
   const channel = createWhatsAppChannel('owned', 'Owned')
-  channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: [], onMessage: vi.fn(), onError: vi.fn(), saveInbound: vi.fn(async () => ({ id: 'fixture-id', path: 'fixture.txt' })) })
+  channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: [], ingest: vi.fn(), onError: vi.fn() })
   let stopped = false
   const stopping = Promise.resolve(channel.stop()).then(() => { stopped = true })
   const replacement = { webhook: { close: vi.fn(async () => {}) } }
@@ -186,7 +146,7 @@ it('marks WhatsApp connected only after an authenticated webhook and clears it o
   } } as unknown as PluginBackendApi)
   const channel = createWhatsAppChannel('canopy')
   const onConnectionChange = vi.fn()
-  channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: [], onMessage: vi.fn(), onError: vi.fn(), onConnectionChange, saveInbound: vi.fn(async () => ({ id: 'fixture-id', path: 'fixture.txt' })) })
+  channel.start({ token: 'token', config: { type: 'whatsapp', phoneNumberId: 'number' }, secrets: { verifyToken: 'verify', appSecret: 'secret' }, allowFrom: [], ingest: vi.fn(), onError: vi.fn(), onConnectionChange })
   await vi.waitFor(() => expect(receive).toBeDefined())
   expect(channel.running).toBe(true)
   expect(channel.connected).toBe(false)

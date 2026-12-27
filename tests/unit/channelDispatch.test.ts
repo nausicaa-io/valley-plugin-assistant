@@ -55,6 +55,12 @@ describe('what an answer of the provider means', () => {
 })
 
 describe('typed channel adapter dispatch', () => {
+  it('sends a Telegram file by its type when no kind is named', async () => {
+    transport.upload.mockImplementation(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 3 } })))
+    const files = [['b.png', 'image/png'], ['song.mp3', 'audio/mpeg'], ['clip.mp4', 'video/mp4'], ['field-guide.pdf', 'application/pdf'], ['notes.txt', 'text/plain']]
+    for (const [fileName, mime] of files) await dispatchTelegram('opaque', telegram, { type: 'attachment', attachmentId: 'fern' }, { path: `/realm/${fileName}`, fileName, mime })
+    expect(transport.upload.mock.calls.map(call => [call[0].split('/').at(-1), call[4]])).toEqual([['sendPhoto', 'photo'], ['sendAudio', 'audio'], ['sendVideo', 'video'], ['sendDocument', 'document'], ['sendDocument', 'document']])
+  })
   it('sends a sticker as a sticker and a circular video through its own endpoint', async () => {
     transport.upload.mockImplementation(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 3 } })))
     await dispatchTelegram('opaque', telegram, { type: 'attachment', media: 'sticker', attachmentId: 'fern' }, { path: '/realm/fern', fileName: 'fern.webp', mime: 'image/webp' })

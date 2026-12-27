@@ -1,5 +1,5 @@
 import { createMockValleyApi as createHostMock } from '@valley/plugin-testkit'
-import type { AiStreamEvent, ChannelMessage, ChannelInfo, AiChatThread, AiPersonality, CustomCommand, AssistantConfig, AiUsageStats, AiModelInfo, AiProviderStatus, AiConnectionStatus } from '../src/types'
+import type { AiStreamEvent, ChannelInfo, AiChatThread, AiPersonality, CustomCommand, AssistantConfig, AiUsageStats, AiModelInfo, AiProviderStatus, AiConnectionStatus } from '../src/types'
 import type { PendingApprovalRecord } from '@valley/plugin-sdk/guard/types'
 import type { ValleyPluginApi } from '../src/api'
 import type { ComponentProps } from 'react'
@@ -12,7 +12,6 @@ export function createMockValleyApi(options: MockOptions = {}) {
   const mock = createHostMock({ published: config.ui.published as MockOptions['published'], ...options, manifest: { ...declared, ...options.manifest } })
   const driverCalls = mock.driverCalls
   const aiStreamListeners = new Set<(event: AiStreamEvent) => void>()
-  const channelMessageListeners = new Set<(message: ChannelMessage) => void>()
   const channelsState: ChannelInfo[] = [...(options.channels ?? [])]
   const chatThreads = new Map<string, AiChatThread>()
   const pendingApprovals = new Map<string, PendingApprovalRecord>()
@@ -230,21 +229,11 @@ export function createMockValleyApi(options: MockOptions = {}) {
         stop: async (channelId) => {
           await recordDriver('channels', 'stop', { channelId })
           return { ok: true, data: { channels: channelsState } }
-        },
-        send: (channelId, chatRef, text) => recordDriver('channels', 'send', { channelId, chatRef, text }),
-        sendButtons: (channelId, chatRef, text, buttons) =>
-          recordDriver('channels', 'sendButtons', { channelId, chatRef, text, buttons }),
-        sendAttachment: (channelId, chatRef, path, caption) =>
-          recordDriver('channels', 'sendAttachment', { channelId, chatRef, path, caption }),
-        onMessage: (cb) => {
-          channelMessageListeners.add(cb)
-          return () => channelMessageListeners.delete(cb)
         }
       }
   }
   return { ...mock, api, accessControl, chatThreads, pendingApprovals,
-    emitAiStream: (event: AiStreamEvent) => aiStreamListeners.forEach((listener) => listener(event)),
-    emitChannelMessage: (event: ChannelMessage) => channelMessageListeners.forEach((listener) => listener(event))
+    emitAiStream: (event: AiStreamEvent) => aiStreamListeners.forEach((listener) => listener(event))
   }
 }
 

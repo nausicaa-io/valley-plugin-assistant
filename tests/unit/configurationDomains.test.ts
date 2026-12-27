@@ -89,7 +89,7 @@ describe('reviewed Assistant configuration domains', () => {
   it('stops the old transport after commit and reports enabled restart as deferred', async () => {
     const stops = vi.fn(), channels: MessagingChannel[] = []
     channelManager.registerFactory('fixture', (id, name) => {
-      const channel: MessagingChannel = { id, type: 'fixture', displayName: name, running: false, start() { channel.running = true }, stop() { stops(); channel.running = false }, async send() {} }
+      const channel: MessagingChannel = { id, type: 'fixture', displayName: name, running: false, start() { channel.running = true }, stop() { stops(); channel.running = false } }
       channels.push(channel); return channel
     }, ['example.com'])
     const handlers = configurationDomainHandlers(root, backendApi())

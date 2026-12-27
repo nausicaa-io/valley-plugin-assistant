@@ -1,7 +1,7 @@
 import type { SettingsDocument } from './backend/configuration/settings'
 import type { ValleyPluginApi as HostApi } from '@valley/plugin-sdk'
 import type { DriverResult } from '@valley/plugin-sdk/types'
-import type { ChannelsInfo, AiStreamEvent, ChannelMessage } from './types'
+import type { ChannelsInfo, AiStreamEvent } from './types'
 import type { AiDriver, ChannelDriver, AiChatListResult, AiChatSaveResult, AiChatStartResult, AiChatThreadResult, AiCommandsResult, AiConfigResult, AiConnectionsResult, AiGuardResult, AiModelsResult, AiPendingResult, AiPersonalitiesResult, AiPersonalityResult, AiProvidersResult, ChannelsResult } from './apiTypes'
 export type ValleyPluginApi = HostApi & {
   assistant: AiDriver
@@ -86,13 +86,7 @@ export function createAssistantApi(api: HostApi): ValleyPluginApi {
         setSecretField: (channelId, key, secret) => driverCall('channels', 'setSecretField', { channelId, key, secret }) as Promise<ChannelsResult>,
         setConfig: (channelId, config, expectedRevisions) => driverCall('channels', 'setConfig', { channelId, config, expectedRevisions }) as Promise<ChannelsResult>,
         start: (channelId, expectedRevisions) => driverCall('channels', 'start', { channelId, expectedRevisions }) as Promise<ChannelsResult>,
-        stop: (channelId, expectedRevisions) => driverCall('channels', 'stop', { channelId, expectedRevisions }) as Promise<ChannelsResult>,
-        send: (channelId, chatRef, text) => driverCall('channels', 'send', { channelId, chatRef, text }),
-        sendButtons: (channelId, chatRef, text, buttons) =>
-          driverCall('channels', 'sendButtons', { channelId, chatRef, text, buttons }),
-        sendAttachment: (channelId, chatRef, path, caption) =>
-          driverCall('channels', 'sendAttachment', { channelId, chatRef, path, caption }),
-        onMessage: (cb) => api.backend.on('message', (payload) => cb(payload as ChannelMessage))
+        stop: (channelId, expectedRevisions) => driverCall('channels', 'stop', { channelId, expectedRevisions }) as Promise<ChannelsResult>
       }
   }
   configurations.set(result, { ready: () => refresh ?? (revision === undefined ? reload() : Promise.resolve()), dispose: () => { live = false; offConfiguration(); offRealm(); offFiles(); listeners.clear() } })

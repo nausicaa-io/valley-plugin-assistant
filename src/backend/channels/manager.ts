@@ -1,19 +1,16 @@
 import type { PluginBackendOperationContext } from '@valley/plugin-sdk'
 type OwnerApi = PluginBackendOperationContext['api']
 import type { ConfigurationApi } from '../configuration/documents'
-import { importAttachment, findAttachment } from '../attachments'
 import { t, backendApi } from '../runtime'
-import path from 'path-browserify'
-import type { ChannelsInfo, ChannelInfo, ChannelMessage, CustomCommand, RoutingConfig } from '../../types'
+import type { ChannelsInfo, ChannelInfo, CustomCommand, RoutingConfig } from '../../types'
 import type { GuardOverrides } from '@valley/plugin-sdk/guard/types'
 import { capitalize } from '@valley/plugin-sdk/normalize'
 import { emitDriverEvent } from '../runtime'
-import { withBackgroundOperation } from '../runtime'
 import { normalizeCommands } from '../commandConfig'
 import { channelKey, channelSecretKey, deleteSecret, getCredential, hasSecret, secretState } from '../secrets'
 import { createTelegramChannel, openTelegramFile } from './telegram'
 import { createWhatsAppChannel, openWhatsAppMedia, DEFAULT_WHATSAPP_GRAPH_VERSION, DEFAULT_WHATSAPP_WEBHOOK_PORT, whatsappLocalCallbackUrl } from './whatsapp'
-import type { ChannelButton, ChannelInboundMessage, ChannelLifecycleEvent, ChannelRuntimeConfig, InboundDownload, MessagingChannel } from './types'
+import type { ChannelInboundMessage, ChannelLifecycleEvent, ChannelRuntimeConfig, MessagingChannel } from './types'
 import type { MessageContent, MessageDestination } from '../../contracts/channel'
 import { dispatchTelegram } from './adapters/telegram'
 import { dispatchWhatsApp } from './adapters/whatsapp'
@@ -355,27 +352,11 @@ class ChannelManager {
       config: this.runtimeConfig(cfg),
       secrets,
       allowFrom: cfg.allowFrom,
-      ...(this.mediaQueue ? { ingest: async (msg: ChannelInboundMessage) => { if (!current()) throw new Error('Channel session is no longer active'); await this.mediaQueue!.accept(channel.id, msg) } } : {}),
+      ingest: async msg => { if (!current() || !this.mediaQueue) throw new Error('Channel session is no longer active'); await this.mediaQueue.accept(channel.id, msg) },
       onLifecycle: async event => {
         if (!current()) throw new Error('Channel session is no longer active')
         if (this.runtime) await this.runtime.onLifecycle(channel.id, event)
         emitDriverEvent('channels', 'lifecycle', { channelId: channel.id, ...event })
-      },
-      onMessage: (msg) => {
-        if (!current()) return
-        emitDriverEvent('channels', 'message', {
-          channelId: channel.id,
-          chatRef: msg.chatRef,
-          from: msg.from,
-          text: msg.text,
-          data: msg.data,
-          providerEventId: msg.providerEventId,
-          providerMessageId: msg.providerMessageId,
-          senderId: msg.senderId,
-          topicId: msg.topicId,
-          ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
-          ts: Date.now()
-        } satisfies ChannelMessage)
       },
       onConnectionChange: () => {
         if (!current()) return
@@ -387,10 +368,6 @@ class ChannelManager {
         channel.lastError = error
         emitDriverEvent('channels', 'channels.changed', {})
         console.error(`[assistant:channel:${channel.id}]`, error)
-      },
-      saveInbound: (download) => {
-        if (!current()) return Promise.reject(new Error('Channel session is no longer active'))
-        return withBackgroundOperation(realmRoot, () => this.saveInbound(realmRoot, channel.id, download))
       }
     })
     const registration = channel.registerCommands ? channelCommandMenu(realmRoot).then(menu => { this.menus.set(channel.id, JSON.stringify(menu)); return channel.registerCommands!(token, menu) }) : undefined
@@ -398,11 +375,6 @@ class ChannelManager {
       this.registrations.add(registration)
       void registration.then(() => this.registrations.delete(registration), error => { this.registrations.delete(registration); if (current()) channel.lastError = error instanceof Error ? error.message : String(error) })
     }
-  }
-
-  private async saveInbound(_root: string, _channelId: string, download: InboundDownload): Promise<{ id: string; path: string }> {
-    const attachment = await importAttachment({ bytes: download.bytes, fileName: download.fileName, kind: download.kind ?? 'file', mime: download.mime })
-    return { id: attachment.id!, path: attachment.path }
   }
 
   async list(realmRoot: string, api?: OwnerApi): Promise<ChannelInfo[]> { return (await this.listSnapshot(realmRoot, api)).channels }
@@ -567,25 +539,6 @@ class ChannelManager {
     if (cfg?.enabled && token && await this.isConfigured(realmRoot, id, cfg)) await this.startChannel(realmRoot, channel, token, cfg, version)
   }
 
-  async send(realmRoot: string, id: string, chatRef: string, text: string): Promise<void> {
-    await this.ensureInstances(realmRoot)
-    const channel = this.instances.get(id)
-    if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const file = await this.readConfig(realmRoot)
-    const cfg = file[id]
-    if (!cfg) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const token = await this.credential(realmRoot, id)
-    if (!token) throw new Error(t('assistant.backend.missingToken', { value: channel.displayName }))
-    try {
-      await channel.send(token, chatRef, text, this.runtimeConfig(cfg))
-    } catch (error) {
-      channel.connected = false
-      channel.lastError = error instanceof Error ? error.message : String(error)
-      emitDriverEvent('channels', 'channels.changed', {})
-      throw error
-    }
-  }
-
   async dispatch(destination: MessageDestination, content: MessageContent, attachment?: ChannelDispatchAttachment, api: OwnerApi = backendApi()): Promise<string[]> {
     const { channelId, chatRef } = destination
     if (!channelId || !chatRef) throw new DeliveryRejected('A channel and recipient are required')
@@ -619,61 +572,6 @@ class ChannelManager {
         const unavailable = unsupported ? protocol.unavailable?.[type] ?? `${destination.kind} does not support ${type}` : reason ?? (!windowOpen && !['template', 'read'].includes(type) ? 'The WhatsApp support window is closed; use an approved template' : undefined)
         return { type, supported: !unsupported, available: !unavailable, reason: unavailable, ...(destination.kind === 'telegram' && type === 'pin' ? { requirement: 'Telegram administrator rights in the destination chat' } : {}) }
       })
-    }
-  }
-
-  /**
-   * Send a message with choice buttons. Adapters that don't implement
-   * `sendButtons` fall back to a plain message listing the choices, so a typed
-   * reply still works everywhere.
-   */
-  async sendButtons(
-    realmRoot: string,
-    id: string,
-    chatRef: string,
-    text: string,
-    buttons: ChannelButton[]
-  ): Promise<void> {
-    await this.ensureInstances(realmRoot)
-    const channel = this.instances.get(id)
-    if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const file = await this.readConfig(realmRoot)
-    const cfg = file[id]
-    if (!cfg) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const token = await this.credential(realmRoot, id)
-    if (!token) throw new Error(t('assistant.backend.missingToken', { value: channel.displayName }))
-    if (channel.sendButtons) {
-      await channel.sendButtons(token, chatRef, text, buttons, this.runtimeConfig(cfg))
-    } else {
-      const hint = buttons.map((b) => `"${b.value}"`).join(' / ')
-      await channel.send(token, chatRef, `${text}\nReply ${hint}.`)
-    }
-  }
-
-  /**
-   * Send a realm file of any type as an attachment. `filePath` is realm-relative; it
-   * is resolved against the realm root and must stay inside it (no `..`/absolute
-   * escape). The adapter picks the transport by file type. Adapters without
-   * `sendAttachment` fall back to a text message naming the file, so the flow never
-   * breaks silently.
-   */
-  async sendAttachment(realmRoot: string, id: string, chatRef: string, filePath: string, caption?: string): Promise<void> {
-    await this.ensureInstances(realmRoot)
-    const channel = this.instances.get(id)
-    if (!channel) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const file = await this.readConfig(realmRoot)
-    const cfg = file[id]
-    if (!cfg) throw new Error(t('assistant.backend.unknownChannel', { value: id }))
-    const token = await this.credential(realmRoot, id)
-    if (!token) throw new Error(t('assistant.backend.missingToken', { value: channel.displayName }))
-    const root = path.resolve(realmRoot)
-    const abs = path.resolve(root, filePath)
-    if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(t('assistant.backend.outsideRealm'))
-    if (channel.sendAttachment) {
-      const attachment = await findAttachment(filePath)
-      await channel.sendAttachment(token, chatRef, abs, caption, { ...this.runtimeConfig(cfg), ...(attachment ? { attachment: { fileName: attachment.fileName, mime: attachment.mime, kind: attachment.kind } } : {}) })
-    } else {
-      throw new Error('This channel does not support file attachments')
     }
   }
 }
