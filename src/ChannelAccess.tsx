@@ -44,7 +44,7 @@ export const ChannelAccess: FC<{ channel: ChannelInfo; onChanged(): Promise<void
   const act = async (call: () => Promise<ChannelAccessResult>) => { setPending(true); await read(call); if (live.current) setPending(false) }
   const problem = error || info?.problem
   return <>
-    <Section title={text('title')} description={text('mayNotApprove')}>
+    <Section title={text('title')} description={text(channel.type === 'whatsapp' ? 'noApprovals' : 'mayNotApprove')}>
       <SettingsRow title={text('pair')} description={info?.pairing ? text('send') : text(channel.running ? 'pairHelp' : 'connectFirst')}>
         <div className="settings-row-control">
           {info?.pairing && <code className="assistant-pairing-code">{`/pair ${info.pairing.code}`}</code>}
@@ -58,6 +58,7 @@ export const ChannelAccess: FC<{ channel: ChannelInfo; onChanged(): Promise<void
         <Button disabled={pending} aria-label={text('allowPerson', { name: person.name })} onClick={() => void act(async () => { const result = await api.channels.allow(channel.id, person.senderId, person.chatRef); if (result.ok) await onChanged(); return result })}>{text('allow')}</Button>
       </SettingsRow>)}
     </Section>}
+    {channel.type === 'whatsapp' && <Section title={text('whatsappLimitsTitle')} description={text('whatsappLimits')}>{null}</Section>}
   </>
 }
 
@@ -72,7 +73,8 @@ function callbackUrl(channel: ChannelInfo): string | undefined {
 
 /** What has to be done before a connection can work, in order, with what is done already. */
 export const ChannelSetup: FC<{ channel: ChannelInfo }> = ({ channel }) => {
-  if (channel.connected) return null
+  // One that runs and reports an error was set up: the error says what is wrong.
+  if (channel.connected || channel.running && channel.error) return null
   if (channel.type !== 'whatsapp') return channel.configured ? null : <Section title={text('setup')} description={text('telegramSetup')}>{null}</Section>
   const callback = callbackUrl(channel)
   const steps: Array<{ key: string; done?: boolean; params?: Record<string, string> }> = [

@@ -277,6 +277,26 @@ its message. The message's delivery record keeps that it was an approval and how
 or answered in Valley or withdrawn), never as something to press. When Valley hands nothing over for a waiting turn, the
 connection is opened once more, at most once a minute: Valley sends nothing out that it could not write into its audit.
 
+## What is different in WhatsApp
+
+WhatsApp uses the same queue, records, order and checks as Telegram (27 Dec). Where Meta's Cloud API cannot do what
+Telegram does, the connection's settings page says so too:
+
+- **No approvals.** Nothing is approved through WhatsApp: the chat gets one line that the request waits in Valley, never
+  the request, a button or a word on who may approve, and nothing written, pressed or reacted there answers one.
+- **One finished message.** An answer does not grow while it is written; the chat shows the typing sign until it is there.
+- **Sent is sent.** Messages and buttons cannot be changed or closed afterwards; a press that no longer counts is told so.
+- **No edits come in.** What the person edits there does not reach Valley. Reactions do.
+- **No albums.** Photos sent together arrive as single messages, and each is answered.
+- **24 hours.** WhatsApp takes answers only within 24 hours of the person's last message. After that the answer stands in
+  Valley as not sent, with this reason, and "Send again" works once the person has written. An approved template may
+  always be sent.
+- **Messages while Valley was closed.** Valley cannot fetch them: Meta calls the webhook again until Valley has saved the
+  message and answered, for a limited time and in its own rhythm. A post that comes twice is handled once.
+- **Connected** means that Meta has called with a valid signature and that messages go out. A lost network or a token Meta
+  refuses shows as "Not connected" with the reason, at the next message Valley tries to send. Posts for another phone
+  number of the same Meta app are ignored.
+
 ## Answer buttons
 
 When the model asks something with `ask_user` (a question, an optional short header, 2 to 6 options of a label and an
@@ -288,7 +308,8 @@ reason so the model asks again, never cut. The recommended option is shown first
   Space. The message list is the host scroll panel's own document, so the composer hands focus over: Shift+Tab in the
   composer focuses the open card, Tab or Escape on the card returns to the composer. Typing in the composer answers too (a typed option label counts as that option). Answered, the card shows the
   choice and no active buttons; once a newer turn started, an unanswered card is disabled. Telegram and WhatsApp
-  conversations show the same cards: a question is answered in either place, and the other closes its buttons.
+  conversations show the same cards: a question is answered in either place, and the other closes its buttons (WhatsApp
+  cannot: there a late press is told "Already answered").
 - **Telegram:** one message with an inline keyboard, one option per row (`callback_data` `q:<question id>:<option>`);
   every press is acknowledged; an accepted one turns the keyboard into "✓ <choice>", a repeated or stale one is told
   "Already answered", a press by anyone but the question's recipient is refused. The recommended option carries
@@ -428,11 +449,11 @@ Valley release maintainers explicitly import the compiled artifact into the appl
 
 The model label's menu has a Reasoning effort submenu with Default plus only the levels the selected model supports; the choice is saved per conversation. Default uses the provider default. Changing models clears an incompatible effort. DeepSeek thinking continuation is retained privately with the conversation and returned to the same provider/model for tool calls. Model pickers include usable API-key connections and discovered local models; unavailable saved selections never silently switch providers.
 
-Chat, Telegram, and WhatsApp have separate sidebar views. Connection status appears per conversation. A Telegram or WhatsApp conversation has the same composer as any other: what you write in Valley runs a turn, and the channel shows your text, marked as written in Valley, then the answer. With "Send as message" on, the text goes to the channel as the bot, without a turn. Attached files are named in the channel, not sent. A green indicator requires a successful Telegram poll or authenticated WhatsApp webhook.
+Chat, Telegram, and WhatsApp have separate sidebar views. Connection status appears per conversation. A Telegram or WhatsApp conversation has the same composer as any other: what you write in Valley runs a turn, and the channel shows your text, marked as written in Valley, then the answer. With "Send as message" on, the text goes to the channel as the bot, without a turn. Attached files are named in the channel, not sent. A green indicator requires a successful Telegram poll or authenticated WhatsApp webhook, and goes out when the network is gone or the token is refused.
 
 Every message to a channel shows its state in the conversation: waiting for the network, held back by the provider until a named time, sent, delivered or read, not sent with the reason, or "May not have arrived". Valley sends what waits by itself and in order, also after a restart. A message that was refused or may not have arrived has "Send again"; Valley never repeats such a message on its own. In Telegram an answer grows in one message while it is written. Files the bot sends appear in the conversation too.
 
-Messages of one chat are handled in the order they were written; only `/stop` goes first. An album is one message. An edit in Telegram changes the message in Valley, and its turn if that has not started; it never starts a new one. Reactions are shown at the message. The model is told who wrote and which message is replied to. Valley answers only while it is running: what arrives meanwhile waits with Telegram or WhatsApp for a limited time and is answered afterwards, with one line that says so.
+Messages of one chat are handled in the order they were written; only `/stop` goes first. A Telegram album is one message. An edit in Telegram changes the message in Valley, and its turn if that has not started; it never starts a new one. Reactions are shown at the message. The model is told who wrote and which message is replied to. Valley answers only while it is running: what arrives meanwhile waits with Telegram or WhatsApp for a limited time and is answered afterwards, with one line that says so.
 
 Channel rows use equal 5px list insets, a renameable chat title and full last-chat date/time above the original channel identity. Time mode preserves date grouping. Projects and the ordinary New Chat button remain in Chat.
 
