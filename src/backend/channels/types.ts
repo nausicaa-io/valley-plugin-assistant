@@ -25,6 +25,8 @@ export interface ChannelInboundMessage {
   quote?: { from?: string; own?: true; text: string }
   /** It waited while Valley was closed or could not reach the provider. */
   late?: boolean
+  /** On `/stop`: it ended older messages of its chat before they reached the conversation. */
+  stoppedWaiting?: true
   contacts?: ContactCard[]
   location?: { latitude: number; longitude: number; name?: string; address?: string; livePeriod?: number }
   media?: InboundMediaSpec[]

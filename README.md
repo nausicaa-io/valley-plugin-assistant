@@ -236,7 +236,7 @@ space or the end.
 | `/effort <level\|default>` | only a level the chat's model supports | ✓ | ✓ |
 | `/rename <title>` | a manual title | ✓ | ✓ |
 | `/usage` | app: the conversation chip's popover; channels: context and tokens as text | ✓ | ✓ |
-| `/stop` | stops this chat's turn (in a channel at once, never queued behind it) | ✓ | ✓ |
+| `/stop` | stops this chat's turn (in a channel at once, never queued behind it, and with everything the phone sent before it that has not started) | ✓ | ✓ |
 | `/copy` | copies the conversation as Markdown | ✓ | — |
 | `/export` | saves the conversation as a note among the chat's attachments and opens it | ✓ | — |
 | `/skills`, `/help` | app: the menu (skills only, or everything); channels: the list as text | ✓ | ✓ |
@@ -457,7 +457,7 @@ Chat, Telegram, and WhatsApp have separate sidebar views. Connection status appe
 
 Every message to a channel shows its state in the conversation: waiting for the network, held back by the provider until a named time, sent, delivered or read, not sent with the reason, or "May not have arrived". Valley sends what waits by itself and in order, also after a restart. A message that was refused or may not have arrived has "Send again"; Valley never repeats such a message on its own. In Telegram an answer grows in one message while it is written. Files the bot sends appear in the conversation too.
 
-Messages of one chat are handled in the order they were written; only `/stop` goes first. A Telegram album is one message. An edit in Telegram changes the message in Valley, and its turn if that has not started; it never starts a new one. Reactions are shown at the message. The model is told who wrote and which message is replied to. Valley answers only while it is running: what arrives meanwhile waits with Telegram or WhatsApp for a limited time and is answered afterwards, with one line that says so.
+Messages of one chat are handled in the order they were written; only `/stop` goes first, and nothing sent before it starts any more, not even a voice note that is still loading. A Telegram album is one message. An edit in Telegram changes the message in Valley, and its turn if that has not started; it never starts a new one. Reactions are shown at the message. The model is told who wrote and which message is replied to. Valley answers only while it is running: what arrives meanwhile waits with Telegram or WhatsApp for a limited time and is answered afterwards, with one line that says so.
 
 Channel rows use equal 5px list insets, a renameable chat title and full last-chat date/time above the original channel identity. Time mode preserves date grouping. Projects and the ordinary New Chat button remain in Chat.
 

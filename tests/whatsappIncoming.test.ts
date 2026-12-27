@@ -53,19 +53,42 @@ describe('a message on its way from WhatsApp', () => {
     expect(written(test)).toEqual(['moss', 'the bed plan', 'fern'])
   })
 
-  it.each([['a voice note', { kind: 'audio', mimeType: 'audio/ogg; codecs=opus', voice: true }], ['a photo', { kind: 'image', mimeType: 'image/jpeg' }], ['a document', { kind: 'document', mimeType: 'text/plain', fileName: 'beds.txt' }]])('keeps its place behind %s that is still loading; /stop does not wait', async (_name, file) => {
+  it.each([['a voice note', { kind: 'audio', mimeType: 'audio/ogg; codecs=opus', voice: true }], ['a photo', { kind: 'image', mimeType: 'image/jpeg' }], ['a document', { kind: 'document', mimeType: 'text/plain', fileName: 'beds.txt' }]])('keeps its place behind %s that is still loading; /stop does not wait and ends both', async (_name, file) => {
     const test = await started()
     let arrive = () => {}
-    test.line.beforeFile = () => new Promise<void>(resolve => { arrive = resolve })
-    await test.meta.injectMessage({ from: FERN, name: 'Fern', file: { ...file, base64: Buffer.from('spores').toString('base64') } })
-    await write(test, 'fern')
-    await write(test, '/stop')
-    await vi.waitFor(() => expect(test.texts().at(-1)).toMatch(/nothing|stop/i))
+    const send = () => {
+      const loading = new Promise<void>(resolve => { arrive = resolve })
+      test.line.beforeFile = () => loading
+      return test.meta.injectMessage({ from: FERN, name: 'Fern', file: { ...file, base64: Buffer.from('spores').toString('base64') } })
+    }
+    await send(); await write(test, 'fern')
     expect(written(test)).toEqual(['moss'])
     arrive()
     await vi.waitFor(() => expect(written(test)).toHaveLength(3), { timeout: 4000 })
     expect(written(test).at(-1)).toBe('fern')
     await test.idle()
+
+    await send(); await write(test, 'reed'); await write(test, '/stop')
+    await vi.waitFor(() => expect(test.texts().at(-1)).toBe('Stopped.'))
+    arrive()
+    await write(test, 'bark')
+    await vi.waitFor(() => expect(test.texts().at(-1)).toBe('Answer to bark'), { timeout: 4000 })
+    await test.idle()
+    expect(written(test)).toHaveLength(4)
+    expect(written(test).slice(2)).toEqual(['fern', 'bark'])
+  })
+
+  it('runs nothing that /stop followed while Valley was closed', async () => {
+    const test = await started()
+    await test.stop()
+    for (const text of ['fern', 'bark', '/stop']) await write(test, text)
+    await test.start(); await test.meta.deliverPending()
+    await vi.waitFor(() => expect(test.texts()).toContain('Stopped.'), { timeout: 4000 })
+    await write(test, 'reed')
+    await vi.waitFor(() => expect(test.texts().at(-1)).toBe('Answer to reed'), { timeout: 4000 })
+    await test.idle()
+    expect(test.texts()).not.toContain('Answer to bark')
+    expect(written(test)).not.toContain('bark')
   })
 
   it('keeps the order in which the posts came, however long the check of a signature takes', async () => {

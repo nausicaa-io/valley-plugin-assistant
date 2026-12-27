@@ -409,6 +409,8 @@ export interface ChannelMessage {
   questionId?: string
   /** The option a button press chose (index into the question's options). */
   answerOption?: number
+  /** On `/stop`: it ended older messages of its chat before they reached the conversation. */
+  stoppedWaiting?: true
   callbackQueryId?: string
   callbackMessageId?: string
   chatType?: import('./contracts/channel').MessageDestination['chatType']

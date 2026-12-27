@@ -28,6 +28,8 @@ export interface InboundMediaJob {
   editedBy?: string
   /** What `message.text` was before its edits. */
   earlier?: string[]
+  /** On `/stop`: the older jobs of its chat that it ended. A restart does not start them again. */
+  stopped?: string[]
 }
 export interface IngestionDependencies {
   download(channelId: string, media: InboundMediaSpec, signal: AbortSignal): Promise<{ response: Response; fileName: string; mime?: string; maxBytes: number }>
@@ -47,11 +49,16 @@ const ALBUM_QUIET_MS = 1_500
 /** Older than this on arrival, a message waited for Valley and not for the network. */
 const LATE_MS = 120_000
 const CHATS_AT_ONCE = 4
+/** `/stop` waits this long for an older message that is just reaching its conversation. A slower one must not hold up the turn it can stop. */
+const HANDING_MS = 3_000
 
 /** What one chat still has to be handled, one after the other: a text never overtakes a voice note that is still loading. */
-interface Lane { waiting: Array<{ id: string; albumId?: string }>; busy: boolean; readyAt: number; timer?: ReturnType<typeof setTimeout> }
+interface Entry { id: string; albumId?: string; topicId?: string; event?: true }
+interface Lane { waiting: Entry[]; current?: { entries: Entry[]; task: Promise<void>; abort: AbortController }; readyAt: number; timer?: ReturnType<typeof setTimeout> }
 
-/** `/stop` ends what runs now; waiting behind the files of its chat it would come too late. */
+/** Why a job ends that `/stop` overtook. */
+const STOPPED = new Error('Stopped by the person')
+/** `/stop` ends what runs now and what still waits; behind the files of its chat it would come too late. */
 const overtakes = (message: ChannelInboundMessage): boolean => {
   const command = message.data ? null : resolveCommand(message.text, { surface: 'telegram' })
   return command?.kind === 'builtin' && command.command.name === 'stop'
@@ -61,6 +68,8 @@ export class InboundMediaQueue {
   private lanes = new Map<string, Lane>()
   private taken = new Set<string>()
   private active = new Set<{ task: Promise<void>; abort: AbortController }>()
+  /** Jobs whose message is with the conversation already, or on its way there. */
+  private handed = new Set<string>()
   private closed = false
   constructor(private channels: ChannelStore, private dependencies: IngestionDependencies, private quietMs = ALBUM_QUIET_MS) {}
 
@@ -88,8 +97,10 @@ export class InboundMediaQueue {
   async recover(): Promise<void> {
     for (const channelId of await this.channels.channels()) {
       const jobs = await this.channels.all<InboundMediaJob>(channelId, 'media'), merged = new Map(jobs.flatMap(job => (job.parts ?? []).filter(id => id !== job.id).map(id => [id, job.id] as const)))
+      const stopped = new Set(jobs.flatMap(job => job.stopped ?? []))
       for (const job of jobs) {
         if (job.state === 'COMPLETE' || job.state === 'FAILED') continue
+        if (stopped.has(job.id)) { await this.end(job); continue }
         const lead = merged.get(job.id)
         if (lead) { job.state = 'COMPLETE'; job.mergedInto = lead; await this.persist(job); continue }
         if (!job.message.late && late(job.message.receivedAt)) { job.message.late = true; await this.persist(job) }
@@ -101,14 +112,53 @@ export class InboundMediaQueue {
   private queue(job: InboundMediaJob): void {
     if (this.closed || this.taken.has(job.id)) return
     this.taken.add(job.id)
-    if (!job.event && overtakes(job.message)) { this.run([job.id]); return }
     const key = JSON.stringify([job.channelId, job.message.chatRef])
     let lane = this.lanes.get(key)
-    if (!lane) { lane = { waiting: [], busy: false, readyAt: 0 }; this.lanes.set(key, lane) }
+    if (!job.event && overtakes(job.message)) { const older = this.halt(job, lane); this.run([job.id], undefined, () => this.stopOlder(job, older)); return }
+    if (!lane) { lane = { waiting: [], readyAt: 0 }; this.lanes.set(key, lane) }
     const albumId = job.parts ? undefined : job.message.albumId
-    lane.waiting.push({ id: job.id, ...(albumId ? { albumId } : {}) })
+    lane.waiting.push({ id: job.id, topicId: job.message.topicId, ...(albumId ? { albumId } : {}), ...(job.event ? { event: true } : {}) })
     if (albumId) lane.readyAt = Date.now() + this.quietMs
     this.pump()
+  }
+
+  /**
+   * Takes the older messages of a conversation out of its lane, at once: from here on none of them starts. One that is
+   * being handed on already is a turn or becomes one, so `/stop` waits for it. Edits and reactions start nothing and stay.
+   */
+  private halt(stop: InboundMediaJob, lane?: Lane): { ids: string[]; handing?: Promise<void> } {
+    if (!lane) return { ids: [] }
+    const older = (entry: Entry) => !entry.event && entry.topicId === stop.message.topicId, { current } = lane
+    const waiting = lane.waiting.filter(older).map(entry => entry.id)
+    lane.waiting = lane.waiting.filter(entry => !older(entry))
+    if (!current || !older(current.entries[0])) return { ids: waiting }
+    if (this.handed.has(current.entries[0].id)) return { ids: waiting, handing: current.task }
+    current.abort.abort(STOPPED)
+    return { ids: [...current.entries.map(entry => entry.id), ...waiting] }
+  }
+  /** Writes down what `/stop` ended before anybody reads that it did. */
+  private async stopOlder(stop: InboundMediaJob, { ids, handing }: { ids: string[]; handing?: Promise<void> }): Promise<void> {
+    if (ids.length) {
+      stop.stopped = ids; stop.message.stoppedWaiting = true
+      await this.persist(stop)
+      // One that still loads ends in its own run.
+      for (const id of ids) if (![...this.lanes.values()].some(lane => lane.current?.entries.some(entry => entry.id === id))) {
+        const job = await this.job(id)
+        if (job && job.state !== 'COMPLETE' && job.state !== 'FAILED') await this.end(job)
+        this.taken.delete(id)
+      }
+    }
+    if (!handing) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // valley-plugin: timeout of the wait for one hand-over, cleared when it ends first; only while a channel is on (the backend keep-alive holds)
+    await Promise.race([handing, new Promise<void>(resolve => { timer = setTimeout(resolve, HANDING_MS) })])
+    clearTimeout(timer)
+  }
+  /** Ends a job that never reaches its conversation. */
+  private async end(job: InboundMediaJob): Promise<void> {
+    for (const file of Object.values(job.spool)) await fs.rm(file, { force: true }).catch(() => undefined)
+    job.spool = {}; job.state = 'COMPLETE'; job.error = undefined
+    await this.persist(job)
   }
 
   async retry(id: string): Promise<void> {
@@ -124,10 +174,10 @@ export class InboundMediaQueue {
 
   private pump(): void {
     if (this.closed) return
-    let running = [...this.lanes.values()].filter(lane => lane.busy).length
+    let running = [...this.lanes.values()].filter(lane => lane.current).length
     for (const [key, lane] of [...this.lanes]) {
       if (running >= CHATS_AT_ONCE) return
-      if (lane.busy) continue
+      if (lane.current) continue
       const first = lane.waiting[0]
       if (!first) { clearTimeout(lane.timer); this.lanes.delete(key); continue }
       const wait = first.albumId ? lane.readyAt - Date.now() : 0
@@ -137,21 +187,22 @@ export class InboundMediaQueue {
         lane.timer = setTimeout(() => this.pump(), wait)
         continue
       }
-      const ids = first.albumId ? lane.waiting.filter(entry => entry.albumId === first.albumId).map(entry => entry.id) : [first.id]
-      lane.waiting = lane.waiting.filter(entry => !ids.includes(entry.id))
-      lane.busy = true; running++
+      const entries = first.albumId ? lane.waiting.filter(entry => entry.albumId === first.albumId) : [first]
+      lane.waiting = lane.waiting.filter(entry => !entries.includes(entry))
+      running++
       // The next turn is another chat's.
       this.lanes.delete(key); this.lanes.set(key, lane)
-      this.run(ids, () => { lane.busy = false; this.pump() })
+      lane.current = { entries, ...this.run(entries.map(entry => entry.id), () => { lane.current = undefined; this.pump() }) }
     }
   }
-  private run(ids: string[], done?: () => void): void {
+  private run(ids: string[], done?: () => void, before?: () => Promise<void>): { task: Promise<void>; abort: AbortController } {
     const abort = new AbortController()
-    const task = (async () => { if (ids.length > 1) await this.join(ids); await this.process(ids[0], abort.signal) })()
+    const task = (async () => { await before?.(); if (ids.length > 1) await this.join(ids); await this.process(ids[0], abort.signal) })()
       .catch(error => this.dependencies.error('', String(error)))
-      .finally(() => { for (const id of ids) this.taken.delete(id); this.active.delete(entry); done?.() })
+      .finally(() => { for (const id of ids) { this.taken.delete(id); this.handed.delete(id) } this.active.delete(entry); done?.() })
     const entry = { task, abort }
     this.active.add(entry)
+    return entry
   }
 
   /** Makes one message of an album's parts: the files in their order, and every caption. */
@@ -239,9 +290,12 @@ export class InboundMediaQueue {
         }
         signal.throwIfAborted(); job.state = 'READY'; await this.persist(job)
         job.state = 'DISPATCHING'; await this.persist(job)
+        // The last moment to end it: nothing lies between this check and the hand-over.
+        signal.throwIfAborted(); this.handed.add(job.id)
         await this.dependencies.receive(job.channelId, job.message)
         job.state = 'COMPLETE'; job.error = undefined; await this.persist(job)
       } catch (error) {
+        if (signal.reason === STOPPED) return this.end(job)
         job.state = signal.aborted ? 'PENDING' : 'FAILED'; job.error = signal.aborted ? undefined : error instanceof Error ? error.message : String(error)
         await this.persist(job)
         if (!signal.aborted) {
